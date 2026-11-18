@@ -1,0 +1,95 @@
+"""Runs and their aggregates."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from decimal import Decimal
+from typing import Self
+
+from pydantic import Field, FiniteFloat, model_validator
+
+from agenttrust_core.models.base import (
+    ATModel,
+    Money,
+    Sha256Digest,
+    Slug,
+    UtcDatetime,
+)
+from agenttrust_core.models.domain._common import NonEmptyStr, NonNegativeInt, check_interval
+from agenttrust_core.models.domain.agent import AgentVersionId, SuiteVersionRef
+from agenttrust_core.models.enums import (
+    RunStatus,
+    RunTrigger,
+    SandboxProfile,
+)
+from agenttrust_core.models.ids import RunId
+
+
+class RunEnv(ATModel):
+    sdk_version: str | None = None
+    core_version: NonEmptyStr
+    python: NonEmptyStr
+    platform: NonEmptyStr
+    ci_provider: str | None = None
+
+
+class CostSummary(ATModel):
+    usd: Money = Decimal(0)
+    input_tokens: NonNegativeInt = 0
+    output_tokens: NonNegativeInt = 0
+
+
+class MetricValue(ATModel):
+    value: FiniteFloat
+    n: NonNegativeInt | None = None
+    ci_low: FiniteFloat | None = None
+    ci_high: FiniteFloat | None = None
+    labels: Mapping[str, str] = Field(default_factory=dict)
+    """Dimensions such as ``{"severity": "critical"}``."""
+
+    @model_validator(mode="after")
+    def _interval_is_ordered(self) -> Self:
+        check_interval(self.ci_low, self.ci_high)
+        return self
+
+
+class TrialCounts(ATModel):
+    total: NonNegativeInt = 0
+    passed: NonNegativeInt = 0
+    failed: NonNegativeInt = 0
+    error: NonNegativeInt = 0
+    timeout: NonNegativeInt = 0
+
+    @model_validator(mode="after")
+    def _parts_fit_total(self) -> Self:
+        if self.passed + self.failed + self.error + self.timeout > self.total:
+            raise ValueError("trial counts by status exceed the total")
+        return self
+
+
+class Run(ATModel):
+    id: RunId
+    project: Slug
+    agent_version_id: AgentVersionId
+    suite_versions: tuple[SuiteVersionRef, ...] = ()
+    policy_set_versions: Mapping[str, Sha256Digest] = Field(default_factory=dict)
+    gate_versions: Mapping[str, Sha256Digest] = Field(default_factory=dict)
+    sandbox_profile: SandboxProfile
+    seed: int
+    status: RunStatus
+    trigger: RunTrigger
+    started_at: UtcDatetime
+    finished_at: UtcDatetime | None = None
+    heartbeat_at: UtcDatetime | None = None
+    env: RunEnv
+    metrics: Mapping[str, MetricValue] = Field(default_factory=dict)
+    cost: CostSummary = Field(default_factory=CostSummary)
+    counts: TrialCounts = Field(default_factory=TrialCounts)
+
+    @model_validator(mode="after")
+    def _timestamps_are_ordered(self) -> Self:
+        if self.finished_at is not None and self.finished_at < self.started_at:
+            raise ValueError("finished_at must not be earlier than started_at")
+        if self.status is RunStatus.INTERRUPTED:
+            raise ValueError("'interrupted' is derived when reading and is never stored")
+        return self

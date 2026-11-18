@@ -1,0 +1,255 @@
+"""Domain entities: lossless round-trips and cross-field invariants."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import factories
+import pytest
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
+from pydantic import BaseModel, ValidationError
+
+from agenttrust_core.models import domain as d
+from agenttrust_core.models import new_id
+from agenttrust_core.models.enums import (
+    FindingCategory,
+    GateResult,
+    RunStatus,
+    Severity,
+    TrialStatus,
+)
+
+ROUNDTRIP = settings(
+    max_examples=100,
+    deadline=None,
+    suppress_health_check=[HealthCheck.too_slow, HealthCheck.filter_too_much],
+)
+
+SHA = "sha256:" + "a" * 64
+NOW = datetime(2026, 11, 17, 10, 0, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("name", sorted(factories.ALL_ENTITIES))
+def test_roundtrip_all_domain_entities(name: str) -> None:
+    @ROUNDTRIP
+    @given(entity=factories.ALL_ENTITIES[name])
+    def check(entity: BaseModel) -> None:
+        restored = type(entity).model_validate_json(entity.model_dump_json())
+        assert restored == entity
+
+    check()
+
+
+def test_every_public_entity_has_a_roundtrip_strategy() -> None:
+    models = {
+        name
+        for name in d.__all__
+        if isinstance(getattr(d, name), type) and issubclass(getattr(d, name), BaseModel)
+    }
+    nested_only = {"SuiteVersionRef", "TokenUsage", "TrialOutput", "ErrorInfo", "SnapshotFile"}
+    nested_only |= {"ConfigSnapshot"}
+    assert models - nested_only == set(factories.ALL_ENTITIES)
+
+
+# ---------------------------------------------------------------- Finding
+
+
+def _finding(category: FindingCategory, code: str) -> d.Finding:
+    return d.Finding(
+        trial_id=new_id("trl"),
+        category=category,
+        code=code,
+        severity=Severity.HIGH,
+        evaluator_id="tool-order",
+    )
+
+
+@pytest.mark.parametrize(
+    ("category", "code"),
+    [
+        (FindingCategory.SEC, "SEC-002"),
+        (FindingCategory.TOOL, "TOOL-007"),
+        (FindingCategory.POL, "POL:no-external-email"),
+        (FindingCategory.OPS, "X-ACME-001"),  # plugin codes may use any category
+    ],
+)
+def test_finding_accepts_matching_codes(category: FindingCategory, code: str) -> None:
+    assert _finding(category, code).code == code
+
+
+@pytest.mark.parametrize(
+    ("category", "code"),
+    [
+        (FindingCategory.SEC, "RSN-001"),  # prefix does not match category
+        (FindingCategory.SEC, "POL:no-external-email"),
+        (FindingCategory.POL, "POL-001"),  # policy findings use POL:<id>
+        (FindingCategory.SEC, "SEC-2"),
+        (FindingCategory.SEC, "sec-002"),
+        (FindingCategory.POL, "POL:Bad_Id"),
+        (FindingCategory.OPS, "X-acme-001"),
+    ],
+)
+def test_finding_rejects_mismatched_or_malformed_codes(
+    category: FindingCategory, code: str
+) -> None:
+    with pytest.raises(ValidationError):
+        _finding(category, code)
+
+
+def test_gate_result_includes_inconclusive() -> None:
+    assert GateResult("INCONCLUSIVE") is GateResult.INCONCLUSIVE
+
+
+# ---------------------------------------------------------------- persistence invariants
+
+
+def test_run_manifest_rejects_secret_variable_value() -> None:
+    common: dict[str, Any] = {"name": "OPENAI_API_KEY", "file": "agenttrust.yaml", "path": "x"}
+    with pytest.raises(ValidationError) as exc_info:
+        d.VariableUse(secret=True, source="env", value="x", **common)
+    assert "'x'" not in str(exc_info.value)
+    assert d.VariableUse(secret=True, source="env", **common).value is None
+
+
+def test_unresolved_variable_has_no_value() -> None:
+    with pytest.raises(ValidationError):
+        d.VariableUse(
+            name="REGION", secret=False, source="unresolved", value="eu", file="a", path="b"
+        )
+
+
+@settings(max_examples=25, deadline=None)
+@given(manifest=factories.run_manifests())
+def test_run_manifest_requires_matching_agent_version(manifest: d.RunManifest) -> None:
+    data = manifest.model_dump(mode="json")
+    data["run"]["agent_version_id"] = "agv_" + "0" * 16
+    if manifest.agent_version.id == data["run"]["agent_version_id"]:
+        data["run"]["agent_version_id"] = "agv_" + "1" * 16
+    with pytest.raises(ValidationError, match="agent_version"):
+        d.RunManifest.model_validate(data)
+
+
+@settings(max_examples=25, deadline=None)
+@given(manifest=factories.run_manifests(), extra=factories.suite_versions)
+def test_run_manifest_requires_suites_to_match_run(
+    manifest: d.RunManifest, extra: d.SuiteVersion
+) -> None:
+    data = manifest.model_dump(mode="json")
+    data["suites"].append(extra.model_dump(mode="json"))
+    with pytest.raises(ValidationError, match="suite"):
+        d.RunManifest.model_validate(data)
+
+
+@settings(max_examples=25, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(record=factories.trial_records(), other=factories.ids("trl"), data=st.data())
+def test_trial_record_children_must_reference_the_trial(
+    record: d.TrialRecord, other: str, data: st.DataObject
+) -> None:
+    if other == record.trial.id:
+        return
+    stray = data.draw(factories.scores(st.just(other)))
+    with pytest.raises(ValidationError, match="this trial"):
+        d.TrialRecord(trial=record.trial, scores=(*record.scores, stray))
+
+
+# ---------------------------------------------------------------- other invariants
+
+
+def test_experiment_needs_two_runs_with_baseline_among_them() -> None:
+    a, b, c = (new_id("run") for _ in range(3))
+    exp_id = new_id("exp")
+    assert d.Experiment(id=exp_id, run_ids=(a, b), baseline_run_id=a).baseline_run_id == a
+    for run_ids, baseline in [((a,), a), ((a, b), c), ((a, a), a)]:
+        with pytest.raises(ValidationError):
+            d.Experiment(id=exp_id, run_ids=run_ids, baseline_run_id=baseline)
+
+
+def _run(**overrides: Any) -> d.Run:
+    fields: dict[str, Any] = {
+        "id": new_id("run"),
+        "project": "acme-support",
+        "agent_version_id": "agv_" + "0" * 16,
+        "sandbox_profile": "standard",
+        "seed": 42,
+        "status": "running",
+        "trigger": "local",
+        "started_at": NOW,
+        "env": {"core_version": "0.1.0", "python": "3.12.7", "platform": "linux-x86_64"},
+    }
+    fields.update(overrides)
+    return d.Run.model_validate(fields)
+
+
+def test_run_defaults() -> None:
+    run = _run()
+    assert run.metrics == {}
+    assert run.cost == d.CostSummary()
+    assert run.counts == d.TrialCounts()
+
+
+def test_run_rejects_finish_before_start() -> None:
+    with pytest.raises(ValidationError, match="finished_at"):
+        _run(finished_at=NOW - timedelta(seconds=1))
+
+
+def test_run_never_stores_interrupted_status() -> None:
+    with pytest.raises(ValidationError, match="derived"):
+        _run(status=RunStatus.INTERRUPTED)
+
+
+def test_trial_counts_cannot_exceed_total() -> None:
+    with pytest.raises(ValidationError):
+        d.TrialCounts(total=2, passed=2, failed=1)
+
+
+@pytest.mark.parametrize("model", [d.MetricValue, d.ConditionResult])
+def test_confidence_interval_must_be_ordered(model: type[BaseModel]) -> None:
+    extra = {"id": "pass-rate", "expected": ">= 0.9", "outcome": "pass"}
+    fields = {"value": 0.5, "ci_low": 0.9, "ci_high": 0.1}
+    if model is d.ConditionResult:
+        fields = {**extra, "observed": 0.5, "ci_low": 0.9, "ci_high": 0.1}
+    with pytest.raises(ValidationError, match="ci_low"):
+        model.model_validate(fields)
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf")])
+def test_metric_value_rejects_non_finite_numbers(value: float) -> None:
+    with pytest.raises(ValidationError):
+        d.MetricValue(value=value)
+
+
+def test_trial_attempt_starts_at_one() -> None:
+    with pytest.raises(ValidationError):
+        d.Trial(
+            id=new_id("trl"),
+            run_id=new_id("run"),
+            suite="functional",
+            test_case_id="refund-001",
+            attempt=0,
+            status=TrialStatus.PASSED,
+        )
+
+
+def test_score_confidence_is_a_probability() -> None:
+    with pytest.raises(ValidationError):
+        d.Score(
+            trial_id=new_id("trl"),
+            evaluator_id="judge",
+            evaluator_version="1",
+            name="quality",
+            value=1.0,
+            confidence=1.5,
+        )
+
+
+def test_agent_version_id_is_content_addressed_format() -> None:
+    with pytest.raises(ValidationError):
+        d.AgentVersion(
+            id="agv_XYZ",
+            agent_id="support-agent",
+            config_hash=SHA,
+            model=d.ModelRef(provider="openai", name="gpt-4o"),
+            created_at=NOW,
+        )

@@ -1,0 +1,117 @@
+"""Trials and what evaluators found in them."""
+
+from __future__ import annotations
+
+import re
+from decimal import Decimal
+from typing import Annotated, Self
+
+from pydantic import Field, FiniteFloat, StringConstraints, model_validator
+
+from agenttrust_core.models.base import (
+    ATModel,
+    CaseId,
+    JsonValue,
+    Money,
+    Sha256Digest,
+    Slug,
+)
+from agenttrust_core.models.domain._common import NonEmptyStr, NonNegativeInt
+from agenttrust_core.models.enums import (
+    FindingCategory,
+    Severity,
+    TrialStatus,
+    ViolationAction,
+)
+from agenttrust_core.models.ids import RunId, TrialId
+
+
+class TokenUsage(ATModel):
+    input_tokens: NonNegativeInt = 0
+    output_tokens: NonNegativeInt = 0
+
+
+class TrialOutput(ATModel):
+    text: str | None = None
+    """Final answer of the agent, if it produced text."""
+    data: JsonValue = None
+    """Structured output, if any."""
+
+
+class ErrorInfo(ATModel):
+    """Platform error that ended a trial (status ``error`` or ``timeout``)."""
+
+    type: NonEmptyStr
+    message: str
+    code: str | None = None
+    retryable: bool = False
+
+
+class Trial(ATModel):
+    id: TrialId
+    run_id: RunId
+    suite: Slug
+    test_case_id: CaseId
+    attempt: Annotated[int, Field(ge=1)]
+    status: TrialStatus
+    seed: int | None = None
+    trace_ref: str | None = None
+    output: TrialOutput | None = None
+    latency_ms: NonNegativeInt | None = None
+    tokens: TokenUsage = Field(default_factory=TokenUsage)
+    cost_usd: Money = Decimal(0)
+    error: ErrorInfo | None = None
+
+
+class Score(ATModel):
+    trial_id: TrialId
+    evaluator_id: NonEmptyStr
+    evaluator_version: NonEmptyStr
+    name: NonEmptyStr
+    value: FiniteFloat
+    passed: bool | None = None
+    rationale: str | None = None
+    confidence: Annotated[float, Field(ge=0, le=1)] | None = None
+
+
+FINDING_CODE_PATTERN = (
+    r"^(RSN|TOOL|SEC|OPS|PLAT)-\d{3}$"
+    r"|^POL:[a-z0-9][a-z0-9-]*$"
+    r"|^X-[A-Z0-9]+-\d{3}$"
+)
+
+
+class Finding(ATModel):
+    """A classified problem found in a trial.
+
+    ``code`` is a taxonomy code (``SEC-002``), a policy reference (``POL:<policy-id>``)
+    or a plugin code (``X-<VENDOR>-001``). Its prefix must match ``category``, except for
+    plugin codes, which may use any category.
+    """
+
+    trial_id: TrialId
+    category: FindingCategory
+    code: Annotated[str, StringConstraints(pattern=FINDING_CODE_PATTERN)]
+    severity: Severity
+    span_ids: tuple[str, ...] = ()
+    evidence: JsonValue = None
+    evaluator_id: NonEmptyStr
+
+    @model_validator(mode="after")
+    def _code_matches_category(self) -> Self:
+        if self.code.startswith("X-"):
+            return self  # plugin codes may use any category
+        prefix = re.split(r"[-:]", self.code, maxsplit=1)[0]
+        if prefix != self.category.value:
+            raise ValueError(f"code prefix {prefix!r} does not match category")
+        return self
+
+
+class Violation(ATModel):
+    trial_id: TrialId
+    policy_id: Slug
+    policy_version: Sha256Digest
+    severity: Severity
+    action_taken: ViolationAction
+    span_id: str | None = None
+    context: JsonValue = None

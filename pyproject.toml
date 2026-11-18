@@ -11,6 +11,7 @@ dependencies = ["agenttrust-core", "agenttrust-cli"]
 
 [dependency-groups]
 dev = [
+    "hypothesis>=6.112",
     "import-linter>=2.1",
     "mypy>=1.13",
     "pre-commit>=4.0",
@@ -80,6 +81,8 @@ warn_required_dynamic_aliases = true
 [tool.pytest.ini_options]
 minversion = "8.0"
 testpaths = ["packages/core/tests", "packages/cli/tests", "tests"]
+# Shared test helpers (hypothesis strategies) are importable as top-level modules.
+pythonpath = ["packages/core/tests/models"]
 # Integration tests are opt-in: run them with `pytest -m integration`.
 addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib", "-m", "not integration"]
 markers = [

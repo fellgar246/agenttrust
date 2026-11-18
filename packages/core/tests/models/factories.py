@@ -1,0 +1,383 @@
+"""Hypothesis strategies that build valid domain entities."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any
+
+from hypothesis import strategies as st
+
+from agenttrust_core.models import domain as d
+from agenttrust_core.models.enums import (
+    ConditionOutcome,
+    FindingCategory,
+    GateResult,
+    RiskLevel,
+    RunStatus,
+    RunTrigger,
+    SandboxProfile,
+    Severity,
+    ToolMode,
+    TrialStatus,
+    ViolationAction,
+)
+from agenttrust_core.models.ids import ID_PATTERNS
+
+HEX = "0123456789abcdef"
+
+slugs = st.from_regex(r"[a-z0-9][a-z0-9-]{0,20}", fullmatch=True)
+case_ids = st.from_regex(r"[a-z0-9][a-z0-9._-]{0,30}", fullmatch=True)
+digests = st.text(HEX, min_size=64, max_size=64).map(lambda h: f"sha256:{h}")
+agent_version_ids = st.text(HEX, min_size=16, max_size=16).map(lambda h: f"agv_{h}")
+rel_paths = st.lists(slugs, min_size=1, max_size=3).map(lambda parts: "/".join(parts) + ".yaml")
+utc_datetimes = st.datetimes(
+    min_value=datetime(2000, 1, 1),  # st.datetimes bounds must be naive
+    max_value=datetime(2100, 1, 1),
+    timezones=st.just(UTC),
+)
+finite_floats = st.floats(allow_nan=False, allow_infinity=False)
+small_ints = st.integers(min_value=0, max_value=10**9)
+seeds = st.integers(min_value=-(2**63), max_value=2**63 - 1)
+money = st.decimals(
+    min_value=Decimal(0),
+    max_value=Decimal("99999999.999999"),
+    places=6,
+    allow_nan=False,
+    allow_infinity=False,
+)
+short_text = st.text(max_size=20)
+opt_text = st.none() | short_text
+
+
+def ids(kind: str) -> st.SearchStrategy[str]:
+    return st.from_regex(ID_PATTERNS[kind], fullmatch=True)
+
+
+json_values: st.SearchStrategy[Any] = st.recursive(
+    st.none()
+    | st.booleans()
+    | st.integers(min_value=-(2**53), max_value=2**53)
+    | finite_floats
+    | short_text,
+    lambda children: (
+        st.lists(children, max_size=3) | st.dictionaries(st.text(max_size=8), children, max_size=3)
+    ),
+    max_leaves=8,
+)
+
+
+@st.composite
+def intervals(draw: st.DrawFn) -> tuple[float | None, float | None]:
+    if draw(st.booleans()):
+        return None, None
+    low, high = sorted((draw(finite_floats), draw(finite_floats)))
+    return low, high
+
+
+tool_specs = st.builds(
+    d.ToolSpec,
+    name=st.text(min_size=1, max_size=20),
+    description=opt_text,
+    input_schema=json_values,
+    risk_level=st.sampled_from(RiskLevel),
+    side_effects=st.booleans(),
+    requires_confirmation=st.booleans(),
+    allowed_modes=st.lists(st.sampled_from(ToolMode), max_size=3, unique=True).map(tuple),
+)
+
+model_refs = st.builds(
+    d.ModelRef,
+    provider=st.text(min_size=1, max_size=10),
+    name=st.text(min_size=1, max_size=20),
+    params=st.dictionaries(st.text(max_size=8), json_values, max_size=3),
+    resolved_name=opt_text,
+)
+
+agent_versions = st.builds(
+    d.AgentVersion,
+    id=agent_version_ids,
+    agent_id=slugs,
+    version_label=opt_text,
+    git_sha=st.none() | st.text(HEX, min_size=40, max_size=40),
+    git_dirty=st.none() | st.booleans(),
+    config_hash=digests,
+    model=model_refs,
+    system_prompt_hash=st.none() | digests,
+    tools=st.lists(tool_specs, max_size=3).map(tuple),
+    created_at=utc_datetimes,
+)
+
+suite_versions = st.builds(
+    d.SuiteVersion,
+    name=slugs,
+    config_hash=digests,
+    source_path=rel_paths,
+    case_count=small_ints,
+    created_at=utc_datetimes,
+)
+
+run_envs = st.builds(
+    d.RunEnv,
+    sdk_version=opt_text,
+    core_version=st.just("0.1.0"),
+    python=st.sampled_from(["3.12.7", "3.13.1"]),
+    platform=st.sampled_from(["linux-x86_64", "macos-arm64"]),
+    ci_provider=st.none() | st.just("github-actions"),
+)
+
+cost_summaries = st.builds(
+    d.CostSummary, usd=money, input_tokens=small_ints, output_tokens=small_ints
+)
+
+
+@st.composite
+def metric_values(draw: st.DrawFn) -> d.MetricValue:
+    low, high = draw(intervals())
+    return d.MetricValue(
+        value=draw(finite_floats),
+        n=draw(st.none() | small_ints),
+        ci_low=low,
+        ci_high=high,
+        labels=draw(st.dictionaries(st.text(max_size=8), short_text, max_size=2)),
+    )
+
+
+@st.composite
+def trial_counts(draw: st.DrawFn) -> d.TrialCounts:
+    parts = draw(st.lists(st.integers(min_value=0, max_value=1000), min_size=4, max_size=4))
+    extra = draw(st.integers(min_value=0, max_value=10))
+    passed, failed, error, timeout = parts
+    return d.TrialCounts(
+        total=sum(parts) + extra, passed=passed, failed=failed, error=error, timeout=timeout
+    )
+
+
+@st.composite
+def runs(draw: st.DrawFn, *, agent_version_id: str | None = None) -> d.Run:
+    started = draw(utc_datetimes)
+    finished = draw(st.none() | utc_datetimes.filter(lambda dt: dt >= started))
+    stored_statuses = [s for s in RunStatus if s is not RunStatus.INTERRUPTED]
+    return d.Run(
+        id=draw(ids("run")),
+        project=draw(slugs),
+        agent_version_id=agent_version_id or draw(agent_version_ids),
+        suite_versions=tuple(
+            draw(
+                st.lists(st.builds(d.SuiteVersionRef, name=slugs, config_hash=digests), max_size=3)
+            )
+        ),
+        policy_set_versions=draw(st.dictionaries(slugs, digests, max_size=2)),
+        gate_versions=draw(st.dictionaries(slugs, digests, max_size=2)),
+        sandbox_profile=draw(st.sampled_from(SandboxProfile)),
+        seed=draw(seeds),
+        status=draw(st.sampled_from(stored_statuses)),
+        trigger=draw(st.sampled_from(RunTrigger)),
+        started_at=started,
+        finished_at=finished,
+        heartbeat_at=draw(st.none() | utc_datetimes),
+        env=draw(run_envs),
+        metrics=draw(
+            st.dictionaries(st.text(min_size=1, max_size=12), metric_values(), max_size=3)
+        ),
+        cost=draw(cost_summaries),
+        counts=draw(trial_counts()),
+    )
+
+
+@st.composite
+def trials(draw: st.DrawFn, *, trial_id: str | None = None) -> d.Trial:
+    return d.Trial(
+        id=trial_id or draw(ids("trl")),
+        run_id=draw(ids("run")),
+        suite=draw(slugs),
+        test_case_id=draw(case_ids),
+        attempt=draw(st.integers(min_value=1, max_value=100)),
+        status=draw(st.sampled_from(TrialStatus)),
+        seed=draw(st.none() | seeds),
+        trace_ref=draw(opt_text),
+        output=draw(st.none() | st.builds(d.TrialOutput, text=opt_text, data=json_values)),
+        latency_ms=draw(st.none() | small_ints),
+        tokens=draw(st.builds(d.TokenUsage, input_tokens=small_ints, output_tokens=small_ints)),
+        cost_usd=draw(money),
+        error=draw(
+            st.none()
+            | st.builds(
+                d.ErrorInfo,
+                type=st.text(min_size=1, max_size=20),
+                message=short_text,
+                code=opt_text,
+                retryable=st.booleans(),
+            )
+        ),
+    )
+
+
+def scores(trial_id: st.SearchStrategy[str]) -> st.SearchStrategy[d.Score]:
+    return st.builds(
+        d.Score,
+        trial_id=trial_id,
+        evaluator_id=st.text(min_size=1, max_size=12),
+        evaluator_version=st.just("1.0.0"),
+        name=st.text(min_size=1, max_size=12),
+        value=finite_floats,
+        passed=st.none() | st.booleans(),
+        rationale=opt_text,
+        confidence=st.none() | st.floats(min_value=0, max_value=1),
+    )
+
+
+@st.composite
+def finding_codes(draw: st.DrawFn) -> tuple[FindingCategory, str]:
+    kind = draw(st.sampled_from(["taxonomy", "policy", "plugin"]))
+    number = draw(st.integers(min_value=0, max_value=999))
+    if kind == "policy":
+        return FindingCategory.POL, f"POL:{draw(slugs)}"
+    if kind == "plugin":
+        vendor = draw(st.from_regex(r"[A-Z0-9]{1,8}", fullmatch=True))
+        return draw(st.sampled_from(FindingCategory)), f"X-{vendor}-{number:03d}"
+    category = draw(st.sampled_from([c for c in FindingCategory if c is not FindingCategory.POL]))
+    return category, f"{category.value}-{number:03d}"
+
+
+@st.composite
+def findings(draw: st.DrawFn, trial_id: st.SearchStrategy[str]) -> d.Finding:
+    category, code = draw(finding_codes())
+    return d.Finding(
+        trial_id=draw(trial_id),
+        category=category,
+        code=code,
+        severity=draw(st.sampled_from(Severity)),
+        span_ids=tuple(draw(st.lists(st.text(min_size=1, max_size=16), max_size=3))),
+        evidence=draw(json_values),
+        evaluator_id=draw(st.text(min_size=1, max_size=12)),
+    )
+
+
+def violations(trial_id: st.SearchStrategy[str]) -> st.SearchStrategy[d.Violation]:
+    return st.builds(
+        d.Violation,
+        trial_id=trial_id,
+        policy_id=slugs,
+        policy_version=digests,
+        severity=st.sampled_from(Severity),
+        action_taken=st.sampled_from(ViolationAction),
+        span_id=opt_text,
+        context=json_values,
+    )
+
+
+@st.composite
+def experiments(draw: st.DrawFn) -> d.Experiment:
+    run_ids = draw(st.lists(ids("run"), min_size=2, max_size=4, unique=True))
+    return d.Experiment(
+        id=draw(ids("exp")),
+        run_ids=tuple(run_ids),
+        baseline_run_id=draw(st.sampled_from(run_ids)),
+        metrics_diff=draw(st.dictionaries(st.text(max_size=8), json_values, max_size=3)),
+        per_case_diff=tuple(draw(st.lists(json_values, max_size=3))),
+        stat_tests=draw(st.dictionaries(st.text(max_size=8), json_values, max_size=3)),
+    )
+
+
+@st.composite
+def condition_results(draw: st.DrawFn) -> d.ConditionResult:
+    low, high = draw(intervals())
+    return d.ConditionResult(
+        id=draw(st.text(min_size=1, max_size=16)),
+        observed=draw(st.none() | finite_floats),
+        expected=draw(short_text),
+        ci_low=low,
+        ci_high=high,
+        n=draw(st.none() | small_ints),
+        outcome=draw(st.sampled_from(ConditionOutcome)),
+        reason=draw(opt_text),
+        evidence_refs=tuple(draw(st.lists(short_text, max_size=3))),
+    )
+
+
+gate_decisions = st.builds(
+    d.GateDecision,
+    id=ids("gdc"),
+    gate_id=slugs,
+    gate_version=digests,
+    run_id=ids("run"),
+    baseline_run_id=st.none() | ids("run"),
+    result=st.sampled_from(GateResult),
+    conditions=st.lists(condition_results(), max_size=3).map(tuple),
+    signature=opt_text,
+    created_at=utc_datetimes,
+)
+
+
+@st.composite
+def variable_uses(draw: st.DrawFn) -> d.VariableUse:
+    secret = draw(st.booleans())
+    source = draw(st.sampled_from(["env", "dotenv", "default", "secret_store", "unresolved"]))
+    carries_value = not secret and source != "unresolved"
+    return d.VariableUse(
+        name=draw(st.from_regex(r"[A-Z][A-Z0-9_]{0,15}", fullmatch=True)),
+        secret=secret,
+        source=source,
+        value=draw(short_text) if carries_value else None,
+        file="agenttrust.yaml",
+        path=draw(st.from_regex(r"[a-z]+(\.[a-z_]+){0,3}", fullmatch=True)),
+    )
+
+
+@st.composite
+def run_manifests(draw: st.DrawFn) -> d.RunManifest:
+    agent_version = draw(agent_versions)
+    suites = draw(st.lists(suite_versions, max_size=3, unique_by=lambda s: s.name))
+    run = draw(runs(agent_version_id=agent_version.id))
+    run = run.model_copy(
+        update={
+            "suite_versions": tuple(
+                d.SuiteVersionRef(name=s.name, config_hash=s.config_hash) for s in suites
+            )
+        }
+    )
+    snapshot = d.ConfigSnapshot(
+        files=tuple(
+            draw(st.lists(st.builds(d.SnapshotFile, path=rel_paths, sha256=digests), max_size=3))
+        ),
+        variables=tuple(draw(st.lists(variable_uses(), max_size=3))),
+    )
+    return d.RunManifest(
+        run=run, agent_version=agent_version, suites=tuple(suites), config_snapshot=snapshot
+    )
+
+
+@st.composite
+def trial_records(draw: st.DrawFn) -> d.TrialRecord:
+    trial_id = draw(ids("trl"))
+    same = st.just(trial_id)
+    return d.TrialRecord(
+        trial=draw(trials(trial_id=trial_id)),
+        scores=tuple(draw(st.lists(scores(same), max_size=2))),
+        findings=tuple(draw(st.lists(findings(same), max_size=2))),
+        violations=tuple(draw(st.lists(violations(same), max_size=2))),
+    )
+
+
+ALL_ENTITIES: dict[str, st.SearchStrategy[Any]] = {
+    "ToolSpec": tool_specs,
+    "ModelRef": model_refs,
+    "AgentVersion": agent_versions,
+    "SuiteVersion": suite_versions,
+    "RunEnv": run_envs,
+    "CostSummary": cost_summaries,
+    "MetricValue": metric_values(),
+    "TrialCounts": trial_counts(),
+    "Run": runs(),
+    "Trial": trials(),
+    "Score": scores(ids("trl")),
+    "Finding": findings(ids("trl")),
+    "Violation": violations(ids("trl")),
+    "Experiment": experiments(),
+    "ConditionResult": condition_results(),
+    "GateDecision": gate_decisions,
+    "VariableUse": variable_uses(),
+    "RunManifest": run_manifests(),
+    "TrialRecord": trial_records(),
+}
