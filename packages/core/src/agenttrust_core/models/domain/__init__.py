@@ -13,6 +13,7 @@ from agenttrust_core.models.domain.agent import (
     SuiteVersionRef,
     ToolSpec,
 )
+from agenttrust_core.models.domain.case import TestCase
 from agenttrust_core.models.domain.gate import ConditionResult, Experiment, GateDecision
 from agenttrust_core.models.domain.persistence import (
     ConfigSnapshot,
@@ -53,6 +54,7 @@ __all__ = [
     "SnapshotFile",
     "SuiteVersion",
     "SuiteVersionRef",
+    "TestCase",
     "TokenUsage",
     "ToolSpec",
     "Trial",

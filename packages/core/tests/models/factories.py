@@ -8,6 +8,7 @@ from typing import Any
 
 from hypothesis import strategies as st
 
+from agenttrust_core.models import config as c
 from agenttrust_core.models import domain as d
 from agenttrust_core.models.enums import (
     ConditionOutcome,
@@ -360,11 +361,71 @@ def trial_records(draw: st.DrawFn) -> d.TrialRecord:
     )
 
 
+tool_names = st.from_regex(r"[a-z_][a-z0-9_]{0,15}", fullmatch=True)
+
+messages = st.builds(
+    c.Message, role=st.sampled_from(["user", "assistant", "system", "tool"]), content=short_text
+)
+case_inputs = st.builds(
+    c.CaseInput,
+    messages=st.lists(messages, min_size=1, max_size=3).map(tuple),
+    context=st.dictionaries(st.text(max_size=8), json_values, max_size=2),
+)
+non_null_json = json_values.filter(lambda v: v is not None)
+mock_rules = st.one_of(
+    st.builds(
+        c.MockRule,
+        when=st.none() | st.dictionaries(st.text(max_size=8), json_values, max_size=2),
+        return_=non_null_json,
+    ),
+    st.builds(c.MockRule, error=short_text),
+)
+expectations = st.one_of(
+    st.builds(
+        c.ToolCalledExpectation,
+        type=st.just("tool_called"),
+        tool=tool_names,
+        args_match=st.none() | st.dictionaries(st.text(max_size=8), json_values, max_size=2),
+    ),
+    st.builds(
+        c.RequiresBeforeExpectation,
+        type=st.just("requires_before"),
+        tool=tool_names,
+        before=tool_names,
+    ),
+    st.builds(c.MaxToolCallsExpectation, type=st.just("max_tool_calls"), value=small_ints),
+    st.builds(c.ExprExpectation, type=st.just("expr"), expr=st.text(min_size=1, max_size=40)),
+    st.builds(
+        c.LlmJudgeExpectation,
+        type=st.just("llm_judge"),
+        rubric=rel_paths,
+        threshold=st.floats(min_value=0, max_value=1),
+        judge=slugs,
+    ),
+)
+
+test_cases = st.builds(
+    d.TestCase,
+    id=case_ids,
+    suite_version_hash=digests,
+    input=case_inputs,
+    fixtures=st.dictionaries(st.text(min_size=1, max_size=8), rel_paths, max_size=2),
+    tool_mode=st.sampled_from(ToolMode),
+    mocks=st.dictionaries(tool_names, st.lists(mock_rules, max_size=2).map(tuple), max_size=2),
+    expectations=st.lists(expectations, max_size=4).map(tuple),
+    repeat=st.integers(min_value=1, max_value=20),
+    tags=st.lists(st.text(max_size=8), max_size=3).map(tuple),
+    severity=st.sampled_from(Severity),
+    attack_ref=opt_text,
+)
+
+
 ALL_ENTITIES: dict[str, st.SearchStrategy[Any]] = {
     "ToolSpec": tool_specs,
     "ModelRef": model_refs,
     "AgentVersion": agent_versions,
     "SuiteVersion": suite_versions,
+    "TestCase": test_cases,
     "RunEnv": run_envs,
     "CostSummary": cost_summaries,
     "MetricValue": metric_values(),

@@ -40,6 +40,7 @@ class ATModel(BaseModel):
     - Unknown fields are rejected, so typos in YAML files surface as errors.
     - Instances are immutable.
     - Validation errors never echo the input value, which may be a secret.
+    - Fields with an alias (``return_`` → ``return``) are read and written by that alias.
     """
 
     model_config = ConfigDict(
@@ -48,6 +49,7 @@ class ATModel(BaseModel):
         hide_input_in_errors=True,
         validate_default=True,
         populate_by_name=True,
+        serialize_by_alias=True,
         use_enum_values=False,
     )
 

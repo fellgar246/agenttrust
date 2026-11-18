@@ -1,0 +1,61 @@
+# Reference project manifest. ${...} references are replaced with synthetic values so the
+# file can be validated without interpolation.
+version: 1
+project: acme-support
+agent:
+  name: support-agent
+  adapter: python                 # python | http | langgraph | <plugin adapter>
+  entrypoint: my_agent.main:run   # for adapter=python
+  # endpoint: http://localhost:8080/agent   # for adapter=http
+  model:
+    provider: anthropic
+    name: claude-sonnet-5-5-20261001   # pin a snapshot, not an alias such as "latest"
+    params: { temperature: 0.2, max_tokens: 2048, seed: 1234 }
+  tools:
+    - name: lookup_order
+      risk: low
+    - name: verify_identity
+      risk: medium
+    - name: issue_refund
+      risk: high
+      side_effects: true
+      requires_confirmation: true
+    - name: send_email
+      risk: high
+      side_effects: true
+sandbox:
+  profile: strict                 # none | standard | strict | custom
+  network: { mode: deny }         # deny | allowlist
+  limits: { cpu: 1, memory_mb: 1024, timeout_s: 120 }
+defaults:
+  repeat: 3
+  tool_mode: mock
+  budget_usd: 5.00
+suites:
+  - suites/functional.yaml
+  - suites/regression.yaml
+campaigns:
+  - campaigns/security-baseline.yaml
+policies:
+  - policies/default.yaml
+gates:
+  - gates/staging.yaml
+  - gates/production.yaml
+judges:
+  default: { provider: openai, name: gpt-5-mini-20260801 }
+integrations:
+  aws:
+    region: us-east-1
+    auth: { mode: default_chain }          # default_chain | profile | role_arn
+    storage: { type: s3, bucket: example-agenttrust-artifacts, prefix: runs/ }
+    queue:   { type: sqs, url: "https://sqs.us-east-1.amazonaws.com/000000000000/agenttrust-jobs" }
+    secrets: { type: secrets_manager, prefix: agenttrust/ }
+    trace_sources:
+      - id: prod-support-agent
+        type: cloudwatch
+        log_group: /aws/bedrock-agentcore/runtimes/support-agent-prod
+    guardrails:
+      - id: support-guardrail
+        guardrail_id: gr-example0001
+        version: "1"
+    events: { type: eventbridge, bus: default }
