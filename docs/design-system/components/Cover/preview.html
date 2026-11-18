@@ -1,0 +1,58 @@
+<!-- @dsCard height=288 -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AgentTrust</title>
+<style>
+  html, body { margin:0; height:100%; }
+  body { background:var(--page); color:var(--text-primary); font-family:var(--font-sans); overflow:hidden; }
+  .cover { position:relative; height:288px; overflow:hidden; }
+  .art { position:absolute; top:0; left:480px; width:480px; height:288px; overflow:hidden; }
+  .art svg { display:block; width:520px; height:288px; }
+  .brand { fill:var(--action-primary); }
+  .tint { fill:var(--brand-tint); }
+  .deep { fill:var(--text-primary); }
+  .good { fill:var(--status-good); }
+  .crit { fill:var(--status-critical); }
+  .blk { rx:var(--radius-lg); }
+  .sm { rx:var(--radius-sm); }
+  .wh { fill:none; stroke:var(--text-primary); stroke-width:2; stroke-linecap:square; }
+  .dot { fill:var(--text-primary); }
+  .thr { fill:none; stroke:var(--text-secondary); stroke-width:1; stroke-dasharray:4 4; }
+  .words { position:absolute; left:var(--space-6); bottom:var(--space-6); max-width:440px; }
+  .name { margin:0; font-size:72px; line-height:.95; font-weight:600; letter-spacing:-.01em; color:var(--text-primary); }
+  .tag { margin:var(--space-2) 0 0 2px; font-size:14px; line-height:20px; color:var(--text-secondary); }
+</style>
+</head>
+<body>
+<div class="cover">
+<div class="art" aria-hidden="true">
+<svg viewBox="0 0 520 288" width="520" height="288">
+<!--
+  blocks      action-primary 144×280 slab bled off the top (the brand blue, largest) · brand-tint 192×184 (relief, carries the pattern) · text-primary 136×216 bleeding off the right edge (deep ink) · status-good 48×24 and status-critical 24×24 kept small because they only ever mean a state — ≈38% of 960×288
+  arrangement one tall slab with satellites; bottoms on one line space-6 above the edge; space-4 gutters
+  pattern     literal motif: six confidence-interval whiskers (2px rule, 10px caps, 8px estimate dot) against one dashed threshold rule, from MetricWithCI and the principle "every aggregate metric shows its interval"
+  scales      sides in space-2 multiples; gutters space-4; whisker pitch space-6 (24px); block corners radius-lg, state blocks radius-sm
+-->
+<rect class="brand blk" x="16" y="-16" width="144" height="280" rx="8"/>
+<rect class="good sm" x="176" y="40" width="48" height="24" rx="4"/>
+<rect class="crit sm" x="240" y="40" width="24" height="24" rx="4"/>
+<rect class="tint blk" x="176" y="80" width="192" height="184" rx="8"/>
+<rect class="deep blk" x="384" y="48" width="136" height="216" rx="8"/>
+<line class="thr" x1="280" y1="96" x2="280" y2="248"/>
+<path class="wh" d="M220 108H340M220 103v10M340 103v10"/><circle class="dot" cx="300" cy="108" r="4"/>
+<path class="wh" d="M248 132H352M248 127v10M352 127v10"/><circle class="dot" cx="312" cy="132" r="4"/>
+<path class="wh" d="M232 156H328M232 151v10M328 151v10"/><circle class="dot" cx="284" cy="156" r="4"/>
+<path class="wh" d="M264 180H352M264 175v10M352 175v10"/><circle class="dot" cx="316" cy="180" r="4"/>
+<path class="wh" d="M196 204H300M196 199v10M300 199v10"/><circle class="dot" cx="252" cy="204" r="4"/>
+<path class="wh" d="M240 228H340M240 223v10M340 223v10"/><circle class="dot" cx="296" cy="228" r="4"/>
+</svg>
+</div>
+<div class="words">
+<h1 class="name">AgentTrust</h1>
+<p class="tag">Evidence before verdicts.</p>
+</div>
+</div>
+</body>
+</html>

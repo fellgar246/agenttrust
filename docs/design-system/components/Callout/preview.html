@@ -1,0 +1,12 @@
+<!-- @dsCard group="Feedback" height=300 subtitle="Info, warning, critical" -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Callout — preview</title></head>
+<body>
+<div class="at-pad at-stack">
+  <div class="at-callout"><svg class="at-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg><div class="at-callout__title">No findings in tested categories</div><div class="at-callout__body">3 of 11 taxonomy categories were not measured in this run. See report limits before treating a clean result as evidence of robustness.</div></div>
+  <div class="at-callout at-callout--warning"><svg class="at-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 4.2 2.6 17.5A2 2 0 0 0 4.3 20.5h15.4a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0z"/><path d="M12 9.5v4M12 17h.01"/></svg><div class="at-callout__title">Judge refund_quality is uncalibrated</div><div class="at-callout__body">κ 0.42 is below 0.60, so conditions based on it will not block. Add labels with <span class="at-code">agenttrust judges label</span> and recalibrate.</div></div>
+  <div class="at-callout at-callout--critical"><svg class="at-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m15 9-6 6M9 9l6 6"/></svg><div class="at-callout__title">Gate production failed</div><div class="at-callout__body">2 of 7 conditions not met: attack success rate 6.7% is above 2.0%, and 1 critical policy violation.</div></div>
+</div>
+</body>
+</html>

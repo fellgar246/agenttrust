@@ -1,0 +1,31 @@
+# --- AgentTrust: local results and secrets ---
+.agenttrust/
+.env
+.env.*
+!.env.example
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+build/
+dist/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.hypothesis/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# --- Node / web UI ---
+node_modules/
+.next/
+
+# --- Editors and OS ---
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/settings.json.example

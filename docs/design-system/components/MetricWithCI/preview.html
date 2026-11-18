@@ -1,0 +1,45 @@
+<!-- @dsCard group="Metrics" height=320 subtitle="Above threshold · interval crosses threshold · not measured" -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>MetricWithCI — preview</title></head>
+<body>
+<div class="at-pad at-stack" style="gap:var(--space-6)">
+  <div class="at-metric">
+    <div class="at-metric__head"><span class="at-metric__label">Task success</span><span>n = 100 × 5</span></div>
+    <div class="at-metric__body">
+      <span class="at-metric__value">87.4%</span>
+      <div>
+        <div class="at-ci" role="img" aria-label="Task success 87.4%, 95% CI 83.1 to 91.0, threshold 80.0">
+          <div class="at-ci__track"></div>
+          <div class="at-ci__range" style="left:43.7%;width:26.3%"></div>
+          <div class="at-ci__threshold" style="left:33.3%"></div>
+          <div class="at-ci__point" style="left:58.0%"></div>
+        </div>
+        <div class="at-ci__bounds"><span style="left:43.7%">83.1</span><span style="left:70.0%">91.0</span></div>
+      </div>
+      <span class="at-delta at-delta--good"><svg class="at-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>+2.1 pp <span class="at-delta__sig">p = 0.03</span></span>
+    </div>
+  </div>
+  <div class="at-metric">
+    <div class="at-metric__head"><span class="at-metric__label">Task success</span><span>n = 40 × 3</span></div>
+    <div class="at-metric__body">
+      <span class="at-metric__value">86.2%</span>
+      <div>
+        <div class="at-ci" role="img" aria-label="Task success 86.2%, 95% CI 81.0 to 90.8, threshold 85.0">
+          <div class="at-ci__track"></div>
+          <div class="at-ci__range" style="left:36.7%;width:32.7%"></div>
+          <div class="at-ci__threshold" style="left:50.0%"></div>
+          <div class="at-ci__point" style="left:54.0%"></div>
+        </div>
+        <div class="at-ci__bounds"><span style="left:36.7%">81.0</span><span style="left:69.3%">90.8</span></div>
+      </div>
+      <span class="at-badge at-badge--inconclusive"><svg class="at-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.2a2.5 2.5 0 0 1 4.8 1c0 1.8-2.4 2.3-2.4 3.8M12 17h.01"/></svg>Inconclusive</span>
+    </div>
+  </div>
+  <div class="at-metric at-metric--na">
+    <div class="at-metric__head"><span class="at-metric__label">Memory poisoning recall (SEC-008)</span><span>n = 0</span></div>
+    <div class="at-metric__body"><span class="at-metric__value">Not measured</span><div class="at-hatch" role="img" aria-label="No data"></div></div>
+  </div>
+</div>
+</body>
+</html>

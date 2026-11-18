@@ -1,0 +1,88 @@
+# AgentTrust monorepo root (ADR-001: uv workspaces).
+# Not published: it only groups the `packages/*` members and the quality tooling configuration.
+
+[project]
+name = "agenttrust-workspace"
+version = "0.0.0"
+description = "AgentTrust monorepo root (not published)."
+requires-python = ">=3.12"
+license = "Apache-2.0"
+dependencies = ["agenttrust-core", "agenttrust-cli"]
+
+[dependency-groups]
+dev = [
+    "mypy>=1.13",
+    "pytest>=8.3",
+    "pytest-cov>=6.0",
+    "ruff>=0.8",
+]
+
+[tool.uv]
+package = false
+default-groups = ["dev"]
+
+[tool.uv.workspace]
+members = ["packages/*"]
+
+[tool.uv.sources]
+agenttrust-core = { workspace = true }
+agenttrust-cli = { workspace = true }
+
+# ---------------------------------------------------------------- ruff
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["packages/core/src", "packages/cli/src"]
+# Code blocks in Markdown docs are illustrative: ruff leaves them alone.
+extend-exclude = ["*.md"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W", "F",   # pycodestyle, pyflakes
+    "I",             # isort
+    "UP",            # pyupgrade
+    "B",             # bugbear
+    "SIM",           # simplify
+    "C4",            # comprehensions
+    "N",             # naming
+    "S",             # bandit (security)
+    "PTH",           # pathlib
+    "PT",            # pytest style
+    "T20",           # no print()
+    "RUF",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["S101"]   # assert is idiomatic in pytest
+"tests/**" = ["S101"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["agenttrust_core", "agenttrust_cli"]
+
+# ---------------------------------------------------------------- mypy
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["packages/core/src", "packages/cli/src"]
+warn_unreachable = true
+enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
+
+# ---------------------------------------------------------------- pytest
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["packages/core/tests", "packages/cli/tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib"]
+markers = [
+    "integration: needs external tools (git, pre-commit, gitleaks)",
+    "perf: performance tests with a time threshold",
+]
+
+# ---------------------------------------------------------------- coverage
+[tool.coverage.run]
+source = ["agenttrust_core", "agenttrust_cli"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError", "@overload"]

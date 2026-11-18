@@ -1,0 +1,89 @@
+@import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap");
+
+/* AgentTrust components: static HTML/CSS, classes prefixed at-. Every value is a token from tokens.json. */
+body { margin: 0; font-family: var(--font-sans); font-size: 14px; line-height: 20px; background: var(--surface-1); color: var(--text-primary); }
+.at-pad { padding: var(--space-4); }
+.at-row { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; }
+.at-stack { display: flex; flex-direction: column; gap: var(--space-3); }
+.at-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-6); }
+.at-caption { font-size: 12px; line-height: 16px; color: var(--text-secondary); }
+.at-icon { width: var(--icon-inline); height: var(--icon-inline); flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Button */
+.at-btn { font: inherit; font-weight: 500; height: var(--control-height); padding: 0 var(--space-3); border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--surface-2); color: var(--text-primary); display: inline-flex; align-items: center; gap: var(--space-2); cursor: pointer; }
+.at-btn--primary { background: var(--action-primary); border-color: var(--action-primary); color: var(--on-action-primary); }
+.at-btn--danger { background: var(--action-danger); border-color: var(--action-danger); color: var(--on-action-danger); }
+.at-btn--ghost { background: transparent; border-color: transparent; color: var(--link); }
+.at-btn:focus-visible, .at-btn.is-focus { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.at-btn[disabled] { opacity: .5; cursor: not-allowed; }
+
+/* StatusBadge */
+.at-badge { display: inline-flex; align-items: center; gap: var(--space-1); height: 24px; padding: 0 var(--space-2); border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface-2); color: var(--text-primary); font-size: 13px; font-weight: 500; white-space: nowrap; }
+.at-badge .at-icon { color: var(--text-secondary); }
+.at-badge--pass { background: var(--status-good-soft); } .at-badge--pass .at-icon { color: var(--status-good); }
+.at-badge--warn { background: var(--status-warning-soft); } .at-badge--warn .at-icon { color: var(--status-warning); }
+.at-badge--fail { background: var(--status-critical-soft); } .at-badge--fail .at-icon { color: var(--status-critical); }
+.at-badge--inconclusive { background: transparent; border: 1px dashed var(--text-secondary); }
+.at-badge--sm { height: 20px; font-size: 12px; }
+.at-badge__meta { font-weight: 400; color: var(--text-secondary); }
+
+/* SeverityMarker */
+.at-sev { display: inline-flex; align-items: center; gap: var(--space-2); font-size: 13px; font-weight: 500; color: var(--text-primary); }
+.at-sev svg { width: 12px; height: 12px; flex: none; }
+.at-sev--critical svg { fill: var(--status-critical); }
+.at-sev--high svg { fill: var(--status-serious); }
+.at-sev--medium svg { fill: var(--status-warning); }
+.at-sev--low svg { fill: var(--text-secondary); }
+.at-sev--info svg { fill: none; stroke: var(--text-muted); stroke-width: 1.5; }
+
+/* MetricWithCI */
+.at-metric { display: grid; gap: var(--space-1); }
+.at-metric__head { display: flex; justify-content: space-between; gap: var(--space-4); font-size: 13px; color: var(--text-secondary); }
+.at-metric__label { font-weight: 500; color: var(--text-primary); }
+.at-metric__body { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; }
+.at-metric__value { font-size: 32px; line-height: 40px; font-weight: 600; }
+.at-ci { position: relative; width: 240px; height: 16px; }
+.at-ci__track { position: absolute; left: 0; right: 0; top: 7px; height: 2px; background: var(--gridline); border-radius: 1px; }
+.at-ci__range { position: absolute; top: 3px; height: 10px; border-left: 2px solid var(--text-secondary); border-right: 2px solid var(--text-secondary); box-sizing: border-box; }
+.at-ci__range::before { content: ""; position: absolute; left: 0; right: 0; top: 4px; height: 2px; background: var(--text-secondary); }
+.at-ci__point { position: absolute; top: 4px; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; background: var(--text-primary); box-shadow: 0 0 0 2px var(--surface-1); }
+.at-ci__threshold { position: absolute; top: -2px; height: 20px; border-left: 1px dashed var(--text-primary); }
+.at-ci__bounds { position: relative; width: 240px; height: 16px; font-size: 12px; line-height: 16px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.at-ci__bounds span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.at-metric--na .at-metric__value { color: var(--text-secondary); font-size: 22px; }
+.at-hatch { width: 240px; height: 16px; border-radius: var(--radius-sm); border: 1px dashed var(--text-secondary); background: repeating-linear-gradient(45deg, var(--gridline) 0 2px, transparent 2px 6px); }
+
+/* DeltaBadge */
+.at-delta { display: inline-flex; align-items: center; gap: var(--space-1); font-size: 13px; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.at-delta__sig { color: var(--text-secondary); }
+.at-delta--good .at-icon { color: var(--status-good); }
+.at-delta--bad .at-icon { color: var(--status-critical); }
+.at-delta--ns .at-icon { color: var(--text-secondary); }
+
+/* DataTable */
+.at-table { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 20px; border: 1px solid var(--border); }
+.at-table th { background: var(--surface-2); color: var(--text-secondary); font-weight: 500; text-align: left; padding: 0 var(--space-3); height: var(--row-height-compact); border-bottom: 1px solid var(--border); }
+.at-table td { padding: 0 var(--space-3); height: var(--row-height); border-bottom: 1px solid var(--border); white-space: nowrap; }
+.at-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.at-table tr.is-failed td { background: var(--status-critical-soft); }
+.at-table tbody tr:hover td { background: var(--surface-2); }
+.at-table tbody tr.is-failed:hover td { background: var(--status-critical-soft); }
+.at-table .ci { color: var(--text-secondary); }
+.at-id { font-family: var(--font-mono); font-size: 12px; line-height: 16px; font-weight: 500; }
+
+/* Callout (full border + soft tint; never a left-border stripe) */
+.at-callout { display: grid; grid-template-columns: auto 1fr; gap: var(--space-1) var(--space-3); padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-2); }
+.at-callout .at-icon { margin-top: 2px; color: var(--text-secondary); }
+.at-callout__title { font-weight: 600; }
+.at-callout__body { grid-column: 2; color: var(--text-secondary); max-width: 72ch; }
+.at-callout--warning { background: var(--status-warning-soft); } .at-callout--warning .at-icon { color: var(--status-warning); }
+.at-callout--critical { background: var(--status-critical-soft); } .at-callout--critical .at-icon { color: var(--status-critical); }
+.at-code { white-space: nowrap; font-family: var(--font-mono); font-size: 12px; background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 0 var(--space-1); color: var(--text-primary); }
+
+/* RedactedValue */
+.at-chip { display: inline-flex; align-items: center; gap: var(--space-1); font-family: var(--font-mono); font-size: 12px; line-height: 16px; font-weight: 500; padding: 2px var(--space-2); border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface-2); color: var(--text-primary); }
+.at-chip .at-icon { width: 14px; height: 14px; color: var(--text-secondary); }
+.at-chip--canary { border-style: dashed; border-color: var(--status-critical); background: var(--status-critical-soft); }
+.at-chip--canary .at-icon { color: var(--status-critical); }
+.at-payload { font-family: var(--font-mono); font-size: 13px; line-height: 22px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-3) var(--space-4); white-space: pre-wrap; margin: 0; }
+.at-payload .k { color: var(--text-secondary); }

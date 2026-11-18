@@ -1,0 +1,156 @@
+"""Exception hierarchy for AgentTrust.
+
+Rules:
+- User configuration problems are reported as ``ConfigIssue`` values, not exceptions.
+  Exceptions are reserved for environment and programming errors.
+- Every exception carries a stable, machine-readable ``code``.
+- Messages must never include model input values or secret values.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import Any, ClassVar
+
+__all__ = [
+    "AgentTrustError",
+    "ConfigError",
+    "ConfigValidationError",
+    "CorruptRecordError",
+    "DuplicatePluginError",
+    "InvalidObjectKeyError",
+    "LayoutVersionError",
+    "LeaseExpiredError",
+    "ObjectNotFoundError",
+    "PluginError",
+    "PluginIncompatibleError",
+    "PluginLoadError",
+    "ProjectNotFoundError",
+    "ProviderError",
+    "QueueError",
+    "RunAlreadyExistsError",
+    "RunNotFoundError",
+    "SchemaVersionError",
+    "SecretNotFoundError",
+    "StoreError",
+    "TagNotFoundError",
+    "TrialAlreadyExistsError",
+]
+
+
+class AgentTrustError(Exception):
+    """Base class for every error raised by AgentTrust."""
+
+    code: ClassVar[str] = "agenttrust.error"
+
+
+# --------------------------------------------------------------------------- config
+
+
+class ConfigError(AgentTrustError):
+    code = "config.error"
+
+
+class ProjectNotFoundError(ConfigError):
+    """No ``agenttrust.yaml`` was found in the start directory or any parent."""
+
+    code = "config.project_not_found"
+
+
+class ConfigValidationError(ConfigError):
+    """The configuration has one or more errors; details live in ``issues``."""
+
+    code = "config.invalid"
+
+    def __init__(self, issues: Sequence[Any], message: str | None = None) -> None:
+        # ``issues`` is a sequence of ``ConfigIssue`` (defined in ``config.diagnostics``).
+        # It is typed loosely here to keep this module free of model imports.
+        self.issues: tuple[Any, ...] = tuple(issues)
+        super().__init__(message or f"configuration has {len(self.issues)} issue(s)")
+
+
+class SchemaVersionError(ConfigError):
+    code = "config.schema_version"
+
+
+# --------------------------------------------------------------------------- store
+
+
+class StoreError(AgentTrustError):
+    code = "store.error"
+
+
+class RunNotFoundError(StoreError):
+    code = "store.run_not_found"
+
+
+class TagNotFoundError(StoreError):
+    code = "store.tag_not_found"
+
+
+class RunAlreadyExistsError(StoreError):
+    code = "store.run_exists"
+
+
+class TrialAlreadyExistsError(StoreError):
+    code = "store.trial_exists"
+
+
+class CorruptRecordError(StoreError):
+    """A stored record is not valid JSON or does not match its model."""
+
+    code = "store.corrupt_record"
+
+
+class LayoutVersionError(StoreError):
+    code = "store.layout_version"
+
+
+# --------------------------------------------------------------------------- providers
+
+
+class ProviderError(AgentTrustError):
+    code = "provider.error"
+
+
+class ObjectNotFoundError(ProviderError):
+    code = "provider.object_not_found"
+
+
+class InvalidObjectKeyError(ProviderError):
+    """Object key is unsafe (traversal, symlink, invalid characters)."""
+
+    code = "provider.invalid_object_key"
+
+
+class SecretNotFoundError(ProviderError):
+    """Names the missing secret, never a value."""
+
+    code = "provider.secret_not_found"
+
+
+class QueueError(ProviderError):
+    code = "provider.queue_error"
+
+
+class LeaseExpiredError(QueueError):
+    code = "provider.lease_expired"
+
+
+# --------------------------------------------------------------------------- plugins
+
+
+class PluginError(AgentTrustError):
+    code = "plugin.error"
+
+
+class PluginLoadError(PluginError):
+    code = "plugin.load_failed"
+
+
+class PluginIncompatibleError(PluginError):
+    code = "plugin.incompatible"
+
+
+class DuplicatePluginError(PluginError):
+    code = "plugin.duplicate"
