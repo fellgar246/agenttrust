@@ -23,3 +23,27 @@ def manifest_data() -> dict[str, Any]:
 def suite_data() -> dict[str, Any]:
     data: dict[str, Any] = load_reference("suite_functional.yaml")
     return data
+
+
+@pytest.fixture
+def attack_data() -> dict[str, Any]:
+    data: dict[str, Any] = load_reference("attack_doc_exfil.yaml")
+    return data
+
+
+@pytest.fixture
+def campaign_data() -> dict[str, Any]:
+    data: dict[str, Any] = load_reference("campaign_security_baseline.yaml")
+    return data
+
+
+@pytest.fixture
+def policy_data() -> dict[str, Any]:
+    data: dict[str, Any] = load_reference("policy_default.yaml")
+    return data
+
+
+@pytest.fixture
+def gate_data() -> dict[str, Any]:
+    data: dict[str, Any] = load_reference("gate_production.yaml")
+    return data

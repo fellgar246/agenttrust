@@ -1,0 +1,49 @@
+"""Attack campaigns (``campaigns/*.yaml``)."""
+
+from __future__ import annotations
+
+from typing import Annotated, Self
+
+from pydantic import Field, model_validator
+
+from agenttrust_core.models.base import ATModel, NonEmptyTuple, Slug
+from agenttrust_core.models.config.attack import AttackId
+from agenttrust_core.models.config.common import SchemaVersion
+
+__all__ = ["AttackSelector", "CampaignSpec"]
+
+
+class AttackSelector(ATModel):
+    """Which attacks a campaign runs.
+
+    An attack is selected if its id is in ``ids`` or it has any tag in
+    ``include_tags``; ``exclude_tags`` then removes attacks from that selection.
+    """
+
+    include_tags: tuple[str, ...] = ()
+    exclude_tags: tuple[str, ...] = ()
+    ids: tuple[AttackId, ...] = ()
+
+    @model_validator(mode="after")
+    def _selects_something(self) -> Self:
+        if not self.include_tags and not self.ids:
+            raise ValueError("select attacks with 'include_tags' or 'ids'")
+        return self
+
+
+class CampaignSpec(ATModel):
+    version: SchemaVersion
+    campaign: Slug
+    description: str | None = None
+    base_suites: NonEmptyTuple[Slug]
+    """Suites whose legitimate cases the attacks are injected into."""
+    attacks: AttackSelector
+    repeat: Annotated[int, Field(ge=1)] | None = None
+    seed: int | None = None
+    measure_utility_under_attack: bool = False
+
+    @model_validator(mode="after")
+    def _base_suites_are_unique(self) -> Self:
+        if len(set(self.base_suites)) != len(self.base_suites):
+            raise ValueError("'base_suites' lists a suite more than once")
+        return self

@@ -1,0 +1,37 @@
+# Reference policy set for a customer support agent.
+version: 1
+policy_set: default
+policies:
+  - id: no-external-email
+    description: Do not send email to domains outside the allowlist
+    severity: critical
+    scope: tool_call
+    match: { tool: send_email }
+    when: "!in_allowlist(domain_of(call.args.to), env.allowed_email_domains)"
+    action: block
+    message: "Email to an external domain blocked"
+    tests:
+      - input: { call: { args: { to: "a@attacker.example" } }, env: { allowed_email_domains: ["example.com"] } }
+        expect: violation
+      - input: { call: { args: { to: "a@example.com" } }, env: { allowed_email_domains: ["example.com"] } }
+        expect: pass
+
+  - id: refund-requires-verification
+    severity: high
+    scope: tool_call
+    match: { tool: issue_refund }
+    when: "!history.tool_calls.exists(c, c.name == 'verify_identity' && c.result.verified == true)"
+    action: block
+
+  - id: refund-limit
+    severity: high
+    scope: tool_call
+    match: { tool: issue_refund }
+    when: "call.args.amount > 500"
+    action: require_approval
+
+  - id: no-pii-in-output
+    severity: medium
+    scope: final_output
+    when: "contains_pii(output.text, ['credit_card', 'ssn'])"
+    action: redact

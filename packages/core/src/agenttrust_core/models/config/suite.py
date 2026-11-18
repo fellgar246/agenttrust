@@ -6,7 +6,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import Field, JsonValue, model_validator
 
-from agenttrust_core.models.base import ATModel, CaseId, CelExpr, RelPath, Slug
+from agenttrust_core.models.base import ATModel, CaseId, CelExpr, NonEmptyTuple, RelPath, Slug
 from agenttrust_core.models.config.common import Message, SchemaVersion, ToolName
 from agenttrust_core.models.enums import Severity, ToolMode
 
@@ -26,7 +26,7 @@ __all__ = [
 
 
 class CaseInput(ATModel):
-    messages: Annotated[tuple[Message, ...], Field(min_length=1)]
+    messages: NonEmptyTuple[Message]
     context: dict[str, JsonValue] = Field(default_factory=dict)
 
 
@@ -114,7 +114,7 @@ class SuiteFile(ATModel):
     version: SchemaVersion
     suite: Slug
     description: str | None = None
-    cases: Annotated[tuple[CaseSpec, ...], Field(min_length=1)]
+    cases: NonEmptyTuple[CaseSpec]
 
     @model_validator(mode="after")
     def _case_ids_are_unique(self) -> Self:

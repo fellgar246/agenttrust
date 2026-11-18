@@ -14,6 +14,7 @@ from agenttrust_core.models import (
     CaseId,
     CelExpr,
     Money,
+    NonEmptyTuple,
     RelPath,
     Sha256Digest,
     Slug,
@@ -198,3 +199,24 @@ def test_money_roundtrips_inside_a_model() -> None:
 
     cost = Cost(usd=Decimal("0.004200"))
     assert Cost.model_validate_json(cost.model_dump_json()) == cost
+
+
+# ---------------------------------------------------------------- NonEmptyTuple
+
+NON_EMPTY: TypeAdapter[tuple[int, ...]] = TypeAdapter(NonEmptyTuple[int])
+
+
+def test_non_empty_tuple_rejects_empty() -> None:
+    with pytest.raises(ValidationError, match="at least one item"):
+        NON_EMPTY.validate_python([])
+
+
+def test_non_empty_tuple_reports_only_the_bad_item() -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        NON_EMPTY.validate_python(["x"])
+    assert [error["type"] for error in exc_info.value.errors()] == ["int_parsing"]
+
+
+def test_non_empty_tuple_schema_requires_an_item() -> None:
+    assert NON_EMPTY.json_schema()["minItems"] == 1
+    assert NON_EMPTY.validate_python([1, 2]) == (1, 2)

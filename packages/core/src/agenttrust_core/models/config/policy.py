@@ -1,0 +1,69 @@
+"""Policy sets (``policies/*.yaml``)."""
+
+from __future__ import annotations
+
+from typing import Annotated, Any, Literal, Self
+
+from pydantic import BeforeValidator, JsonValue, model_validator
+
+from agenttrust_core.models.base import ATModel, CelExpr, NonEmptyTuple, Slug
+from agenttrust_core.models.config.common import SchemaVersion, ToolName
+from agenttrust_core.models.enums import PolicyAction, PolicyScope, Severity
+
+__all__ = ["PolicyMatch", "PolicySetFile", "PolicySpec", "PolicyTest"]
+
+
+def _one_or_many(value: Any) -> Any:
+    return (value,) if isinstance(value, str) else value
+
+
+class PolicyMatch(ATModel):
+    tool: Annotated[
+        NonEmptyTuple[ToolName],
+        BeforeValidator(_one_or_many, json_schema_input_type=str | list[str]),
+    ]
+    """One tool name or a list of them; always stored as a tuple."""
+
+
+class PolicyTest(ATModel):
+    """Example evaluation context and the expected outcome of the policy on it."""
+
+    input: dict[str, JsonValue]
+    expect: Literal["violation", "pass"]
+
+
+class PolicySpec(ATModel):
+    id: Slug
+    description: str | None = None
+    severity: Severity
+    scope: PolicyScope
+    match: PolicyMatch | None = None
+    """Restricts a ``tool_call`` policy to some tools; ``None`` applies it to every call."""
+    when: CelExpr
+    """The policy is violated when this expression is true."""
+    action: PolicyAction
+    message: str | None = None
+    tests: tuple[PolicyTest, ...] = ()
+
+    @model_validator(mode="after")
+    def _match_only_for_tool_calls(self) -> Self:
+        if self.match is not None and self.scope is not PolicyScope.TOOL_CALL:
+            raise ValueError(
+                f"'match.tool' only applies to scope 'tool_call', not '{self.scope.value}'"
+            )
+        return self
+
+
+class PolicySetFile(ATModel):
+    version: SchemaVersion
+    policy_set: Slug
+    policies: NonEmptyTuple[PolicySpec]
+
+    @model_validator(mode="after")
+    def _policy_ids_are_unique(self) -> Self:
+        seen: set[str] = set()
+        for policy in self.policies:
+            if policy.id in seen:
+                raise ValueError(f"policy id '{policy.id}' is used more than once")
+            seen.add(policy.id)
+        return self

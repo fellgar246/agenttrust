@@ -7,7 +7,7 @@ import re
 import unicodedata
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Any, TypeVar
 
 from pydantic import (
     AfterValidator,
@@ -25,6 +25,7 @@ __all__ = [
     "CelExpr",
     "JsonValue",
     "Money",
+    "NonEmptyTuple",
     "RelPath",
     "Sha256Digest",
     "Slug",
@@ -106,3 +107,21 @@ Money = Annotated[Decimal, Field(ge=0, max_digits=14, decimal_places=6)]
 
 CelExpr = Annotated[str, StringConstraints(min_length=1, max_length=4096)]
 """CEL expression source; it is parsed and type-checked by the policy engine."""
+
+_T = TypeVar("_T")
+
+
+def _require_items(value: tuple[Any, ...]) -> tuple[Any, ...]:
+    if not value:
+        raise ValueError("at least one item is required")
+    return value
+
+
+NonEmptyTuple = Annotated[
+    tuple[_T, ...], AfterValidator(_require_items), Field(json_schema_extra={"minItems": 1})
+]
+"""A tuple with at least one item.
+
+Used instead of ``Field(min_length=1)``, which also reports the tuple as too short
+whenever one of its items is invalid.
+"""

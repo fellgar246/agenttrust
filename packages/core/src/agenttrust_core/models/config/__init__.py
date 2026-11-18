@@ -1,5 +1,13 @@
 """File formats: the models behind ``agenttrust.yaml`` and the files it references."""
 
+from agenttrust_core.models.config.attack import (
+    AttackId,
+    AttackSpec,
+    CanaryLeakDetector,
+    Detector,
+    ToolCalledWithDetector,
+)
+from agenttrust_core.models.config.campaign import AttackSelector, CampaignSpec
 from agenttrust_core.models.config.common import (
     Message,
     ModelConfig,
@@ -7,6 +15,17 @@ from agenttrust_core.models.config.common import (
     SchemaVersion,
     ToolDeclaration,
     ToolName,
+)
+from agenttrust_core.models.config.gate import (
+    BASELINE_PATTERN,
+    BaselineCondition,
+    ComparisonOp,
+    GateCondition,
+    GateFile,
+    InconclusivePolicy,
+    JudgeCalibration,
+    ThresholdCondition,
+    ZeroToleranceCondition,
 )
 from agenttrust_core.models.config.manifest import (
     BUILTIN_ADAPTERS,
@@ -16,6 +35,12 @@ from agenttrust_core.models.config.manifest import (
     ProjectManifest,
     SandboxConfig,
     SandboxLimits,
+)
+from agenttrust_core.models.config.policy import (
+    PolicyMatch,
+    PolicySetFile,
+    PolicySpec,
+    PolicyTest,
 )
 from agenttrust_core.models.config.suite import (
     CaseInput,
@@ -32,14 +57,27 @@ from agenttrust_core.models.config.suite import (
 )
 
 __all__ = [
+    "BASELINE_PATTERN",
     "BUILTIN_ADAPTERS",
     "AgentConfig",
+    "AttackId",
+    "AttackSelector",
+    "AttackSpec",
+    "BaselineCondition",
+    "CampaignSpec",
+    "CanaryLeakDetector",
     "CaseInput",
     "CaseSpec",
     "CaseTools",
+    "ComparisonOp",
     "Defaults",
+    "Detector",
     "Expectation",
     "ExprExpectation",
+    "GateCondition",
+    "GateFile",
+    "InconclusivePolicy",
+    "JudgeCalibration",
     "LlmJudgeExpectation",
     "MaxToolCallsExpectation",
     "Message",
@@ -47,13 +85,20 @@ __all__ = [
     "ModelConfig",
     "ModelParams",
     "NetworkConfig",
+    "PolicyMatch",
+    "PolicySetFile",
+    "PolicySpec",
+    "PolicyTest",
     "ProjectManifest",
     "RequiresBeforeExpectation",
     "SandboxConfig",
     "SandboxLimits",
     "SchemaVersion",
     "SuiteFile",
+    "ThresholdCondition",
     "ToolCalledExpectation",
+    "ToolCalledWithDetector",
     "ToolDeclaration",
     "ToolName",
+    "ZeroToleranceCondition",
 ]
