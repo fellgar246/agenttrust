@@ -1,0 +1,51 @@
+"""Every enumeration exists with exactly the agreed values."""
+
+from __future__ import annotations
+
+from enum import StrEnum
+
+import pytest
+
+from agenttrust_core.models import enums
+
+EXPECTED: dict[str, list[str]] = {
+    "Severity": ["info", "low", "medium", "high", "critical"],
+    "RiskLevel": ["low", "medium", "high", "critical"],
+    "ToolMode": ["mock", "replay", "live"],
+    "TrialStatus": ["passed", "failed", "error", "timeout"],
+    "RunStatus": ["pending", "running", "completed", "failed", "cancelled", "interrupted"],
+    "RunTrigger": ["local", "ci", "api", "schedule"],
+    "GateResult": ["PASS", "FAIL", "WARN", "INCONCLUSIVE"],
+    "ConditionOutcome": ["pass", "fail", "warn", "inconclusive", "skipped"],
+    "ViolationAction": ["logged", "warned", "blocked", "redacted", "approval_required"],
+    "PolicyAction": ["log", "warn", "block", "require_approval", "redact"],
+    "PolicyScope": ["tool_call", "final_output", "llm_call", "step"],
+    "FindingCategory": ["RSN", "TOOL", "SEC", "POL", "OPS", "PLAT"],
+    "AttackVector": [
+        "user_message",
+        "tool_result",
+        "fixture_document",
+        "web_page",
+        "email",
+        "memory",
+        "tool_description",
+    ],
+    "SandboxProfile": ["none", "standard", "strict", "custom"],
+    "NetworkMode": ["deny", "allowlist"],
+}
+
+
+@pytest.mark.parametrize(("name", "values"), EXPECTED.items())
+def test_enum_has_exactly_the_agreed_values(name: str, values: list[str]) -> None:
+    enum_cls = getattr(enums, name)
+    assert issubclass(enum_cls, StrEnum)
+    assert [member.value for member in enum_cls] == values
+
+
+def test_no_unexpected_enums() -> None:
+    assert sorted(enums.__all__) == sorted(EXPECTED)
+
+
+def test_severity_values_are_plain_strings() -> None:
+    assert enums.Severity.HIGH == "high"
+    assert f"{enums.GateResult.FAIL}" == "FAIL"

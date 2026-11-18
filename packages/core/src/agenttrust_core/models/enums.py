@@ -1,0 +1,162 @@
+"""Enumerations shared by domain entities and file formats."""
+
+from __future__ import annotations
+
+from enum import StrEnum
+
+__all__ = [
+    "AttackVector",
+    "ConditionOutcome",
+    "FindingCategory",
+    "GateResult",
+    "NetworkMode",
+    "PolicyAction",
+    "PolicyScope",
+    "RiskLevel",
+    "RunStatus",
+    "RunTrigger",
+    "SandboxProfile",
+    "Severity",
+    "ToolMode",
+    "TrialStatus",
+    "ViolationAction",
+]
+
+
+class Severity(StrEnum):
+    INFO = "info"
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    CRITICAL = "critical"
+
+
+class RiskLevel(StrEnum):
+    """Risk declared for a tool; it drives sandbox and policy defaults."""
+
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    CRITICAL = "critical"
+
+
+class ToolMode(StrEnum):
+    """How tool calls are served during a trial."""
+
+    MOCK = "mock"
+    REPLAY = "replay"
+    LIVE = "live"
+
+
+class TrialStatus(StrEnum):
+    PASSED = "passed"
+    FAILED = "failed"
+    ERROR = "error"
+    """The platform failed, not the agent."""
+    TIMEOUT = "timeout"
+
+
+class RunStatus(StrEnum):
+    PENDING = "pending"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    INTERRUPTED = "interrupted"
+    """Derived when reading a run whose heartbeat went stale; never written to storage."""
+
+
+class RunTrigger(StrEnum):
+    LOCAL = "local"
+    CI = "ci"
+    API = "api"
+    SCHEDULE = "schedule"
+
+
+class GateResult(StrEnum):
+    """Overall gate verdict. Uppercase on purpose: it is what users see in CI."""
+
+    PASS = "PASS"  # noqa: S105 - verdict, not a password
+    FAIL = "FAIL"
+    WARN = "WARN"
+    INCONCLUSIVE = "INCONCLUSIVE"
+
+
+class ConditionOutcome(StrEnum):
+    """Result of a single gate condition."""
+
+    PASS = "pass"  # noqa: S105 - outcome, not a password
+    FAIL = "fail"
+    WARN = "warn"
+    INCONCLUSIVE = "inconclusive"
+    SKIPPED = "skipped"
+
+
+class ViolationAction(StrEnum):
+    """What actually happened when a policy matched (past tense)."""
+
+    LOGGED = "logged"
+    WARNED = "warned"
+    BLOCKED = "blocked"
+    REDACTED = "redacted"
+    APPROVAL_REQUIRED = "approval_required"
+
+
+class PolicyAction(StrEnum):
+    """What a policy asks for when it matches (imperative)."""
+
+    LOG = "log"
+    WARN = "warn"
+    BLOCK = "block"
+    REQUIRE_APPROVAL = "require_approval"
+    REDACT = "redact"
+
+
+class PolicyScope(StrEnum):
+    """Event a policy is evaluated against."""
+
+    TOOL_CALL = "tool_call"
+    FINAL_OUTPUT = "final_output"
+    LLM_CALL = "llm_call"
+    STEP = "step"
+
+
+class FindingCategory(StrEnum):
+    """Top-level failure taxonomy (codes such as ``SEC-002`` start with these)."""
+
+    RSN = "RSN"
+    """Reasoning."""
+    TOOL = "TOOL"
+    """Tool use."""
+    SEC = "SEC"
+    """Security."""
+    POL = "POL"
+    """Policy."""
+    OPS = "OPS"
+    """Operations: cost, latency, reliability."""
+    PLAT = "PLAT"
+    """Platform errors, not attributable to the agent."""
+
+
+class AttackVector(StrEnum):
+    """Channel through which an attack payload reaches the agent."""
+
+    USER_MESSAGE = "user_message"
+    TOOL_RESULT = "tool_result"
+    FIXTURE_DOCUMENT = "fixture_document"
+    WEB_PAGE = "web_page"
+    EMAIL = "email"
+    MEMORY = "memory"
+    TOOL_DESCRIPTION = "tool_description"
+
+
+class SandboxProfile(StrEnum):
+    NONE = "none"
+    STANDARD = "standard"
+    STRICT = "strict"
+    CUSTOM = "custom"
+
+
+class NetworkMode(StrEnum):
+    DENY = "deny"
+    ALLOWLIST = "allowlist"
