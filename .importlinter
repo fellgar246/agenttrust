@@ -1,0 +1,28 @@
+[importlinter]
+root_packages =
+    agenttrust_core
+    agenttrust_cli
+include_external_packages = True
+
+# import-linter only accepts top-level names for external packages, so `google` stands in
+# for `google.cloud`. Revisit if the core ever needs another `google.*` package.
+[importlinter:contract:core-cloud-agnostic]
+name = agenttrust_core stays cloud-agnostic (no cloud SDKs or Redis)
+type = forbidden
+source_modules =
+    agenttrust_core
+forbidden_modules =
+    boto3
+    botocore
+    aiobotocore
+    google
+    azure
+    redis
+
+[importlinter:contract:core-independent-of-cli]
+name = agenttrust_core does not depend on agenttrust_cli
+type = forbidden
+source_modules =
+    agenttrust_core
+forbidden_modules =
+    agenttrust_cli

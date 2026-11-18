@@ -11,7 +11,9 @@ dependencies = ["agenttrust-core", "agenttrust-cli"]
 
 [dependency-groups]
 dev = [
+    "import-linter>=2.1",
     "mypy>=1.13",
+    "pre-commit>=4.0",
     "pytest>=8.3",
     "pytest-cov>=6.0",
     "ruff>=0.8",
@@ -53,8 +55,9 @@ select = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"**/tests/**" = ["S101"]   # assert is idiomatic in pytest
-"tests/**" = ["S101"]
+# assert is idiomatic in pytest; tests run fixed commands through subprocess.
+"**/tests/**" = ["S101", "S603"]
+"tests/**" = ["S101", "S603"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["agenttrust_core", "agenttrust_cli"]
@@ -70,8 +73,9 @@ enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
 # ---------------------------------------------------------------- pytest
 [tool.pytest.ini_options]
 minversion = "8.0"
-testpaths = ["packages/core/tests", "packages/cli/tests"]
-addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib"]
+testpaths = ["packages/core/tests", "packages/cli/tests", "tests"]
+# Integration tests are opt-in: run them with `pytest -m integration`.
+addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib", "-m", "not integration"]
 markers = [
     "integration: needs external tools (git, pre-commit, gitleaks)",
     "perf: performance tests with a time threshold",

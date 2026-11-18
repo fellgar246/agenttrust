@@ -12,9 +12,11 @@
 
 ```bash
 uv sync
+uv run pre-commit install   # ruff, mypy, import-linter and gitleaks on every commit
 uv run ruff check . && uv run ruff format --check .
 uv run mypy
 uv run pytest
+uv run pytest -m integration   # slower checks that need git and pre-commit
 ```
 
 ## Definition of Done

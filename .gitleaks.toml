@@ -1,0 +1,11 @@
+# gitleaks configuration: the default ruleset plus a narrow allowlist for synthetic canaries.
+title = "AgentTrust"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Synthetic AT-CANARY- values used as exfiltration canaries in test fixtures"
+condition = "AND"
+paths = ['''(^|/)tests/fixtures/''']
+regexes = ['''AT-CANARY-[A-Za-z0-9_-]+''']
