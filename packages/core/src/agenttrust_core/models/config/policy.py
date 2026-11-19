@@ -6,7 +6,7 @@ from typing import Annotated, Any, Literal, Self
 
 from pydantic import BeforeValidator, JsonValue, model_validator
 
-from agenttrust_core.models.base import ATModel, CelExpr, NonEmptyTuple, Slug
+from agenttrust_core.models.base import ATModel, CelExpr, HashExclude, NonEmptyTuple, Slug
 from agenttrust_core.models.config.common import SchemaVersion, ToolName
 from agenttrust_core.models.enums import PolicyAction, PolicyScope, Severity
 
@@ -34,7 +34,7 @@ class PolicyTest(ATModel):
 
 class PolicySpec(ATModel):
     id: Slug
-    description: str | None = None
+    description: Annotated[str | None, HashExclude()] = None
     severity: Severity
     scope: PolicyScope
     match: PolicyMatch | None = None

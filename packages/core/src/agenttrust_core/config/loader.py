@@ -21,6 +21,7 @@ from agenttrust_core.config.diagnostics import (
     sort_issues,
     validate_tree,
 )
+from agenttrust_core.config.hashing import HashKind, ProjectHashes, config_hash, file_digest
 from agenttrust_core.config.interpolation import ResolveMode, SecretRegistry, interpolate
 from agenttrust_core.config.paths import (
     ATTACK_LIBRARY_DIR,
@@ -45,13 +46,20 @@ from agenttrust_core.models.config import (
     AttackSpec,
     CampaignSpec,
     GateFile,
+    LlmJudgeExpectation,
     PolicySetFile,
     ProjectManifest,
     SuiteFile,
 )
 from agenttrust_core.models.domain import VariableUse
 
-__all__ = ["SUPPORTED_VERSION", "load_file", "load_project", "load_project_or_raise"]
+__all__ = [
+    "SUPPORTED_VERSION",
+    "load_file",
+    "load_project",
+    "load_project_or_raise",
+    "project_hashes",
+]
 
 SUPPORTED_VERSION: Final = 1
 _DEFAULT_OPTIONS: Final = LoadOptions()
@@ -378,6 +386,8 @@ def load_project(root: Path | None = None, options: LoadOptions = _DEFAULT_OPTIO
             issues.extend(check(project))
         if any(issue.severity == "error" for issue in issues):
             project = None
+        else:
+            project = project.model_copy(update={"hashes": project_hashes(project)})
     return LoadResult(project=project, issues=tuple(_cap(issues, options.max_issues)))
 
 
@@ -403,6 +413,51 @@ def _build_project(
     project._positions.update({loaded.path: loaded.positions for loaded in all_files})
     project._secrets = manifest.secrets
     return project
+
+
+def _suite_files(project: LoadedProject, suite: SuiteFile) -> dict[str, str]:
+    """Digests of the fixtures and rubrics a suite references."""
+    paths = {relative for case in suite.cases for relative in case.fixtures.values()}
+    paths.update(
+        expectation.rubric
+        for case in suite.cases
+        for expectation in case.expectations
+        if isinstance(expectation, LlmJudgeExpectation)
+    )
+    return {relative: file_digest(project.root / relative) for relative in sorted(paths)}
+
+
+def _agent_secret_refs(variables: Iterable[VariableUse]) -> dict[str, str]:
+    """Agent fields that came from secret variables → ``${secret:NAME}``."""
+    names: dict[str, list[str]] = {}
+    for use in variables:
+        if use.secret and use.path.startswith("agent."):
+            names.setdefault(use.path.removeprefix("agent."), []).append(use.name)
+    return {path: "".join(f"${{secret:{name}}}" for name in found) for path, found in names.items()}
+
+
+def project_hashes(project: LoadedProject) -> ProjectHashes:
+    """``config_hash`` of every versioned part of a valid project."""
+    return ProjectHashes(
+        agent=config_hash(
+            HashKind.AGENT,
+            project.manifest.agent,
+            secret_refs=_agent_secret_refs(project.variables),
+        ),
+        suites={
+            name: config_hash(
+                HashKind.SUITE, loaded.model, file_digests=_suite_files(project, loaded.model)
+            )
+            for name, loaded in project.suites.items()
+        },
+        policy_sets={
+            name: config_hash(HashKind.POLICY_SET, loaded.model)
+            for name, loaded in project.policy_sets.items()
+        },
+        gates={
+            name: config_hash(HashKind.GATE, loaded.model) for name, loaded in project.gates.items()
+        },
+    )
 
 
 def load_project_or_raise(

@@ -10,6 +10,7 @@ from typing import Final, Literal
 from pydantic import ConfigDict, PositiveInt, PrivateAttr
 
 from agenttrust_core.config.diagnostics import ConfigIssue, IssueCode, IssueSeverity
+from agenttrust_core.config.hashing import ProjectHashes
 from agenttrust_core.config.interpolation import ResolveMode, SecretRegistry
 from agenttrust_core.config.positions import Position, PositionIndex, YamlPath, format_path
 from agenttrust_core.config.yaml_io import YamlLimits
@@ -100,6 +101,8 @@ class LoadedProject(ATModel):
     """Every loaded YAML file (manifest included) and the digest of its raw bytes."""
     variables: tuple[VariableUse, ...] = ()
     """Variables used by the manifest; secret values are never included."""
+    hashes: ProjectHashes | None = None
+    """``config_hash`` of the agent, suites, policy sets and gates; set by ``load_project``."""
 
     _positions: dict[str, PositionIndex] = PrivateAttr(default_factory=dict)
     _secrets: SecretRegistry = PrivateAttr(default_factory=SecretRegistry)

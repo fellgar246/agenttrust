@@ -25,6 +25,7 @@ __all__ = [
     "ATModel",
     "CaseId",
     "CelExpr",
+    "HashExclude",
     "JsonValue",
     "Money",
     "NonEmptyTuple",
@@ -114,6 +115,20 @@ Money = Annotated[Decimal, Field(ge=0, max_digits=14, decimal_places=6)]
 
 CelExpr = Annotated[str, StringConstraints(min_length=1, max_length=4096)]
 """CEL expression source; it is parsed and type-checked by the policy engine."""
+
+
+class HashExclude:
+    """Field marker: documentation only, so the field is left out of ``config_hash``.
+
+    Use it as ``Annotated[str | None, HashExclude()]`` on descriptions that never reach
+    the agent (a tool description does, so it is not marked).
+    """
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "HashExclude()"
+
 
 _T = TypeVar("_T")
 

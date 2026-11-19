@@ -6,7 +6,15 @@ from typing import Annotated, Literal, Self
 
 from pydantic import Field, JsonValue, model_validator
 
-from agenttrust_core.models.base import ATModel, CaseId, CelExpr, NonEmptyTuple, RelPath, Slug
+from agenttrust_core.models.base import (
+    ATModel,
+    CaseId,
+    CelExpr,
+    HashExclude,
+    NonEmptyTuple,
+    RelPath,
+    Slug,
+)
 from agenttrust_core.models.config.common import Message, SchemaVersion, ToolName
 from agenttrust_core.models.enums import Severity, ToolMode
 
@@ -113,7 +121,7 @@ class CaseSpec(ATModel):
 class SuiteFile(ATModel):
     version: SchemaVersion
     suite: Slug
-    description: str | None = None
+    description: Annotated[str | None, HashExclude()] = None
     cases: NonEmptyTuple[CaseSpec]
 
     @model_validator(mode="after")

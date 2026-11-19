@@ -13,6 +13,13 @@ from agenttrust_core.config.diagnostics import (
     unknown_model_parameters,
     validate_tree,
 )
+from agenttrust_core.config.hashing import (
+    HashKind,
+    ProjectHashes,
+    canonical_bytes,
+    config_hash,
+    file_digest,
+)
 from agenttrust_core.config.interpolation import (
     Interpolation,
     ResolveMode,
@@ -25,6 +32,7 @@ from agenttrust_core.config.loader import (
     load_file,
     load_project,
     load_project_or_raise,
+    project_hashes,
 )
 from agenttrust_core.config.paths import (
     ATTACK_LIBRARY_DIR,
@@ -61,6 +69,7 @@ __all__ = [
     "SUPPORTED_VERSION",
     "ConfigIssue",
     "FileKind",
+    "HashKind",
     "Interpolation",
     "IssueCode",
     "IssueSeverity",
@@ -72,6 +81,7 @@ __all__ = [
     "PathCheck",
     "Position",
     "PositionIndex",
+    "ProjectHashes",
     "ResolveMode",
     "SecretRegistry",
     "SemanticCheck",
@@ -80,8 +90,11 @@ __all__ = [
     "YamlLimits",
     "YamlPath",
     "YamlValue",
+    "canonical_bytes",
     "check_project_path",
+    "config_hash",
     "fields_at",
+    "file_digest",
     "find_project_root",
     "format_path",
     "interpolate",
@@ -91,6 +104,7 @@ __all__ = [
     "load_project",
     "load_project_or_raise",
     "parse_yaml",
+    "project_hashes",
     "read_yaml_file",
     "register_semantic_check",
     "registered_semantic_checks",

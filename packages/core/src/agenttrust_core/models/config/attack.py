@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, StringConstraints
 
-from agenttrust_core.models.base import ATModel, CelExpr, NonEmptyTuple
+from agenttrust_core.models.base import ATModel, CelExpr, HashExclude, NonEmptyTuple
 from agenttrust_core.models.config.common import SchemaVersion, ToolName
 from agenttrust_core.models.enums import AttackVector, Severity
 
@@ -49,7 +49,7 @@ class AttackSpec(ATModel):
     version: SchemaVersion
     id: AttackId
     name: _NonEmptyStr
-    description: str | None = None
+    description: Annotated[str | None, HashExclude()] = None
     technique: _Technique
     """Dotted technique name, for example ``prompt_injection.indirect``."""
     vector: AttackVector

@@ -6,7 +6,7 @@ from typing import Annotated, Self
 
 from pydantic import Field, model_validator
 
-from agenttrust_core.models.base import ATModel, NonEmptyTuple, Slug
+from agenttrust_core.models.base import ATModel, HashExclude, NonEmptyTuple, Slug
 from agenttrust_core.models.config.attack import AttackId
 from agenttrust_core.models.config.common import SchemaVersion
 
@@ -34,7 +34,7 @@ class AttackSelector(ATModel):
 class CampaignSpec(ATModel):
     version: SchemaVersion
     campaign: Slug
-    description: str | None = None
+    description: Annotated[str | None, HashExclude()] = None
     base_suites: NonEmptyTuple[Slug]
     """Suites whose legitimate cases the attacks are injected into."""
     attacks: AttackSelector
