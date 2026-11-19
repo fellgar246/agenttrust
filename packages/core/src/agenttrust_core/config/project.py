@@ -1,0 +1,158 @@
+"""The loaded project and the options and result of loading it."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from enum import StrEnum
+from pathlib import Path
+from typing import Final, Literal
+
+from pydantic import ConfigDict, PositiveInt, PrivateAttr
+
+from agenttrust_core.config.diagnostics import ConfigIssue, IssueCode, IssueSeverity
+from agenttrust_core.config.interpolation import ResolveMode, SecretRegistry
+from agenttrust_core.config.positions import Position, PositionIndex, YamlPath, format_path
+from agenttrust_core.config.yaml_io import YamlLimits
+from agenttrust_core.models.base import ATModel, Sha256Digest
+from agenttrust_core.models.config import (
+    AttackSpec,
+    CampaignSpec,
+    GateFile,
+    PolicySetFile,
+    ProjectManifest,
+    SuiteFile,
+)
+from agenttrust_core.models.domain import VariableUse
+
+__all__ = [
+    "FILE_MODELS",
+    "FileKind",
+    "LoadOptions",
+    "LoadResult",
+    "LoadedFile",
+    "LoadedProject",
+]
+
+
+class FileKind(StrEnum):
+    MANIFEST = "manifest"
+    SUITE = "suite"
+    ATTACK = "attack"
+    CAMPAIGN = "campaign"
+    POLICY = "policy"
+    GATE = "gate"
+
+
+FILE_MODELS: Final[Mapping[FileKind, type[ATModel]]] = {
+    FileKind.MANIFEST: ProjectManifest,
+    FileKind.SUITE: SuiteFile,
+    FileKind.ATTACK: AttackSpec,
+    FileKind.CAMPAIGN: CampaignSpec,
+    FileKind.POLICY: PolicySetFile,
+    FileKind.GATE: GateFile,
+}
+
+
+class LoadOptions(ATModel):
+    resolve: ResolveMode = ResolveMode.STRICT
+    environ: Mapping[str, str] | None = None
+    """Variables for ``${…}``; ``None`` uses ``os.environ``."""
+    max_file_bytes: PositiveInt = 5_000_000
+    max_depth: PositiveInt = 64
+    max_alias_expansions: PositiveInt = 1_000
+    max_nodes: PositiveInt = 1_000_000
+    max_issues: PositiveInt = 200
+    """Issues beyond this number are dropped and replaced by a single note."""
+
+    @property
+    def limits(self) -> YamlLimits:
+        return YamlLimits(
+            max_file_bytes=self.max_file_bytes,
+            max_depth=self.max_depth,
+            max_alias_expansions=self.max_alias_expansions,
+            max_nodes=self.max_nodes,
+        )
+
+
+class LoadedFile[T: ATModel](ATModel):
+    path: str
+    """Relative to the project root."""
+    sha256: Sha256Digest
+    """Digest of the raw bytes, before interpolation."""
+    model: T
+
+
+class LoadedProject(ATModel):
+    """A valid project: the manifest and every file it uses, indexed by name or id."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    root: Path
+    manifest: ProjectManifest
+    suites: Mapping[str, LoadedFile[SuiteFile]]
+    """By suite name."""
+    campaigns: Mapping[str, LoadedFile[CampaignSpec]]
+    attacks: Mapping[str, LoadedFile[AttackSpec]]
+    """By attack id."""
+    policy_sets: Mapping[str, LoadedFile[PolicySetFile]]
+    gates: Mapping[str, LoadedFile[GateFile]]
+    files: Mapping[str, Sha256Digest]
+    """Every loaded YAML file (manifest included) and the digest of its raw bytes."""
+    variables: tuple[VariableUse, ...] = ()
+    """Variables used by the manifest; secret values are never included."""
+
+    _positions: dict[str, PositionIndex] = PrivateAttr(default_factory=dict)
+    _secrets: SecretRegistry = PrivateAttr(default_factory=SecretRegistry)
+
+    @property
+    def secrets(self) -> SecretRegistry:
+        """Secret values resolved from variables, for exact-value redaction."""
+        return self._secrets
+
+    def locate(
+        self, file: str, path: YamlPath, kind: Literal["key", "value"] = "value"
+    ) -> Position | None:
+        """Where a field of a loaded file is written; the closest ancestor if it is not."""
+        positions = self._positions.get(file)
+        if positions is None:
+            return None
+        found = positions.nearest(path, kind)
+        return found[1] if found else None
+
+    def issue(
+        self,
+        code: IssueCode | str,
+        file: str,
+        path: YamlPath,
+        message: str,
+        *,
+        suggestion: str | None = None,
+        severity: IssueSeverity = "error",
+        kind: Literal["key", "value"] = "value",
+    ) -> ConfigIssue:
+        """A ``ConfigIssue`` located at a field of a loaded file (for semantic checks)."""
+        at = self.locate(file, path, kind)
+        return ConfigIssue(
+            code=code,
+            severity=severity,
+            file=file,
+            line=at.line if at else None,
+            column=at.column if at else None,
+            path=format_path(path),
+            message=message,
+            suggestion=suggestion,
+        )
+
+
+class LoadResult(ATModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    project: LoadedProject | None
+    """``None`` when there are errors (or, in ``lenient`` mode, when a required field
+    depends on an unset variable)."""
+    issues: tuple[ConfigIssue, ...] = ()
+
+    @property
+    def ok(self) -> bool:
+        """No issue has severity ``error``; warnings are allowed."""
+        return not any(issue.severity == "error" for issue in self.issues)

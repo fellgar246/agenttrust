@@ -18,8 +18,10 @@ from pydantic import (
     JsonValue,
     StringConstraints,
 )
+from pydantic_core import PydanticCustomError
 
 __all__ = [
+    "PATH_OUTSIDE_ROOT",
     "ATModel",
     "CaseId",
     "CelExpr",
@@ -59,6 +61,9 @@ class ATModel(BaseModel):
 
 _WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
 
+PATH_OUTSIDE_ROOT = "path_outside_root"
+"""Error type for absolute paths and paths that climb out of the project root."""
+
 
 def validate_relative_posix_path(value: str) -> str:
     """Validate a project-relative POSIX path and return its normalized form.
@@ -75,12 +80,12 @@ def validate_relative_posix_path(value: str) -> str:
     if "\\" in value:
         raise ValueError("path must use '/' as separator, not '\\'")
     if value.startswith("/") or _WINDOWS_DRIVE_RE.match(value):
-        raise ValueError("path must be relative to the project root")
+        raise PydanticCustomError(PATH_OUTSIDE_ROOT, "path must be relative to the project root")
     normalized = posixpath.normpath(unicodedata.normalize("NFC", value))
     if normalized == ".":
         raise ValueError("path must point to a file or directory inside the project")
     if normalized == ".." or normalized.startswith("../"):
-        raise ValueError("path must not point outside the project root")
+        raise PydanticCustomError(PATH_OUTSIDE_ROOT, "path must not point outside the project root")
     return normalized
 
 

@@ -7,6 +7,7 @@ Pydantic error into a ``ConfigIssue`` that points at the right line and column:
 - ``CFG-004`` missing field, at the mapping that should contain it
 - ``CFG-005`` invalid value, at the value
 - ``CFG-006`` missing or unsupported ``version``
+- ``CFG-008`` absolute path, or a path that climbs out of the project root
 - ``CFG-W01`` (warning) unrecognized model parameter in ``model.params``
 
 Messages never include the input value: a field that came from a variable is shown by
@@ -34,7 +35,7 @@ from pydantic import (
 from pydantic.fields import FieldInfo
 
 from agenttrust_core.config.positions import Position, PositionIndex, YamlPath, format_path
-from agenttrust_core.models.base import ATModel
+from agenttrust_core.models.base import PATH_OUTSIDE_ROOT, ATModel
 from agenttrust_core.models.config import ModelParams
 
 __all__ = [
@@ -382,6 +383,8 @@ class _Mapper:
             )
         if kind == "union_tag_invalid":
             return self.union_tag_issue(path, ctx)
+        if kind == PATH_OUTSIDE_ROOT:
+            return self.issue(IssueCode.PATH_OUTSIDE_ROOT, _clean(str(error["msg"])), path)
         return self.value_issue(kind, path, error, ctx)
 
     def version_issue(self, kind: str, ctx: Mapping[str, Any]) -> ConfigIssue:

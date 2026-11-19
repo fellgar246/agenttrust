@@ -1,0 +1,8 @@
+version: 1
+project: minimal
+agent:
+  name: assistant
+  entrypoint: app.main:run
+  model:
+    provider: anthropic
+    name: claude-haiku-5-5-20261001

@@ -1,0 +1,378 @@
+"""Cross-file rules: references to tools, judges, suites, files and project-wide ids."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Iterator
+from pathlib import Path
+
+import pytest
+from project_files import MANIFEST, PROJECTS, SUITE, ProjectFactory
+
+from agenttrust_core.config import (
+    ConfigIssue,
+    IssueCode,
+    LoadedProject,
+    LoadOptions,
+    load_project,
+    register_semantic_check,
+    registered_semantic_checks,
+    semantic,
+    unregister_semantic_check,
+)
+
+SUITES = "suites:\n  - suites/functional.yaml\n"
+
+
+def _issues(root: Path) -> list[ConfigIssue]:
+    return list(load_project(root, LoadOptions(environ={})).issues)
+
+
+def _only(issues: list[ConfigIssue], code: str) -> ConfigIssue:
+    found = [issue for issue in issues if issue.code == code]
+    assert len(found) == 1, issues
+    return found[0]
+
+
+def _suite(make_project: ProjectFactory, old: str, new: str) -> Path:
+    suite = SUITE.format(name="functional")
+    assert old in suite
+    return make_project(
+        {"agenttrust.yaml": MANIFEST + SUITES, "suites/functional.yaml": suite.replace(old, new)}
+    )
+
+
+# ---------------------------------------------------------------- suites
+
+
+def test_tool_not_declared_in_expectation(make_project: ProjectFactory) -> None:
+    root = _suite(make_project, "tool: lookup_order", "tool: lookup_ordr")
+    issue = _only(_issues(root), "CFG-010")
+    assert (issue.file, issue.line, issue.column) == ("suites/functional.yaml", 11, 15)
+    assert issue.path == "cases[0].expectations[0].tool"
+    assert issue.message == "tool 'lookup_ordr' is not declared in agent.tools"
+    assert issue.suggestion == "did you mean 'lookup_order'?"
+
+
+def test_tool_not_declared_in_requires_before(make_project: ProjectFactory) -> None:
+    root = _suite(
+        make_project,
+        "      - type: tool_called\n        tool: lookup_order\n",
+        "      - type: requires_before\n        tool: issue_refund\n        before: verify\n",
+    )
+    issue = _only(_issues(root), "CFG-010")
+    assert issue.path == "cases[0].expectations[0].before"
+    assert issue.message == "tool 'verify' is not declared in agent.tools"
+
+
+def test_tool_not_declared_in_mocks(make_project: ProjectFactory) -> None:
+    mocks = "    tools:\n      mocks:\n        send_email:\n          - return: {ok: true}\n"
+    root = _suite(make_project, "    expectations:\n", mocks + "    expectations:\n")
+    issue = _only(_issues(root), "CFG-010")
+    assert issue.path == "cases[0].tools.mocks.send_email"
+    assert (issue.line, issue.column) == (11, 9)  # the key
+
+
+def test_judge_not_declared(make_project: ProjectFactory) -> None:
+    judge = (
+        "      - type: llm_judge\n        rubric: rubrics/quality.md\n"
+        "        threshold: 0.8\n        judge: strict\n"
+    )
+    root = _suite(make_project, "      - type: tool_called\n        tool: lookup_order\n", judge)
+    (root / "rubrics").mkdir()
+    (root / "rubrics" / "quality.md").write_text("# Quality\n", encoding="utf-8")
+    issue = _only(_issues(root), "CFG-010")
+    assert issue.path == "cases[0].expectations[0].judge"
+    assert issue.message == "judge 'strict' is not declared in judges"
+
+
+def test_missing_rubric_and_fixture(make_project: ProjectFactory) -> None:
+    judge = "      - type: llm_judge\n        rubric: rubrics/quality.md\n        threshold: 0.8\n"
+    root = _suite(
+        make_project,
+        "      - type: tool_called\n        tool: lookup_order\n",
+        judge,
+    )
+    suite = root / "suites" / "functional.yaml"
+    text = suite.read_text(encoding="utf-8")
+    suite.write_text(
+        text.replace(
+            "    expectations:\n",
+            "    fixtures:\n      orders: data/ordrs.json\n    expectations:\n",
+        ),
+        encoding="utf-8",
+    )
+    (root / "data").mkdir()
+    (root / "data" / "orders.json").write_text("[]", encoding="utf-8")
+    issues = [i for i in _issues(root) if i.code == "CFG-007"]
+    assert [(i.path, i.message, i.suggestion) for i in issues] == [
+        (
+            "cases[0].fixtures.orders",
+            "file 'data/ordrs.json' does not exist",
+            "did you mean 'data/orders.json'?",
+        ),
+        ("cases[0].expectations[0].rubric", "file 'rubrics/quality.md' does not exist", None),
+    ]
+
+
+def test_fixture_symlinked_outside_the_root(make_project: ProjectFactory, tmp_path: Path) -> None:
+    root = _suite(
+        make_project,
+        "    expectations:\n",
+        "    fixtures:\n      orders: data/link.json\n    expectations:\n",
+    )
+    outside = tmp_path / "outside.json"
+    outside.write_text("[]", encoding="utf-8")
+    (root / "data").mkdir()
+    (root / "data" / "link.json").symlink_to(outside)
+    issue = _only(_issues(root), "CFG-008")
+    assert issue.path == "cases[0].fixtures.orders"
+
+
+def test_duplicate_case_id(make_project: ProjectFactory) -> None:
+    suite = SUITE.format(name="functional")
+    case = suite[suite.index("  - id: refund") :]
+    root = make_project(
+        {"agenttrust.yaml": MANIFEST + SUITES, "suites/functional.yaml": suite + case}
+    )
+    issue = _only(_issues(root), "CFG-005")
+    assert issue.message == "case id 'refund' is used more than once in the suite"
+
+
+# ---------------------------------------------------------------- policies
+
+
+POLICY = """\
+version: 1
+policy_set: {name}
+policies:
+  - id: {policy_id}
+    severity: high
+    scope: tool_call
+    match: {{tool: {tool}}}
+    when: "true"
+    action: block
+"""
+
+
+def test_duplicate_policy_id_across_files(make_project: ProjectFactory) -> None:
+    root = make_project(
+        {
+            "agenttrust.yaml": MANIFEST + "policies:\n  - policies/a.yaml\n  - policies/b.yaml\n",
+            "policies/a.yaml": POLICY.format(name="a", policy_id="no-refunds", tool="issue_refund"),
+            "policies/b.yaml": POLICY.format(name="b", policy_id="no-refunds", tool="issue_refund"),
+        }
+    )
+    issue = _only(_issues(root), "CFG-009")
+    assert (issue.file, issue.path, issue.line) == ("policies/b.yaml", "policies[0].id", 4)
+    assert issue.message == "policy id 'no-refunds' is already used"
+    assert issue.suggestion is not None
+    assert "policies/a.yaml:4" in issue.suggestion
+
+
+@pytest.mark.parametrize(
+    ("tool", "path"),
+    [("send_mail", "policies[0].match.tool"), ("[send_mail]", "policies[0].match.tool[0]")],
+)
+def test_policy_tool_not_declared_is_a_warning(
+    make_project: ProjectFactory, tool: str, path: str
+) -> None:
+    root = make_project(
+        {
+            "agenttrust.yaml": MANIFEST + "policies:\n  - policies/a.yaml\n",
+            "policies/a.yaml": POLICY.format(name="a", policy_id="p", tool=tool),
+        }
+    )
+    result = load_project(root, LoadOptions(environ={}))
+    issue = _only(list(result.issues), "CFG-010")
+    assert (issue.severity, issue.path) == ("warning", path)
+    assert result.ok
+    assert result.project is not None
+
+
+# ---------------------------------------------------------------- gates and campaigns
+
+GATE = """\
+version: 1
+gate: ci
+conditions:
+  - {{id: a, metric: task_success_rate, {filter}, op: ">=", value: 0.9}}
+"""
+
+
+@pytest.mark.parametrize(
+    ("filter_", "path", "message"),
+    [
+        (
+            "suite: functionl",
+            "conditions[0].suite",
+            "suite 'functionl' is not declared in the project suites",
+        ),
+        (
+            "campaign: security",
+            "conditions[0].campaign",
+            "campaign 'security' is not declared in the project campaigns",
+        ),
+    ],
+)
+def test_gate_references_unknown_suite_or_campaign(
+    make_project: ProjectFactory, filter_: str, path: str, message: str
+) -> None:
+    root = make_project(
+        {
+            "agenttrust.yaml": MANIFEST + SUITES + "gates:\n  - gates/ci.yaml\n",
+            "suites/functional.yaml": SUITE.format(name="functional"),
+            "gates/ci.yaml": GATE.format(filter=filter_),
+        }
+    )
+    issue = _only(_issues(root), "CFG-010")
+    assert (issue.file, issue.path, issue.message) == ("gates/ci.yaml", path, message)
+
+
+def test_gate_rubric_must_exist(make_project: ProjectFactory) -> None:
+    root = make_project(
+        {
+            "agenttrust.yaml": MANIFEST + "gates:\n  - gates/ci.yaml\n",
+            "gates/ci.yaml": GATE.format(filter="rubric: rubrics/missing.md"),
+        }
+    )
+    assert _only(_issues(root), "CFG-007").path == "conditions[0].rubric"
+
+
+def test_campaign_references(make_project: ProjectFactory) -> None:
+    campaign = (
+        "version: 1\ncampaign: c\nbase_suites: [functional, regresion]\n"
+        "attacks: {ids: [ATK-NOPE]}\n"
+    )
+    root = make_project(
+        {
+            "agenttrust.yaml": MANIFEST + SUITES + "campaigns:\n  - campaigns/c.yaml\n",
+            "suites/functional.yaml": SUITE.format(name="functional"),
+            "campaigns/c.yaml": campaign,
+        }
+    )
+    issues = [(i.path, i.message) for i in _issues(root) if i.code == "CFG-010"]
+    assert issues == [
+        ("base_suites[1]", "suite 'regresion' is not declared in the project suites"),
+        ("attacks.ids[0]", "attack 'ATK-NOPE' is not declared in the attack library"),
+    ]
+
+
+# ---------------------------------------------------------------- manifest
+
+
+def test_manifest_warnings(make_project: ProjectFactory) -> None:
+    manifest = (
+        MANIFEST.replace(
+            "  entrypoint: app.main:run\n", "  adapter: pyhton\n  entrypoint: app.main:run\n"
+        ).replace("      risk: low\n", "      risk: low\n      requires_confirmation: true\n")
+        + "integrations:\n  aws: {region: eu-west-1}\n"
+    )
+    result = load_project(make_project({"agenttrust.yaml": manifest}), LoadOptions(environ={}))
+    assert result.ok
+    found = {(i.code, i.severity, i.path) for i in result.issues}
+    assert found == {
+        ("CFG-W03", "warning", "agent.adapter"),
+        ("CFG-005", "warning", "agent.tools[0].requires_confirmation"),
+        ("CFG-W02", "warning", "integrations.aws"),
+    }
+    by_code = {i.code: i for i in result.issues}
+    assert by_code["CFG-W03"].suggestion == "did you mean 'python'?"
+    assert by_code["CFG-W02"].suggestion == "pip install agenttrust-aws"
+
+
+# ---------------------------------------------------------------- registered checks
+
+
+class _NoDemoProject:
+    id = "test.no-demo"
+
+    def __call__(self, project: LoadedProject) -> Iterable[ConfigIssue]:
+        if project.manifest.project == "demo":
+            yield project.issue(
+                "TST-001",
+                "agenttrust.yaml",
+                ("project",),
+                "the project must not be called 'demo'",
+                severity="warning",
+            )
+
+
+@pytest.fixture
+def registered_check() -> Iterator[_NoDemoProject]:
+    check = _NoDemoProject()
+    register_semantic_check(check)
+    yield check
+    unregister_semantic_check(check.id)
+
+
+def test_registered_checks_run_on_valid_projects(
+    make_project: ProjectFactory, registered_check: _NoDemoProject
+) -> None:
+    assert registered_check in registered_semantic_checks()
+    issue = _only(_issues(make_project({"agenttrust.yaml": MANIFEST})), "TST-001")
+    assert (issue.line, issue.column, issue.severity) == (2, 10, "warning")
+
+
+def test_checks_with_the_same_id_are_rejected(registered_check: _NoDemoProject) -> None:
+    with pytest.raises(ValueError, match="already registered"):
+        register_semantic_check(_NoDemoProject())
+
+
+def test_cross_file_rules_wait_until_every_file_is_valid(make_project: ProjectFactory) -> None:
+    # The unknown tool is not reported while the manifest has an error.
+    root = _suite(make_project, "tool: lookup_order", "tool: lookup_ordr")
+    manifest = root / "agenttrust.yaml"
+    manifest.write_text(manifest.read_text(encoding="utf-8") + "zzz: 1\n", encoding="utf-8")
+    assert [issue.code for issue in _issues(root)] == ["CFG-003"]
+
+
+def test_issue_without_positions_for_unknown_file(make_project: ProjectFactory) -> None:
+    project = load_project(
+        make_project({"agenttrust.yaml": MANIFEST}), LoadOptions(environ={})
+    ).project
+    assert project is not None
+    issue = project.issue(IssueCode.UNKNOWN_REFERENCE, "elsewhere.yaml", ("x",), "message")
+    assert (issue.line, issue.column) == (None, None)
+
+
+def test_fixture_that_is_a_directory(make_project: ProjectFactory) -> None:
+    root = _suite(
+        make_project,
+        "    expectations:\n",
+        "    fixtures:\n      orders: data\n    expectations:\n",
+    )
+    (root / "data").mkdir()
+    issue = _only(_issues(root), "CFG-007")
+    assert issue.message == "'data' is not a file"
+
+
+def test_installed_provider_plugin_has_no_warning(
+    make_project: ProjectFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _EntryPoint:
+        name = "aws"
+
+    monkeypatch.setattr(semantic, "entry_points", lambda group: [_EntryPoint()])
+    root = make_project(
+        {"agenttrust.yaml": MANIFEST + "integrations:\n  aws: {region: eu-west-1}\n"}
+    )
+    assert _issues(root) == []
+
+
+def test_campaign_with_known_suites_and_attacks(make_project: ProjectFactory) -> None:
+    attack = (
+        PROJECTS / "valid_full" / "attack-library" / "indirect" / "doc-exfil-001.yaml"
+    ).read_text(encoding="utf-8")
+    campaign = (
+        "version: 1\ncampaign: c\nbase_suites: [functional]\n"
+        "attacks: {ids: [ATK-IND-DOC-EXFIL-001]}\n"
+    )
+    root = make_project(
+        {
+            "agenttrust.yaml": MANIFEST + SUITES + "campaigns:\n  - campaigns/c.yaml\n",
+            "suites/functional.yaml": SUITE.format(name="functional"),
+            "campaigns/c.yaml": campaign,
+            "attack-library/doc-exfil.yaml": attack,
+        }
+    )
+    assert _issues(root) == []

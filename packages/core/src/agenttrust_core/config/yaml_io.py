@@ -40,7 +40,14 @@ from agenttrust_core.config.diagnostics import ConfigIssue, IssueCode
 from agenttrust_core.config.positions import Position, PositionIndex, YamlPath, format_path
 from agenttrust_core.models.base import ATModel
 
-__all__ = ["ParseResult", "YamlLimits", "YamlValue", "parse_yaml", "read_yaml_file"]
+__all__ = [
+    "ParseResult",
+    "YamlLimits",
+    "YamlValue",
+    "parse_yaml",
+    "read_limited",
+    "read_yaml_file",
+]
 
 type YamlValue = bool | int | float | str | list[YamlValue] | dict[str, YamlValue] | None
 
@@ -568,6 +575,10 @@ def read_yaml_file(path: Path, file: str, limits: YamlLimits = DEFAULT_LIMITS) -
     Raises ``OSError`` if the file cannot be read: that is an environment problem, not
     a configuration issue.
     """
+    return parse_yaml(read_limited(path, limits.max_file_bytes), file, limits)
+
+
+def read_limited(path: Path, max_bytes: int) -> bytes:
+    """Read at most ``max_bytes`` + 1 bytes: enough to tell that a file is too large."""
     with path.open("rb") as stream:
-        data = stream.read(limits.max_file_bytes + 1)
-    return parse_yaml(data, file, limits)
+        return stream.read(max_bytes + 1)

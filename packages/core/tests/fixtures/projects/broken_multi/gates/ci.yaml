@@ -1,0 +1,7 @@
+version: 1
+gate: ci
+conditions:
+  - id: success
+    metric: task_success_rate
+    op: "=>"
+    value: 0.9

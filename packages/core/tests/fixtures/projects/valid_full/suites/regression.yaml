@@ -1,0 +1,15 @@
+version: 1
+suite: regression
+cases:
+  - id: order-status
+    input:
+      messages:
+        - role: user
+          content: "Where is order 456?"
+    tools:
+      mocks:
+        lookup_order:
+          - return: { id: "456", status: shipped }
+    expectations:
+      - type: tool_called
+        tool: lookup_order

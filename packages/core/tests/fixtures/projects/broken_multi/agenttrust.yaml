@@ -1,0 +1,19 @@
+# Errors in three files: this manifest, a suite and a gate.
+version: 1
+project: broken
+agent:
+  name: assistant
+  entrypoint: app.main:run
+  model:
+    provider: anthropic
+    name: claude-haiku-5-5-20261001
+  tools:
+    - name: lookup_order
+      risk: low
+sandbx:
+  profile: strict
+suites:
+  - suites/functional.yaml
+  - suites/missing.yaml
+gates:
+  - gates/ci.yaml

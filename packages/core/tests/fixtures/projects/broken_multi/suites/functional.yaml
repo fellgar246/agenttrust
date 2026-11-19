@@ -1,0 +1,9 @@
+version: 1
+suite: functional
+cases:
+  - id: order-status
+    severty: high
+    input:
+      messages:
+        - role: user
+          content: "Where is order 456?"

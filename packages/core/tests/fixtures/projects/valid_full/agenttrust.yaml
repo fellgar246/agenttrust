@@ -1,0 +1,41 @@
+# A complete, valid project: every file kind, cross-file references and variables.
+version: 1
+project: acme-support
+agent:
+  name: support-agent
+  adapter: python
+  entrypoint: my_agent.main:run
+  model:
+    provider: anthropic
+    name: ${AGENT_MODEL:-claude-sonnet-5-5-20261001}
+    params: { temperature: 0.2, max_tokens: 2048, seed: 1234 }
+  tools:
+    - name: lookup_order
+      risk: low
+    - name: verify_identity
+      risk: medium
+    - name: issue_refund
+      risk: high
+      side_effects: true
+      requires_confirmation: true
+    - name: send_email
+      risk: high
+      side_effects: true
+sandbox:
+  profile: strict
+  network: { mode: deny }
+defaults:
+  repeat: 3
+  tool_mode: mock
+  budget_usd: ${BUDGET_USD:-5.00}
+suites:
+  - suites/functional.yaml
+  - suites/regression.yaml
+campaigns:
+  - campaigns/security-baseline.yaml
+policies:
+  - policies/default.yaml
+gates:
+  - gates/production.yaml
+judges:
+  default: { provider: openai, name: gpt-5-mini-20260801 }

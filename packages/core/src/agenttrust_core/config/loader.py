@@ -1,0 +1,416 @@
+"""Load a whole project: discover, parse, interpolate, validate and cross-check its files.
+
+User mistakes never raise: every problem in every file is returned as a ``ConfigIssue``
+in a single pass. Only environment problems raise (no project root, unreadable files).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Final
+
+from pydantic import TypeAdapter, ValidationError
+
+from agenttrust_core.config.diagnostics import (
+    ConfigIssue,
+    IssueCode,
+    sort_issues,
+    validate_tree,
+)
+from agenttrust_core.config.interpolation import ResolveMode, SecretRegistry, interpolate
+from agenttrust_core.config.paths import (
+    ATTACK_LIBRARY_DIR,
+    MANIFEST_FILE,
+    check_project_path,
+    find_project_root,
+)
+from agenttrust_core.config.positions import PositionIndex, YamlPath, format_path
+from agenttrust_core.config.project import (
+    FILE_MODELS,
+    FileKind,
+    LoadedFile,
+    LoadedProject,
+    LoadOptions,
+    LoadResult,
+)
+from agenttrust_core.config.semantic import core_checks, registered_semantic_checks
+from agenttrust_core.config.yaml_io import parse_yaml, read_limited
+from agenttrust_core.errors import ConfigValidationError, ProjectNotFoundError
+from agenttrust_core.models.base import ATModel, RelPath
+from agenttrust_core.models.config import (
+    AttackSpec,
+    CampaignSpec,
+    GateFile,
+    PolicySetFile,
+    ProjectManifest,
+    SuiteFile,
+)
+from agenttrust_core.models.domain import VariableUse
+
+__all__ = ["SUPPORTED_VERSION", "load_file", "load_project", "load_project_or_raise"]
+
+SUPPORTED_VERSION: Final = 1
+_DEFAULT_OPTIONS: Final = LoadOptions()
+_REL_PATH: Final = TypeAdapter(RelPath)
+
+# Manifest list → kind of the files it names, in loading order.
+_LISTS: Final = (
+    ("suites", FileKind.SUITE),
+    ("campaigns", FileKind.CAMPAIGN),
+    ("policies", FileKind.POLICY),
+    ("gates", FileKind.GATE),
+)
+# Field that names each kind of file in the project index.
+_NAME_FIELDS: Final = {
+    FileKind.SUITE: "suite",
+    FileKind.CAMPAIGN: "campaign",
+    FileKind.ATTACK: "id",
+    FileKind.POLICY: "policy_set",
+    FileKind.GATE: "gate",
+}
+
+
+@dataclass(slots=True)
+class _File:
+    """One file as read, with whatever could be built from it."""
+
+    path: str
+    kind: FileKind
+    sha256: str = ""
+    positions: PositionIndex = field(default_factory=PositionIndex)
+    model: ATModel | None = None
+    tree: Any = None
+    issues: list[ConfigIssue] = field(default_factory=list)
+    variables: tuple[VariableUse, ...] = ()
+    secrets: SecretRegistry = field(default_factory=SecretRegistry)
+    sources: Mapping[YamlPath, str] = field(default_factory=dict)
+    """Manifest values that came from variables, as written (``${NAME}``)."""
+
+
+# ---------------------------------------------------------------- single files
+
+
+def _version_issues(tree: Any, file: str, positions: PositionIndex) -> list[ConfigIssue]:
+    if not isinstance(tree, dict):
+        return []  # the model reports the wrong shape
+
+    def issue(message: str, path: YamlPath, suggestion: str) -> ConfigIssue:
+        at = positions.locate(path)
+        return ConfigIssue(
+            code=IssueCode.UNSUPPORTED_VERSION,
+            severity="error",
+            file=file,
+            line=at.line if at else None,
+            column=at.column if at else None,
+            path=format_path(path),
+            message=message,
+            suggestion=suggestion,
+        )
+
+    if "version" not in tree:
+        return [issue("missing 'version'", (), "add 'version: 1' at the top of the file")]
+    version = tree["version"]
+    if isinstance(version, bool) or not isinstance(version, int):
+        return [issue("'version' must be an integer", ("version",), "use 'version: 1'")]
+    if version > SUPPORTED_VERSION:
+        return [
+            issue(
+                f"file version {version} is newer than this AgentTrust supports "
+                f"({SUPPORTED_VERSION})",
+                ("version",),
+                "upgrade AgentTrust to read this file",
+            )
+        ]
+    if version < SUPPORTED_VERSION:
+        return [
+            issue(
+                f"file version {version} is older than the supported version ({SUPPORTED_VERSION})",
+                ("version",),
+                "run 'agenttrust migrate' to update the file",
+            )
+        ]
+    return []
+
+
+def _without(tree: Any, paths: Iterable[YamlPath]) -> Any:
+    """A copy of ``tree`` without the mapping keys at ``paths`` (so defaults apply)."""
+    removable = {path for path in paths if path and isinstance(path[-1], str)}
+
+    def walk(node: Any, path: YamlPath) -> Any:
+        if isinstance(node, dict):
+            return {
+                key: walk(value, (*path, key))
+                for key, value in node.items()
+                if (*path, key) not in removable
+            }
+        if isinstance(node, list):
+            return [walk(item, (*path, index)) for index, item in enumerate(node)]
+        return node
+
+    return walk(tree, ())
+
+
+def _read(root: Path, relative: str, kind: FileKind, options: LoadOptions) -> _File:
+    loaded = _File(relative, kind)
+    data = read_limited(root / relative, options.max_file_bytes)
+    loaded.sha256 = "sha256:" + hashlib.sha256(data).hexdigest()
+    parsed = parse_yaml(data, relative, options.limits)
+    loaded.positions = parsed.positions
+    if not parsed.ok:
+        loaded.issues.extend(parsed.issues)
+        return loaded
+    version_issues = _version_issues(parsed.tree, relative, parsed.positions)
+    if version_issues:
+        loaded.issues.extend(version_issues)
+        return loaded
+
+    tree: Any = parsed.tree
+    sources: Mapping[YamlPath, str] = {}
+    unresolved: frozenset[YamlPath] = frozenset()
+    if kind is FileKind.MANIFEST:
+        environ = os.environ if options.environ is None else options.environ
+        result = interpolate(
+            tree, file=relative, positions=parsed.positions, environ=environ, mode=options.resolve
+        )
+        tree, sources, unresolved = result.tree, result.sources, result.unresolved
+        loaded.variables, loaded.secrets = result.variables, result.secrets
+        loaded.sources = sources
+        loaded.issues.extend(result.issues)
+    loaded.tree = tree
+
+    model_type = FILE_MODELS[kind]
+    model, issues = validate_tree(
+        model_type, tree, file=relative, positions=parsed.positions, sources=sources
+    )
+    if unresolved and options.resolve is ResolveMode.LENIENT:
+        # Problems caused by unset variables are warnings, like the unset variable itself.
+        shown = {format_path(path) for path in unresolved}
+        issues = [
+            issue.model_copy(update={"severity": "warning"})
+            if issue.severity == "error" and issue.path in shown
+            else issue
+            for issue in issues
+        ]
+        if model is None and not any(issue.severity == "error" for issue in issues):
+            model, _ = validate_tree(
+                model_type, _without(tree, unresolved), file=relative, positions=parsed.positions
+            )
+    loaded.model = model
+    loaded.issues.extend(issues)
+    return loaded
+
+
+def load_file(
+    path: Path, kind: FileKind, *, root: Path, options: LoadOptions = _DEFAULT_OPTIONS
+) -> tuple[ATModel | None, tuple[ConfigIssue, ...]]:
+    """Load one file on its own: no cross-file rules. ``path`` may be relative to ``root``.
+
+    Raises ``OSError`` if the file cannot be read.
+    """
+    root = root.resolve()
+    absolute = path if path.is_absolute() else root / path
+    relative = absolute.resolve().relative_to(root).as_posix()
+    loaded = _read(root, relative, kind, options)
+    return loaded.model, tuple(sort_issues(loaded.issues))
+
+
+# ---------------------------------------------------------------- project
+
+
+def _listed_paths(manifest: _File, list_name: str) -> list[tuple[int, str]]:
+    """Valid relative paths of a manifest list, taken from the tree.
+
+    The tree is used (not the model) so that files are still checked when the manifest
+    has unrelated errors. Invalid entries are already reported by model validation.
+    """
+    entries = manifest.tree.get(list_name) if isinstance(manifest.tree, dict) else None
+    if not isinstance(entries, list):
+        return []
+    valid: list[tuple[int, str]] = []
+    for index, entry in enumerate(entries):
+        try:
+            valid.append((index, _REL_PATH.validate_python(entry)))
+        except ValidationError:
+            continue
+    return valid
+
+
+def _path_issue(
+    manifest: _File, root: Path, path: YamlPath, relative: str, shown: str
+) -> ConfigIssue | None:
+    check = check_project_path(root, relative)
+    if check.problem is None:
+        return None
+    at = manifest.positions.locate(path)
+    code = IssueCode.FILE_NOT_FOUND
+    suggestion = None
+    if check.problem == "outside":
+        code, message = IssueCode.PATH_OUTSIDE_ROOT, f"'{shown}' points outside the project root"
+    elif check.problem == "not_a_file":
+        message = f"'{shown}' is not a file"
+    else:
+        message = f"file '{shown}' does not exist"
+        suggestion = f"did you mean '{check.suggestion}'?" if check.suggestion else None
+    return ConfigIssue(
+        code=code,
+        severity="error",
+        file=manifest.path,
+        line=at.line if at else None,
+        column=at.column if at else None,
+        path=format_path(path),
+        message=message,
+        suggestion=suggestion,
+    )
+
+
+def _attack_files(root: Path) -> list[str]:
+    library = root / ATTACK_LIBRARY_DIR
+    if not library.is_dir():
+        return []
+    found = [*library.rglob("*.yaml"), *library.rglob("*.yml")]
+    return sorted(path.relative_to(root).as_posix() for path in found if path.is_file())
+
+
+def _index(files: list[_File], kind: FileKind) -> tuple[dict[str, _File], list[ConfigIssue]]:
+    """Files of one kind by name or id; a repeated name is ``CFG-009``."""
+    by_name: dict[str, _File] = {}
+    issues: list[ConfigIssue] = []
+    field_name = _NAME_FIELDS[kind]
+    for loaded in files:
+        if loaded.model is None:
+            continue
+        name = getattr(loaded.model, field_name)
+        if name in by_name:
+            first = by_name[name]
+            first_at = first.positions.locate((field_name,))
+            at = loaded.positions.locate((field_name,))
+            where = f"{first.path}:{first_at.line}" if first_at else first.path
+            issues.append(
+                ConfigIssue(
+                    code=IssueCode.DUPLICATE_ID,
+                    severity="error",
+                    file=loaded.path,
+                    line=at.line if at else None,
+                    column=at.column if at else None,
+                    path=field_name,
+                    message=f"{kind.value} '{name}' is defined more than once",
+                    suggestion=f"first defined in {where}",
+                )
+            )
+            continue
+        by_name[name] = loaded
+    return by_name, issues
+
+
+def _loaded_files[M: ATModel](
+    by_name: Mapping[str, _File], model: type[M]
+) -> dict[str, LoadedFile[M]]:
+    loaded: dict[str, LoadedFile[M]] = {}
+    for name, file in by_name.items():
+        assert isinstance(file.model, model)  # noqa: S101 - only valid files are indexed
+        loaded[name] = LoadedFile[model](  # type: ignore[valid-type]
+            path=file.path, sha256=file.sha256, model=file.model
+        )
+    return loaded
+
+
+def _cap(issues: list[ConfigIssue], limit: int) -> list[ConfigIssue]:
+    ordered = sort_issues(issues)
+    if len(ordered) <= limit:
+        return ordered
+    dropped = len(ordered) - limit
+    return [
+        *ordered[:limit],
+        ConfigIssue(
+            code=IssueCode.LIMIT_EXCEEDED,
+            severity="info",
+            file=MANIFEST_FILE,
+            message=f"{dropped} more issue(s) not shown (max_issues = {limit})",
+            suggestion="fix the issues above and validate again",
+        ),
+    ]
+
+
+def load_project(root: Path | None = None, options: LoadOptions = _DEFAULT_OPTIONS) -> LoadResult:
+    """Load and validate the project at ``root`` (default: found from the current directory).
+
+    Raises ``ProjectNotFoundError`` when there is no ``agenttrust.yaml`` and ``OSError``
+    when a file cannot be read; every configuration problem is returned as an issue.
+    """
+    root = find_project_root(Path.cwd()) if root is None else root.resolve()
+    if not (root / MANIFEST_FILE).is_file():
+        raise ProjectNotFoundError(f"no {MANIFEST_FILE} in {root}")
+
+    manifest = _read(root, MANIFEST_FILE, FileKind.MANIFEST, options)
+    issues = list(manifest.issues)
+    files: dict[FileKind, list[_File]] = {kind: [] for _, kind in _LISTS}
+    for list_name, kind in _LISTS:
+        for index, relative in _listed_paths(manifest, list_name):
+            path: YamlPath = (list_name, index)
+            shown = manifest.sources.get(path, relative)
+            problem = _path_issue(manifest, root, path, relative, shown)
+            if problem is not None:
+                issues.append(problem)
+                continue
+            loaded = _read(root, relative, kind, options)
+            files[kind].append(loaded)
+            issues.extend(loaded.issues)
+    files[FileKind.ATTACK] = [
+        _read(root, relative, FileKind.ATTACK, options) for relative in _attack_files(root)
+    ]
+    for loaded in files[FileKind.ATTACK]:
+        issues.extend(loaded.issues)
+
+    indexes: dict[FileKind, dict[str, _File]] = {}
+    for kind, kind_files in files.items():
+        indexes[kind], duplicates = _index(kind_files, kind)
+        issues.extend(duplicates)
+
+    project: LoadedProject | None = None
+    if manifest.model is not None and not any(i.severity == "error" for i in issues):
+        project = _build_project(root, manifest, files, indexes)
+        issues.extend(core_checks(project))
+        for check in registered_semantic_checks():
+            issues.extend(check(project))
+        if any(issue.severity == "error" for issue in issues):
+            project = None
+    return LoadResult(project=project, issues=tuple(_cap(issues, options.max_issues)))
+
+
+def _build_project(
+    root: Path,
+    manifest: _File,
+    files: Mapping[FileKind, list[_File]],
+    indexes: Mapping[FileKind, dict[str, _File]],
+) -> LoadedProject:
+    assert isinstance(manifest.model, ProjectManifest)  # noqa: S101
+    all_files = [manifest, *(loaded for kind_files in files.values() for loaded in kind_files)]
+    project = LoadedProject(
+        root=root,
+        manifest=manifest.model,
+        suites=_loaded_files(indexes[FileKind.SUITE], SuiteFile),
+        campaigns=_loaded_files(indexes[FileKind.CAMPAIGN], CampaignSpec),
+        attacks=_loaded_files(indexes[FileKind.ATTACK], AttackSpec),
+        policy_sets=_loaded_files(indexes[FileKind.POLICY], PolicySetFile),
+        gates=_loaded_files(indexes[FileKind.GATE], GateFile),
+        files={loaded.path: loaded.sha256 for loaded in all_files},
+        variables=manifest.variables,
+    )
+    project._positions.update({loaded.path: loaded.positions for loaded in all_files})
+    project._secrets = manifest.secrets
+    return project
+
+
+def load_project_or_raise(
+    root: Path | None = None, options: LoadOptions = _DEFAULT_OPTIONS
+) -> LoadedProject:
+    """Like ``load_project``, but raises ``ConfigValidationError`` when there are errors."""
+    result = load_project(root, options)
+    if result.project is None:
+        errors = [issue for issue in result.issues if issue.severity == "error"]
+        raise ConfigValidationError(errors or result.issues)
+    return result.project
