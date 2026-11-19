@@ -1,0 +1,147 @@
+{
+  "$defs": {
+    "ConfigIssue": {
+      "additionalProperties": false,
+      "description": "One problem in a project file, located like a compiler error.",
+      "properties": {
+        "code": {
+          "description": "Stable code such as `CFG-003`; see `IssueCode` for the core catalog.",
+          "pattern": "^[A-Z]+-[A-Z0-9]+$",
+          "title": "Code",
+          "type": "string"
+        },
+        "column": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "1-based column, when the problem has a location.",
+          "title": "Column"
+        },
+        "file": {
+          "description": "Path of the file, relative to the project root.",
+          "title": "File",
+          "type": "string"
+        },
+        "line": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "1-based line, when the problem has a location.",
+          "title": "Line"
+        },
+        "message": {
+          "description": "What is wrong. Never contains secret values.",
+          "title": "Message",
+          "type": "string"
+        },
+        "path": {
+          "default": "",
+          "description": "Field path such as `cases[0].expectations[1].tool`; empty for the whole file.",
+          "title": "Path",
+          "type": "string"
+        },
+        "severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "title": "Severity",
+          "type": "string"
+        },
+        "suggestion": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How to fix it, for example the closest valid field name.",
+          "title": "Suggestion"
+        }
+      },
+      "required": [
+        "code",
+        "severity",
+        "file",
+        "message"
+      ],
+      "title": "ConfigIssue",
+      "type": "object"
+    },
+    "ValidateSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "errors": {
+          "minimum": 0,
+          "title": "Errors",
+          "type": "integer"
+        },
+        "files": {
+          "description": "Number of files that were checked.",
+          "minimum": 0,
+          "title": "Files",
+          "type": "integer"
+        },
+        "warnings": {
+          "minimum": 0,
+          "title": "Warnings",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "errors",
+        "warnings",
+        "files"
+      ],
+      "title": "ValidateSummary",
+      "type": "object"
+    }
+  },
+  "$id": "domain/validate-report.v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "JSON output of 'agenttrust validate': the issues found in the project files.",
+  "properties": {
+    "issues": {
+      "default": [],
+      "description": "Sorted by file, line, column and code.",
+      "items": {
+        "$ref": "#/$defs/ConfigIssue"
+      },
+      "title": "Issues",
+      "type": "array"
+    },
+    "ok": {
+      "description": "`true` when there are no errors (warnings are allowed).",
+      "title": "Ok",
+      "type": "boolean"
+    },
+    "summary": {
+      "$ref": "#/$defs/ValidateSummary"
+    }
+  },
+  "required": [
+    "ok",
+    "summary"
+  ],
+  "title": "AgentTrust validation report",
+  "type": "object"
+}

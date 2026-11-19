@@ -9,6 +9,7 @@ from typing import Any, Final, Literal
 
 from pydantic import BaseModel
 
+from agenttrust_core.config.diagnostics import ValidateReport
 from agenttrust_core.models.config import (
     AttackSpec,
     CampaignSpec,
@@ -103,6 +104,13 @@ SCHEMA_TARGETS: Final[tuple[SchemaTarget, ...]] = (
         TrialRecord,
         "AgentTrust trial record",
         "trials/<trial_id>.json of a stored run: a trial with its scores, findings and violations.",
+        "serialization",
+    ),
+    SchemaTarget(
+        "domain/validate-report.v1.schema.json",
+        ValidateReport,
+        "AgentTrust validation report",
+        "JSON output of 'agenttrust validate': the issues found in the project files.",
         "serialization",
     ),
 )

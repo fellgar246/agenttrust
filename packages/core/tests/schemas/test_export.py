@@ -64,6 +64,7 @@ def test_expected_schema_files() -> None:
         "campaign.v1.schema.json",
         "domain/run-manifest.v1.schema.json",
         "domain/trial-record.v1.schema.json",
+        "domain/validate-report.v1.schema.json",
         "gate.v1.schema.json",
         "manifest.v1.schema.json",
         "policy.v1.schema.json",
