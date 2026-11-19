@@ -66,6 +66,9 @@ class RunManifest(ATModel):
     def _parts_are_consistent(self) -> Self:
         if self.run.agent_version_id != self.agent_version.id:
             raise ValueError("run.agent_version_id does not match agent_version.id")
+        names = [suite.name for suite in self.suites]
+        if len(names) != len(set(names)):
+            raise ValueError("suites lists the same suite more than once")
         declared = {(ref.name, ref.config_hash) for ref in self.run.suite_versions}
         stored = {(suite.name, suite.config_hash) for suite in self.suites}
         if declared != stored:

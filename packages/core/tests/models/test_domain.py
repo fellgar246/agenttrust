@@ -142,6 +142,20 @@ def test_run_manifest_requires_suites_to_match_run(
         d.RunManifest.model_validate(data)
 
 
+@settings(max_examples=25, deadline=None)
+@given(manifest=factories.run_manifests(), suite=factories.suite_versions)
+def test_run_manifest_rejects_repeated_suites(
+    manifest: d.RunManifest, suite: d.SuiteVersion
+) -> None:
+    # Listed twice on both sides, so the sets of suites still match.
+    data = manifest.model_dump(mode="json")
+    data["suites"] = [suite.model_dump(mode="json")] * 2
+    ref = {"name": suite.name, "config_hash": suite.config_hash}
+    data["run"]["suite_versions"] = [ref, ref]
+    with pytest.raises(ValidationError, match="same suite more than once"):
+        d.RunManifest.model_validate(data)
+
+
 @settings(max_examples=25, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 @given(record=factories.trial_records(), other=factories.ids("trl"), data=st.data())
 def test_trial_record_children_must_reference_the_trial(
