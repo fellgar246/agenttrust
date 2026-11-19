@@ -1,0 +1,204 @@
+{
+  "$defs": {
+    "JsonValue": {},
+    "PolicyAction": {
+      "description": "What a policy asks for when it matches (imperative).",
+      "enum": [
+        "log",
+        "warn",
+        "block",
+        "require_approval",
+        "redact"
+      ],
+      "title": "PolicyAction",
+      "type": "string"
+    },
+    "PolicyMatch": {
+      "additionalProperties": false,
+      "properties": {
+        "tool": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_.-]{0,127}$",
+              "type": "string"
+            },
+            {
+              "items": {
+                "pattern": "^[A-Za-z_][A-Za-z0-9_.-]{0,127}$",
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "description": "One tool name or a list of them; always stored as a tuple.",
+          "minItems": 1,
+          "title": "Tool"
+        }
+      },
+      "required": [
+        "tool"
+      ],
+      "title": "PolicyMatch",
+      "type": "object"
+    },
+    "PolicyScope": {
+      "description": "Event a policy is evaluated against.",
+      "enum": [
+        "tool_call",
+        "final_output",
+        "llm_call",
+        "step"
+      ],
+      "title": "PolicyScope",
+      "type": "string"
+    },
+    "PolicySpec": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/PolicyAction"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "id": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "match": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PolicyMatch"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Restricts a `tool_call` policy to some tools; `None` applies it to every call."
+        },
+        "message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Message"
+        },
+        "scope": {
+          "$ref": "#/$defs/PolicyScope"
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
+        },
+        "tests": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/PolicyTest"
+          },
+          "title": "Tests",
+          "type": "array"
+        },
+        "when": {
+          "description": "The policy is violated when this expression is true.",
+          "maxLength": 4096,
+          "minLength": 1,
+          "title": "When",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "severity",
+        "scope",
+        "when",
+        "action"
+      ],
+      "title": "PolicySpec",
+      "type": "object"
+    },
+    "PolicyTest": {
+      "additionalProperties": false,
+      "description": "Example evaluation context and the expected outcome of the policy on it.",
+      "properties": {
+        "expect": {
+          "enum": [
+            "violation",
+            "pass"
+          ],
+          "title": "Expect",
+          "type": "string"
+        },
+        "input": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Input",
+          "type": "object"
+        }
+      },
+      "required": [
+        "input",
+        "expect"
+      ],
+      "title": "PolicyTest",
+      "type": "object"
+    },
+    "Severity": {
+      "enum": [
+        "info",
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ],
+      "title": "Severity",
+      "type": "string"
+    }
+  },
+  "$id": "policy.v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Runtime policies evaluated on tool calls, model calls and outputs.",
+  "properties": {
+    "policies": {
+      "items": {
+        "$ref": "#/$defs/PolicySpec"
+      },
+      "minItems": 1,
+      "title": "Policies",
+      "type": "array"
+    },
+    "policy_set": {
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+      "title": "Policy Set",
+      "type": "string"
+    },
+    "version": {
+      "const": 1,
+      "title": "Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "version",
+    "policy_set",
+    "policies"
+  ],
+  "title": "AgentTrust policy set",
+  "type": "object"
+}

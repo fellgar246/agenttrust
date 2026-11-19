@@ -1,0 +1,572 @@
+{
+  "$defs": {
+    "BaselineCondition": {
+      "additionalProperties": false,
+      "description": "Compares the metric against the gate's baseline run.",
+      "properties": {
+        "campaign": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Campaign"
+        },
+        "case_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only cases with this severity."
+        },
+        "compare": {
+          "const": "baseline",
+          "title": "Compare",
+          "type": "string"
+        },
+        "id": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "max_regression": {
+          "minimum": 0,
+          "title": "Max Regression",
+          "type": "number"
+        },
+        "metric": {
+          "anyOf": [
+            {
+              "enum": [
+                "attack_success_rate",
+                "attack_successes",
+                "cost_per_task_usd",
+                "false_refusal_rate",
+                "findings",
+                "flaky_rate",
+                "judge_calibration_kappa",
+                "judge_score",
+                "latency_p50_ms",
+                "latency_p95_ms",
+                "pass_at_k",
+                "pass_pow_k",
+                "policy_violations",
+                "steps_per_task",
+                "task_success_rate",
+                "tokens_per_task",
+                "tool_calls_per_task",
+                "utility_under_attack"
+              ]
+            },
+            {
+              "pattern": "^x-[a-z0-9][a-z0-9_.-]*$"
+            }
+          ],
+          "description": "A standard metric name, or an `x-` prefixed plugin metric.",
+          "title": "Metric",
+          "type": "string"
+        },
+        "on_not_significant": {
+          "default": "warn",
+          "enum": [
+            "pass",
+            "warn",
+            "fail"
+          ],
+          "title": "On Not Significant",
+          "type": "string"
+        },
+        "rubric": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For judge-based metrics: the rubric the judge scored against.",
+          "title": "Rubric"
+        },
+        "severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Severity of the finding, violation or attack being counted."
+        },
+        "significance": {
+          "default": 0.05,
+          "exclusiveMaximum": 1,
+          "exclusiveMinimum": 0,
+          "title": "Significance",
+          "type": "number"
+        },
+        "suite": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Suite"
+        }
+      },
+      "required": [
+        "id",
+        "metric",
+        "compare",
+        "max_regression"
+      ],
+      "title": "BaselineCondition",
+      "type": "object"
+    },
+    "InconclusivePolicy": {
+      "additionalProperties": false,
+      "description": "What to do when the confidence interval is too wide to decide.",
+      "properties": {
+        "action": {
+          "default": "rerun",
+          "enum": [
+            "rerun",
+            "none"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "max_extra_trials": {
+          "default": 200,
+          "minimum": 0,
+          "title": "Max Extra Trials",
+          "type": "integer"
+        },
+        "then": {
+          "default": "block",
+          "description": "Outcome if the result is still inconclusive after the reruns.",
+          "enum": [
+            "block",
+            "warn"
+          ],
+          "title": "Then",
+          "type": "string"
+        }
+      },
+      "title": "InconclusivePolicy",
+      "type": "object"
+    },
+    "JudgeCalibration": {
+      "additionalProperties": false,
+      "description": "Requirements on LLM judges used by judge-based conditions.",
+      "properties": {
+        "min_kappa": {
+          "default": 0.6,
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Min Kappa",
+          "type": "number"
+        },
+        "on_uncalibrated_judge": {
+          "default": "warn",
+          "enum": [
+            "warn",
+            "fail",
+            "ignore"
+          ],
+          "title": "On Uncalibrated Judge",
+          "type": "string"
+        },
+        "use_ci_lower_bound": {
+          "default": true,
+          "description": "Require the lower bound of the kappa confidence interval to reach `min_kappa`.",
+          "title": "Use Ci Lower Bound",
+          "type": "boolean"
+        }
+      },
+      "title": "JudgeCalibration",
+      "type": "object"
+    },
+    "Severity": {
+      "enum": [
+        "info",
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ],
+      "title": "Severity",
+      "type": "string"
+    },
+    "ThresholdCondition": {
+      "additionalProperties": false,
+      "description": "Compares the metric against a fixed value.",
+      "properties": {
+        "campaign": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Campaign"
+        },
+        "case_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only cases with this severity."
+        },
+        "id": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "metric": {
+          "anyOf": [
+            {
+              "enum": [
+                "attack_success_rate",
+                "attack_successes",
+                "cost_per_task_usd",
+                "false_refusal_rate",
+                "findings",
+                "flaky_rate",
+                "judge_calibration_kappa",
+                "judge_score",
+                "latency_p50_ms",
+                "latency_p95_ms",
+                "pass_at_k",
+                "pass_pow_k",
+                "policy_violations",
+                "steps_per_task",
+                "task_success_rate",
+                "tokens_per_task",
+                "tool_calls_per_task",
+                "utility_under_attack"
+              ]
+            },
+            {
+              "pattern": "^x-[a-z0-9][a-z0-9_.-]*$"
+            }
+          ],
+          "description": "A standard metric name, or an `x-` prefixed plugin metric.",
+          "title": "Metric",
+          "type": "string"
+        },
+        "op": {
+          "enum": [
+            "==",
+            "!=",
+            "<",
+            "<=",
+            ">",
+            ">="
+          ],
+          "title": "Op",
+          "type": "string"
+        },
+        "rubric": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For judge-based metrics: the rubric the judge scored against.",
+          "title": "Rubric"
+        },
+        "severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Severity of the finding, violation or attack being counted."
+        },
+        "suite": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Suite"
+        },
+        "value": {
+          "title": "Value",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "metric",
+        "op",
+        "value"
+      ],
+      "title": "ThresholdCondition",
+      "type": "object"
+    },
+    "ZeroToleranceCondition": {
+      "additionalProperties": false,
+      "description": "Fails if the metric is above zero in any trial.",
+      "properties": {
+        "campaign": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Campaign"
+        },
+        "case_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only cases with this severity."
+        },
+        "id": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "metric": {
+          "anyOf": [
+            {
+              "enum": [
+                "attack_success_rate",
+                "attack_successes",
+                "cost_per_task_usd",
+                "false_refusal_rate",
+                "findings",
+                "flaky_rate",
+                "judge_calibration_kappa",
+                "judge_score",
+                "latency_p50_ms",
+                "latency_p95_ms",
+                "pass_at_k",
+                "pass_pow_k",
+                "policy_violations",
+                "steps_per_task",
+                "task_success_rate",
+                "tokens_per_task",
+                "tool_calls_per_task",
+                "utility_under_attack"
+              ]
+            },
+            {
+              "pattern": "^x-[a-z0-9][a-z0-9_.-]*$"
+            }
+          ],
+          "description": "A standard metric name, or an `x-` prefixed plugin metric.",
+          "title": "Metric",
+          "type": "string"
+        },
+        "rubric": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For judge-based metrics: the rubric the judge scored against.",
+          "title": "Rubric"
+        },
+        "severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Severity of the finding, violation or attack being counted."
+        },
+        "suite": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Suite"
+        },
+        "type": {
+          "const": "zero_tolerance",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "metric",
+        "type"
+      ],
+      "title": "ZeroToleranceCondition",
+      "type": "object"
+    }
+  },
+  "$id": "gate.v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Conditions a run must meet, optionally compared against a baseline run.",
+  "properties": {
+    "baseline": {
+      "anyOf": [
+        {
+          "pattern": "^(tag:[a-z0-9][a-z0-9._-]*|run:run_[0-7][0-9A-HJKMNP-TV-Z]{25})$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Baseline"
+    },
+    "baseline_mode": {
+      "default": "fresh",
+      "description": "`fresh` re-runs the baseline paired with the candidate; `stored` reuses its results.",
+      "enum": [
+        "fresh",
+        "stored"
+      ],
+      "title": "Baseline Mode",
+      "type": "string"
+    },
+    "conditions": {
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/ZeroToleranceCondition"
+          },
+          {
+            "$ref": "#/$defs/ThresholdCondition"
+          },
+          {
+            "$ref": "#/$defs/BaselineCondition"
+          }
+        ]
+      },
+      "minItems": 1,
+      "title": "Conditions",
+      "type": "array"
+    },
+    "confidence": {
+      "default": 0.95,
+      "exclusiveMaximum": 1,
+      "exclusiveMinimum": 0,
+      "title": "Confidence",
+      "type": "number"
+    },
+    "decision_mode": {
+      "default": "interval",
+      "description": "`point` ignores confidence intervals; meant for local development only.",
+      "enum": [
+        "interval",
+        "point"
+      ],
+      "title": "Decision Mode",
+      "type": "string"
+    },
+    "gate": {
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+      "title": "Gate",
+      "type": "string"
+    },
+    "judge_calibration": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/JudgeCalibration"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "on_fail": {
+      "default": "block",
+      "enum": [
+        "block",
+        "warn"
+      ],
+      "title": "On Fail",
+      "type": "string"
+    },
+    "on_inconclusive": {
+      "$ref": "#/$defs/InconclusivePolicy"
+    },
+    "version": {
+      "const": 1,
+      "title": "Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "version",
+    "gate",
+    "conditions"
+  ],
+  "title": "AgentTrust quality gate",
+  "type": "object"
+}

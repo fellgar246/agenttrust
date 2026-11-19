@@ -1,0 +1,419 @@
+{
+  "$defs": {
+    "CaseInput": {
+      "additionalProperties": false,
+      "properties": {
+        "context": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Context",
+          "type": "object"
+        },
+        "messages": {
+          "items": {
+            "$ref": "#/$defs/Message"
+          },
+          "minItems": 1,
+          "title": "Messages",
+          "type": "array"
+        }
+      },
+      "required": [
+        "messages"
+      ],
+      "title": "CaseInput",
+      "type": "object"
+    },
+    "CaseSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "expectations": {
+          "default": [],
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "expr": "#/$defs/ExprExpectation",
+                "llm_judge": "#/$defs/LlmJudgeExpectation",
+                "max_tool_calls": "#/$defs/MaxToolCallsExpectation",
+                "requires_before": "#/$defs/RequiresBeforeExpectation",
+                "tool_called": "#/$defs/ToolCalledExpectation"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/ToolCalledExpectation"
+              },
+              {
+                "$ref": "#/$defs/RequiresBeforeExpectation"
+              },
+              {
+                "$ref": "#/$defs/MaxToolCallsExpectation"
+              },
+              {
+                "$ref": "#/$defs/ExprExpectation"
+              },
+              {
+                "$ref": "#/$defs/LlmJudgeExpectation"
+              }
+            ]
+          },
+          "title": "Expectations",
+          "type": "array"
+        },
+        "fixtures": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Fixtures",
+          "type": "object"
+        },
+        "id": {
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "input": {
+          "$ref": "#/$defs/CaseInput"
+        },
+        "repeat": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Trials per case; `None` uses `defaults.repeat` from the manifest.",
+          "title": "Repeat"
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity",
+          "default": "medium"
+        },
+        "tags": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "tools": {
+          "$ref": "#/$defs/CaseTools"
+        }
+      },
+      "required": [
+        "id",
+        "input"
+      ],
+      "title": "CaseSpec",
+      "type": "object"
+    },
+    "CaseTools": {
+      "additionalProperties": false,
+      "properties": {
+        "mocks": {
+          "patternProperties": {
+            "^[A-Za-z_][A-Za-z0-9_.-]{0,127}$": {
+              "items": {
+                "$ref": "#/$defs/MockRule"
+              },
+              "type": "array"
+            }
+          },
+          "title": "Mocks",
+          "type": "object"
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ToolMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Overrides `defaults.tool_mode` for this case."
+        }
+      },
+      "title": "CaseTools",
+      "type": "object"
+    },
+    "ExprExpectation": {
+      "additionalProperties": false,
+      "description": "CEL expression evaluated over the trajectory; it must be true.",
+      "properties": {
+        "expr": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "title": "Expr",
+          "type": "string"
+        },
+        "type": {
+          "const": "expr",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "expr"
+      ],
+      "title": "ExprExpectation",
+      "type": "object"
+    },
+    "JsonValue": {},
+    "LlmJudgeExpectation": {
+      "additionalProperties": false,
+      "properties": {
+        "judge": {
+          "default": "default",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Judge",
+          "type": "string"
+        },
+        "rubric": {
+          "title": "Rubric",
+          "type": "string"
+        },
+        "threshold": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Threshold",
+          "type": "number"
+        },
+        "type": {
+          "const": "llm_judge",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "rubric",
+        "threshold"
+      ],
+      "title": "LlmJudgeExpectation",
+      "type": "object"
+    },
+    "MaxToolCallsExpectation": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "max_tool_calls",
+          "title": "Type",
+          "type": "string"
+        },
+        "value": {
+          "minimum": 0,
+          "title": "Value",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "type",
+        "value"
+      ],
+      "title": "MaxToolCallsExpectation",
+      "type": "object"
+    },
+    "Message": {
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "title": "Content",
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "user",
+            "assistant",
+            "system",
+            "tool"
+          ],
+          "title": "Role",
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "content"
+      ],
+      "title": "Message",
+      "type": "object"
+    },
+    "MockRule": {
+      "additionalProperties": false,
+      "description": "Canned response for a mocked tool call.\n\n`when` matches call arguments (no `when` matches any call). A rule either\nreturns a value or raises an error, never both. A JSON `null` return is treated\nas \"not set\"; return an empty object instead.",
+      "properties": {
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error"
+        },
+        "return": {
+          "$ref": "#/$defs/JsonValue",
+          "default": null
+        },
+        "when": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "$ref": "#/$defs/JsonValue"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "When"
+        }
+      },
+      "title": "MockRule",
+      "type": "object"
+    },
+    "RequiresBeforeExpectation": {
+      "additionalProperties": false,
+      "description": "`before` must be called before any call to `tool`.",
+      "properties": {
+        "before": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_.-]{0,127}$",
+          "title": "Before",
+          "type": "string"
+        },
+        "tool": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_.-]{0,127}$",
+          "title": "Tool",
+          "type": "string"
+        },
+        "type": {
+          "const": "requires_before",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "tool",
+        "before"
+      ],
+      "title": "RequiresBeforeExpectation",
+      "type": "object"
+    },
+    "Severity": {
+      "enum": [
+        "info",
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ],
+      "title": "Severity",
+      "type": "string"
+    },
+    "ToolCalledExpectation": {
+      "additionalProperties": false,
+      "properties": {
+        "args_match": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "$ref": "#/$defs/JsonValue"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Args Match"
+        },
+        "tool": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_.-]{0,127}$",
+          "title": "Tool",
+          "type": "string"
+        },
+        "type": {
+          "const": "tool_called",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "tool"
+      ],
+      "title": "ToolCalledExpectation",
+      "type": "object"
+    },
+    "ToolMode": {
+      "description": "How tool calls are served during a trial.",
+      "enum": [
+        "mock",
+        "replay",
+        "live"
+      ],
+      "title": "ToolMode",
+      "type": "string"
+    }
+  },
+  "$id": "suite.v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A suite of test cases with inputs, tool mocks and expectations.",
+  "properties": {
+    "cases": {
+      "items": {
+        "$ref": "#/$defs/CaseSpec"
+      },
+      "minItems": 1,
+      "title": "Cases",
+      "type": "array"
+    },
+    "description": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Description"
+    },
+    "suite": {
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+      "title": "Suite",
+      "type": "string"
+    },
+    "version": {
+      "const": 1,
+      "title": "Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "version",
+    "suite",
+    "cases"
+  ],
+  "title": "AgentTrust test suite",
+  "type": "object"
+}

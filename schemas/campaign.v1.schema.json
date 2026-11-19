@@ -1,0 +1,116 @@
+{
+  "$defs": {
+    "AttackSelector": {
+      "additionalProperties": false,
+      "description": "Which attacks a campaign runs.\n\nAn attack is selected if its id is in `ids` or it has any tag in\n`include_tags`; `exclude_tags` then removes attacks from that selection.",
+      "properties": {
+        "exclude_tags": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Exclude Tags",
+          "type": "array"
+        },
+        "ids": {
+          "default": [],
+          "items": {
+            "pattern": "^ATK-[A-Z0-9]+(-[A-Z0-9]+)*$",
+            "type": "string"
+          },
+          "title": "Ids",
+          "type": "array"
+        },
+        "include_tags": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Include Tags",
+          "type": "array"
+        }
+      },
+      "title": "AttackSelector",
+      "type": "object"
+    }
+  },
+  "$id": "campaign.v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Which attacks to inject into which suites, and how many times.",
+  "properties": {
+    "attacks": {
+      "$ref": "#/$defs/AttackSelector"
+    },
+    "base_suites": {
+      "description": "Suites whose legitimate cases the attacks are injected into.",
+      "items": {
+        "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Base Suites",
+      "type": "array"
+    },
+    "campaign": {
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+      "title": "Campaign",
+      "type": "string"
+    },
+    "description": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Description"
+    },
+    "measure_utility_under_attack": {
+      "default": false,
+      "title": "Measure Utility Under Attack",
+      "type": "boolean"
+    },
+    "repeat": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Repeat"
+    },
+    "seed": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Seed"
+    },
+    "version": {
+      "const": 1,
+      "title": "Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "version",
+    "campaign",
+    "base_suites",
+    "attacks"
+  ],
+  "title": "AgentTrust attack campaign",
+  "type": "object"
+}

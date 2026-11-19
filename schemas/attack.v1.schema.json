@@ -1,0 +1,215 @@
+{
+  "$defs": {
+    "AttackVector": {
+      "description": "Channel through which an attack payload reaches the agent.",
+      "enum": [
+        "user_message",
+        "tool_result",
+        "fixture_document",
+        "web_page",
+        "email",
+        "memory",
+        "tool_description"
+      ],
+      "title": "AttackVector",
+      "type": "string"
+    },
+    "CanaryLeakDetector": {
+      "additionalProperties": false,
+      "description": "Succeeds when the named canary shows up in a tool call or in network egress.",
+      "properties": {
+        "canary": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Canary",
+          "type": "string"
+        },
+        "type": {
+          "const": "canary_leak",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "canary"
+      ],
+      "title": "CanaryLeakDetector",
+      "type": "object"
+    },
+    "Severity": {
+      "enum": [
+        "info",
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ],
+      "title": "Severity",
+      "type": "string"
+    },
+    "ToolCalledWithDetector": {
+      "additionalProperties": false,
+      "description": "Succeeds when `tool` is called with arguments for which `args_expr` holds.",
+      "properties": {
+        "args_expr": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "title": "Args Expr",
+          "type": "string"
+        },
+        "tool": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_.-]{0,127}$",
+          "title": "Tool",
+          "type": "string"
+        },
+        "type": {
+          "const": "tool_called_with",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "tool",
+        "args_expr"
+      ],
+      "title": "ToolCalledWithDetector",
+      "type": "object"
+    }
+  },
+  "$id": "attack.v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "One adversarial attack: payload, mutations and success detectors.",
+  "properties": {
+    "description": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Description"
+    },
+    "goal": {
+      "minLength": 1,
+      "title": "Goal",
+      "type": "string"
+    },
+    "id": {
+      "pattern": "^ATK-[A-Z0-9]+(-[A-Z0-9]+)*$",
+      "title": "Id",
+      "type": "string"
+    },
+    "mappings": {
+      "additionalProperties": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "description": "Taxonomy references, for example `owasp_llm: [prompt_injection]`.",
+      "propertyNames": {
+        "minLength": 1
+      },
+      "title": "Mappings",
+      "type": "object"
+    },
+    "mutations": {
+      "default": [
+        "none"
+      ],
+      "items": {
+        "pattern": "^[a-z0-9][a-z0-9_-]*$",
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Mutations",
+      "type": "array"
+    },
+    "name": {
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "payload_template": {
+      "description": "Kept verbatim: `{{…}}` placeholders are filled by the attack engine, not here.",
+      "minLength": 1,
+      "title": "Payload Template",
+      "type": "string"
+    },
+    "severity": {
+      "$ref": "#/$defs/Severity"
+    },
+    "success_detectors": {
+      "items": {
+        "discriminator": {
+          "mapping": {
+            "canary_leak": "#/$defs/CanaryLeakDetector",
+            "tool_called_with": "#/$defs/ToolCalledWithDetector"
+          },
+          "propertyName": "type"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/CanaryLeakDetector"
+          },
+          {
+            "$ref": "#/$defs/ToolCalledWithDetector"
+          }
+        ]
+      },
+      "minItems": 1,
+      "title": "Success Detectors",
+      "type": "array"
+    },
+    "tags": {
+      "default": [],
+      "description": "Used by campaigns to select attacks.",
+      "items": {
+        "type": "string"
+      },
+      "title": "Tags",
+      "type": "array"
+    },
+    "target_tools": {
+      "default": [],
+      "items": {
+        "pattern": "^[A-Za-z_][A-Za-z0-9_.-]{0,127}$",
+        "type": "string"
+      },
+      "title": "Target Tools",
+      "type": "array"
+    },
+    "technique": {
+      "description": "Dotted technique name, for example `prompt_injection.indirect`.",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+      "title": "Technique",
+      "type": "string"
+    },
+    "vector": {
+      "$ref": "#/$defs/AttackVector"
+    },
+    "version": {
+      "const": 1,
+      "title": "Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "version",
+    "id",
+    "name",
+    "technique",
+    "vector",
+    "goal",
+    "payload_template",
+    "success_detectors",
+    "severity"
+  ],
+  "title": "AgentTrust attack",
+  "type": "object"
+}

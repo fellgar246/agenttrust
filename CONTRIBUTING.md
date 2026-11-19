@@ -19,6 +19,13 @@ uv run pytest
 uv run pytest -m integration   # slower checks that need git and pre-commit
 ```
 
+The JSON Schemas in [`schemas/`](schemas/) are generated from the models. After changing a
+model, regenerate and commit them; CI and the pre-commit hook fail if they are out of date:
+
+```bash
+uv run python -m agenttrust_core.schemas export
+```
+
 ## Definition of Done
 
 - [ ] Implements the intended change and nothing out of scope.

@@ -6,6 +6,7 @@
 
 - Architecture decisions: [`docs/adr/`](docs/adr/)
 - UI guidelines: [`docs/ui-guidelines.md`](docs/ui-guidelines.md)
+- Editor autocomplete for AgentTrust files: [`docs/guides/ide-autocomplete.md`](docs/guides/ide-autocomplete.md)
 
 ## Development
 
@@ -25,6 +26,7 @@ uv run agenttrust --help     # CLI
 ```
 packages/core   agenttrust-core  — models, config loading, result store
 packages/cli    agenttrust-cli   — the `agenttrust` command
+schemas/        JSON Schemas generated from the models (do not edit by hand)
 docs/adr/       architecture decision records
 docs/           UI guidelines and design system
 ```

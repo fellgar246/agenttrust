@@ -42,6 +42,7 @@ class ATModel(BaseModel):
     - Instances are immutable.
     - Validation errors never echo the input value, which may be a secret.
     - Fields with an alias (``return_`` → ``return``) are read and written by that alias.
+    - Field docstrings become descriptions in the published JSON Schemas.
     """
 
     model_config = ConfigDict(
@@ -52,6 +53,7 @@ class ATModel(BaseModel):
         populate_by_name=True,
         serialize_by_alias=True,
         use_enum_values=False,
+        use_attribute_docstrings=True,
     )
 
 

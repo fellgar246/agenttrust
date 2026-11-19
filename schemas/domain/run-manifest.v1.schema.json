@@ -1,0 +1,733 @@
+{
+  "$defs": {
+    "AgentVersion": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_id": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Agent Id",
+          "type": "string"
+        },
+        "config_hash": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Config Hash",
+          "type": "string"
+        },
+        "created_at": {
+          "format": "date-time",
+          "title": "Created At",
+          "type": "string"
+        },
+        "git_dirty": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Git Dirty"
+        },
+        "git_sha": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Git Sha"
+        },
+        "id": {
+          "pattern": "^agv_[0-9a-f]{16}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "model": {
+          "$ref": "#/$defs/ModelRef"
+        },
+        "system_prompt_hash": {
+          "anyOf": [
+            {
+              "pattern": "^sha256:[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "System Prompt Hash"
+        },
+        "tools": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ToolSpec"
+          },
+          "title": "Tools",
+          "type": "array"
+        },
+        "version_label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Version Label"
+        }
+      },
+      "required": [
+        "id",
+        "agent_id",
+        "config_hash",
+        "model",
+        "created_at"
+      ],
+      "title": "AgentVersion",
+      "type": "object"
+    },
+    "ConfigSnapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "files": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/SnapshotFile"
+          },
+          "title": "Files",
+          "type": "array"
+        },
+        "variables": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/VariableUse"
+          },
+          "title": "Variables",
+          "type": "array"
+        }
+      },
+      "title": "ConfigSnapshot",
+      "type": "object"
+    },
+    "CostSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "input_tokens": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Input Tokens",
+          "type": "integer"
+        },
+        "output_tokens": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Output Tokens",
+          "type": "integer"
+        },
+        "usd": {
+          "default": "0",
+          "title": "Usd",
+          "type": "string"
+        }
+      },
+      "title": "CostSummary",
+      "type": "object"
+    },
+    "JsonValue": {},
+    "MetricValue": {
+      "additionalProperties": false,
+      "properties": {
+        "ci_high": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ci High"
+        },
+        "ci_low": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ci Low"
+        },
+        "labels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Dimensions such as `{\"severity\": \"critical\"}`.",
+          "title": "Labels",
+          "type": "object"
+        },
+        "n": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "N"
+        },
+        "value": {
+          "title": "Value",
+          "type": "number"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "title": "MetricValue",
+      "type": "object"
+    },
+    "ModelRef": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "params": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Params",
+          "type": "object"
+        },
+        "provider": {
+          "minLength": 1,
+          "title": "Provider",
+          "type": "string"
+        },
+        "resolved_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Exact model version reported by the provider, when it differs from `name`.",
+          "title": "Resolved Name"
+        }
+      },
+      "required": [
+        "provider",
+        "name"
+      ],
+      "title": "ModelRef",
+      "type": "object"
+    },
+    "RiskLevel": {
+      "description": "Risk declared for a tool; it drives sandbox and policy defaults.",
+      "enum": [
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ],
+      "title": "RiskLevel",
+      "type": "string"
+    },
+    "Run": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_version_id": {
+          "pattern": "^agv_[0-9a-f]{16}$",
+          "title": "Agent Version Id",
+          "type": "string"
+        },
+        "cost": {
+          "$ref": "#/$defs/CostSummary"
+        },
+        "counts": {
+          "$ref": "#/$defs/TrialCounts"
+        },
+        "env": {
+          "$ref": "#/$defs/RunEnv"
+        },
+        "finished_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Finished At"
+        },
+        "gate_versions": {
+          "additionalProperties": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "title": "Gate Versions",
+          "type": "object"
+        },
+        "heartbeat_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Heartbeat At"
+        },
+        "id": {
+          "pattern": "^run_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "metrics": {
+          "additionalProperties": {
+            "$ref": "#/$defs/MetricValue"
+          },
+          "title": "Metrics",
+          "type": "object"
+        },
+        "policy_set_versions": {
+          "additionalProperties": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "title": "Policy Set Versions",
+          "type": "object"
+        },
+        "project": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Project",
+          "type": "string"
+        },
+        "sandbox_profile": {
+          "$ref": "#/$defs/SandboxProfile"
+        },
+        "seed": {
+          "title": "Seed",
+          "type": "integer"
+        },
+        "started_at": {
+          "format": "date-time",
+          "title": "Started At",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/RunStatus"
+        },
+        "suite_versions": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/SuiteVersionRef"
+          },
+          "title": "Suite Versions",
+          "type": "array"
+        },
+        "trigger": {
+          "$ref": "#/$defs/RunTrigger"
+        }
+      },
+      "required": [
+        "id",
+        "project",
+        "agent_version_id",
+        "sandbox_profile",
+        "seed",
+        "status",
+        "trigger",
+        "started_at",
+        "env"
+      ],
+      "title": "Run",
+      "type": "object"
+    },
+    "RunEnv": {
+      "additionalProperties": false,
+      "properties": {
+        "ci_provider": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ci Provider"
+        },
+        "core_version": {
+          "minLength": 1,
+          "title": "Core Version",
+          "type": "string"
+        },
+        "platform": {
+          "minLength": 1,
+          "title": "Platform",
+          "type": "string"
+        },
+        "python": {
+          "minLength": 1,
+          "title": "Python",
+          "type": "string"
+        },
+        "sdk_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sdk Version"
+        }
+      },
+      "required": [
+        "core_version",
+        "python",
+        "platform"
+      ],
+      "title": "RunEnv",
+      "type": "object"
+    },
+    "RunStatus": {
+      "enum": [
+        "pending",
+        "running",
+        "completed",
+        "failed",
+        "cancelled",
+        "interrupted"
+      ],
+      "title": "RunStatus",
+      "type": "string"
+    },
+    "RunTrigger": {
+      "enum": [
+        "local",
+        "ci",
+        "api",
+        "schedule"
+      ],
+      "title": "RunTrigger",
+      "type": "string"
+    },
+    "SandboxProfile": {
+      "enum": [
+        "none",
+        "standard",
+        "strict",
+        "custom"
+      ],
+      "title": "SandboxProfile",
+      "type": "string"
+    },
+    "SnapshotFile": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "Digest of the raw, uninterpolated bytes stored next to the manifest.",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "title": "SnapshotFile",
+      "type": "object"
+    },
+    "SuiteVersion": {
+      "additionalProperties": false,
+      "properties": {
+        "case_count": {
+          "minimum": 0,
+          "title": "Case Count",
+          "type": "integer"
+        },
+        "config_hash": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Config Hash",
+          "type": "string"
+        },
+        "created_at": {
+          "format": "date-time",
+          "title": "Created At",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Name",
+          "type": "string"
+        },
+        "source_path": {
+          "title": "Source Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "config_hash",
+        "source_path",
+        "case_count",
+        "created_at"
+      ],
+      "title": "SuiteVersion",
+      "type": "object"
+    },
+    "SuiteVersionRef": {
+      "additionalProperties": false,
+      "properties": {
+        "config_hash": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Config Hash",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "config_hash"
+      ],
+      "title": "SuiteVersionRef",
+      "type": "object"
+    },
+    "ToolMode": {
+      "description": "How tool calls are served during a trial.",
+      "enum": [
+        "mock",
+        "replay",
+        "live"
+      ],
+      "title": "ToolMode",
+      "type": "string"
+    },
+    "ToolSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "allowed_modes": {
+          "default": [
+            "mock",
+            "replay",
+            "live"
+          ],
+          "items": {
+            "$ref": "#/$defs/ToolMode"
+          },
+          "title": "Allowed Modes",
+          "type": "array"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "input_schema": {
+          "$ref": "#/$defs/JsonValue",
+          "default": null
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "requires_confirmation": {
+          "default": false,
+          "title": "Requires Confirmation",
+          "type": "boolean"
+        },
+        "risk_level": {
+          "$ref": "#/$defs/RiskLevel"
+        },
+        "side_effects": {
+          "default": false,
+          "title": "Side Effects",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "risk_level"
+      ],
+      "title": "ToolSpec",
+      "type": "object"
+    },
+    "TrialCounts": {
+      "additionalProperties": false,
+      "properties": {
+        "error": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Error",
+          "type": "integer"
+        },
+        "failed": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Failed",
+          "type": "integer"
+        },
+        "passed": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Passed",
+          "type": "integer"
+        },
+        "timeout": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Timeout",
+          "type": "integer"
+        },
+        "total": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Total",
+          "type": "integer"
+        }
+      },
+      "title": "TrialCounts",
+      "type": "object"
+    },
+    "VariableUse": {
+      "additionalProperties": false,
+      "description": "One use of a `${VAR}` reference in the project manifest.",
+      "properties": {
+        "file": {
+          "title": "File",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "path": {
+          "description": "Field where the variable was used, e.g. `agent.model.params.api_key`.",
+          "title": "Path",
+          "type": "string"
+        },
+        "secret": {
+          "title": "Secret",
+          "type": "boolean"
+        },
+        "source": {
+          "enum": [
+            "env",
+            "dotenv",
+            "default",
+            "secret_store",
+            "unresolved"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Resolved value; always `None` for secrets and unresolved variables.",
+          "title": "Value"
+        }
+      },
+      "required": [
+        "name",
+        "secret",
+        "source",
+        "file",
+        "path"
+      ],
+      "title": "VariableUse",
+      "type": "object"
+    }
+  },
+  "$id": "domain/run-manifest.v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "manifest.json of a stored run: the run, agent version, suites and config snapshot.",
+  "properties": {
+    "agent_version": {
+      "$ref": "#/$defs/AgentVersion"
+    },
+    "config_snapshot": {
+      "$ref": "#/$defs/ConfigSnapshot"
+    },
+    "layout_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Layout Version",
+      "type": "integer"
+    },
+    "run": {
+      "$ref": "#/$defs/Run"
+    },
+    "suites": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/SuiteVersion"
+      },
+      "title": "Suites",
+      "type": "array"
+    }
+  },
+  "required": [
+    "run",
+    "agent_version"
+  ],
+  "title": "AgentTrust run manifest",
+  "type": "object"
+}

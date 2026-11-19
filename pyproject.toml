@@ -13,6 +13,7 @@ dependencies = ["agenttrust-core", "agenttrust-cli"]
 dev = [
     "hypothesis>=6.112",
     "import-linter>=2.1",
+    "jsonschema>=4.23",
     "mypy>=1.13",
     "pre-commit>=4.0",
     "pytest>=8.3",
@@ -59,6 +60,8 @@ select = [
 # assert is idiomatic in pytest; tests run fixed commands through subprocess.
 "**/tests/**" = ["S101", "S603"]
 "tests/**" = ["S101", "S603"]
+# Command-line entry points write their report to stdout.
+"**/__main__.py" = ["T201"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["agenttrust_core", "agenttrust_cli"]

@@ -12,6 +12,7 @@ from pydantic import (
     Field,
     StringConstraints,
     Tag,
+    WithJsonSchema,
     model_validator,
 )
 
@@ -19,7 +20,11 @@ from agenttrust_core.models.base import ATModel, NonEmptyTuple, RelPath, Slug
 from agenttrust_core.models.config.common import SchemaVersion
 from agenttrust_core.models.enums import Severity
 from agenttrust_core.models.ids import ID_PATTERNS
-from agenttrust_core.models.metrics import check_metric_name
+from agenttrust_core.models.metrics import (
+    PLUGIN_METRIC_PATTERN,
+    STANDARD_METRICS,
+    check_metric_name,
+)
 
 __all__ = [
     "BASELINE_PATTERN",
@@ -37,7 +42,17 @@ BASELINE_PATTERN: Final = rf"^(tag:[a-z0-9][a-z0-9._-]*|run:{ID_PATTERNS['run'][
 """``tag:<name>`` or ``run:<run id>``."""
 
 ComparisonOp = Literal["==", "!=", "<", "<=", ">", ">="]
-MetricName = Annotated[str, AfterValidator(check_metric_name)]
+MetricName = Annotated[
+    str,
+    AfterValidator(check_metric_name),
+    # Listing the standard names lets editors autocomplete them.
+    WithJsonSchema(
+        {
+            "type": "string",
+            "anyOf": [{"enum": sorted(STANDARD_METRICS)}, {"pattern": PLUGIN_METRIC_PATTERN}],
+        }
+    ),
+]
 _Probability = Annotated[float, Field(gt=0, lt=1)]
 
 

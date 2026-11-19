@@ -50,7 +50,7 @@ jobs:
       - run: uv sync
       - run: uv run mypy
 
-  imports:
+  contracts: # import boundaries and published JSON Schemas
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -64,6 +64,8 @@ jobs:
           enable-cache: true
       - run: uv sync
       - run: uv run lint-imports
+      - name: JSON Schemas match the models
+        run: uv run python -m agenttrust_core.schemas export --check
 
   test:
     runs-on: ${{ matrix.os }}

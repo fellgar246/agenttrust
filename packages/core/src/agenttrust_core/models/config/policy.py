@@ -20,7 +20,7 @@ def _one_or_many(value: Any) -> Any:
 class PolicyMatch(ATModel):
     tool: Annotated[
         NonEmptyTuple[ToolName],
-        BeforeValidator(_one_or_many, json_schema_input_type=str | list[str]),
+        BeforeValidator(_one_or_many, json_schema_input_type=ToolName | list[ToolName]),
     ]
     """One tool name or a list of them; always stored as a tuple."""
 

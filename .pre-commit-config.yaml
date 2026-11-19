@@ -46,3 +46,9 @@ repos:
         language: system
         types_or: [python, pyi]
         pass_filenames: false
+      - id: json-schemas
+        name: JSON Schemas up to date
+        entry: uv run --frozen python -m agenttrust_core.schemas export --check
+        language: system
+        files: ^(packages/core/src/agenttrust_core/(models|schemas)/|schemas/)
+        pass_filenames: false

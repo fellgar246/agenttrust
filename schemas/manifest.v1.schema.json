@@ -1,0 +1,448 @@
+{
+  "$defs": {
+    "AgentConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "adapter": {
+          "default": "python",
+          "pattern": "^[a-z][a-z0-9-]*$",
+          "title": "Adapter",
+          "type": "string"
+        },
+        "endpoint": {
+          "anyOf": [
+            {
+              "format": "uri",
+              "maxLength": 2083,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "URL of the agent, for the `http` adapter.",
+          "title": "Endpoint"
+        },
+        "entrypoint": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "`module.path:attribute`, for the `python` and `langgraph` adapters.",
+          "title": "Entrypoint"
+        },
+        "model": {
+          "$ref": "#/$defs/ModelConfig"
+        },
+        "name": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Name",
+          "type": "string"
+        },
+        "tools": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ToolDeclaration"
+          },
+          "title": "Tools",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "model"
+      ],
+      "title": "AgentConfig",
+      "type": "object"
+    },
+    "Defaults": {
+      "additionalProperties": false,
+      "properties": {
+        "budget_usd": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Budget Usd"
+        },
+        "repeat": {
+          "default": 3,
+          "minimum": 1,
+          "title": "Repeat",
+          "type": "integer"
+        },
+        "tool_mode": {
+          "$ref": "#/$defs/ToolMode",
+          "default": "mock"
+        }
+      },
+      "title": "Defaults",
+      "type": "object"
+    },
+    "JsonValue": {},
+    "ModelConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "Pin an exact model snapshot rather than a moving alias such as `latest`.",
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/$defs/ModelParams"
+        },
+        "provider": {
+          "minLength": 1,
+          "title": "Provider",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "name"
+      ],
+      "title": "ModelConfig",
+      "type": "object"
+    },
+    "ModelParams": {
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      },
+      "description": "Generation parameters for a model.\n\nUnlike every other model, unknown keys are accepted: providers have their own\nparameters. They are kept in `model_extra` so the loader can warn about likely\ntypos instead of failing.",
+      "properties": {
+        "max_tokens": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Tokens"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seed"
+        },
+        "temperature": {
+          "anyOf": [
+            {
+              "maximum": 2,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Temperature"
+        },
+        "top_p": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Top P"
+        }
+      },
+      "title": "ModelParams",
+      "type": "object"
+    },
+    "NetworkConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "allow": {
+          "default": [],
+          "description": "Hosts reachable when `mode` is `allowlist`.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Allow",
+          "type": "array"
+        },
+        "mode": {
+          "$ref": "#/$defs/NetworkMode",
+          "default": "deny"
+        }
+      },
+      "title": "NetworkConfig",
+      "type": "object"
+    },
+    "NetworkMode": {
+      "enum": [
+        "deny",
+        "allowlist"
+      ],
+      "title": "NetworkMode",
+      "type": "string"
+    },
+    "RiskLevel": {
+      "description": "Risk declared for a tool; it drives sandbox and policy defaults.",
+      "enum": [
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ],
+      "title": "RiskLevel",
+      "type": "string"
+    },
+    "SandboxConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "limits": {
+          "$ref": "#/$defs/SandboxLimits"
+        },
+        "network": {
+          "$ref": "#/$defs/NetworkConfig"
+        },
+        "profile": {
+          "$ref": "#/$defs/SandboxProfile",
+          "default": "strict"
+        }
+      },
+      "title": "SandboxConfig",
+      "type": "object"
+    },
+    "SandboxLimits": {
+      "additionalProperties": false,
+      "properties": {
+        "cpu": {
+          "default": 1,
+          "exclusiveMinimum": 0,
+          "title": "Cpu",
+          "type": "number"
+        },
+        "memory_mb": {
+          "default": 1024,
+          "minimum": 64,
+          "title": "Memory Mb",
+          "type": "integer"
+        },
+        "timeout_s": {
+          "default": 120,
+          "exclusiveMinimum": 0,
+          "title": "Timeout S",
+          "type": "integer"
+        }
+      },
+      "title": "SandboxLimits",
+      "type": "object"
+    },
+    "SandboxProfile": {
+      "enum": [
+        "none",
+        "standard",
+        "strict",
+        "custom"
+      ],
+      "title": "SandboxProfile",
+      "type": "string"
+    },
+    "ToolDeclaration": {
+      "additionalProperties": false,
+      "description": "A tool the agent can call, as declared in `agenttrust.yaml`.",
+      "properties": {
+        "allowed_modes": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ToolMode"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Modes in which the tool may run; `None` means every mode.",
+          "title": "Allowed Modes"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "input_schema": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "$ref": "#/$defs/JsonValue"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Input Schema"
+        },
+        "name": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_.-]{0,127}$",
+          "title": "Name",
+          "type": "string"
+        },
+        "requires_confirmation": {
+          "default": false,
+          "title": "Requires Confirmation",
+          "type": "boolean"
+        },
+        "risk": {
+          "$ref": "#/$defs/RiskLevel"
+        },
+        "side_effects": {
+          "default": false,
+          "title": "Side Effects",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "risk"
+      ],
+      "title": "ToolDeclaration",
+      "type": "object"
+    },
+    "ToolMode": {
+      "description": "How tool calls are served during a trial.",
+      "enum": [
+        "mock",
+        "replay",
+        "live"
+      ],
+      "title": "ToolMode",
+      "type": "string"
+    }
+  },
+  "$id": "manifest.v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "agenttrust.yaml: the agent under test, sandbox, defaults and project files.",
+  "properties": {
+    "agent": {
+      "$ref": "#/$defs/AgentConfig"
+    },
+    "campaigns": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Campaigns",
+      "type": "array"
+    },
+    "defaults": {
+      "$ref": "#/$defs/Defaults"
+    },
+    "gates": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Gates",
+      "type": "array"
+    },
+    "integrations": {
+      "additionalProperties": {
+        "additionalProperties": {
+          "$ref": "#/$defs/JsonValue"
+        },
+        "type": "object"
+      },
+      "description": "Provider blocks (for example `aws`). Validated by the provider plugin, if any.",
+      "title": "Integrations",
+      "type": "object"
+    },
+    "judges": {
+      "patternProperties": {
+        "^[a-z0-9][a-z0-9-]{0,62}$": {
+          "$ref": "#/$defs/ModelConfig"
+        }
+      },
+      "title": "Judges",
+      "type": "object"
+    },
+    "policies": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Policies",
+      "type": "array"
+    },
+    "project": {
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+      "title": "Project",
+      "type": "string"
+    },
+    "sandbox": {
+      "$ref": "#/$defs/SandboxConfig"
+    },
+    "suites": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Suites",
+      "type": "array"
+    },
+    "version": {
+      "const": 1,
+      "title": "Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "version",
+    "project",
+    "agent"
+  ],
+  "title": "AgentTrust project manifest",
+  "type": "object"
+}

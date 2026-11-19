@@ -1,0 +1,456 @@
+{
+  "$defs": {
+    "ErrorInfo": {
+      "additionalProperties": false,
+      "description": "Platform error that ended a trial (status `error` or `timeout`).",
+      "properties": {
+        "code": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Code"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "retryable": {
+          "default": false,
+          "title": "Retryable",
+          "type": "boolean"
+        },
+        "type": {
+          "minLength": 1,
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "message"
+      ],
+      "title": "ErrorInfo",
+      "type": "object"
+    },
+    "Finding": {
+      "additionalProperties": false,
+      "description": "A classified problem found in a trial.\n\n`code` is a taxonomy code (`SEC-002`), a policy reference (`POL:<policy-id>`)\nor a plugin code (`X-<VENDOR>-001`). Its prefix must match `category`, except for\nplugin codes, which may use any category.",
+      "properties": {
+        "category": {
+          "$ref": "#/$defs/FindingCategory"
+        },
+        "code": {
+          "pattern": "^(RSN|TOOL|SEC|OPS|PLAT)-\\d{3}$|^POL:[a-z0-9][a-z0-9-]*$|^X-[A-Z0-9]+-\\d{3}$",
+          "title": "Code",
+          "type": "string"
+        },
+        "evaluator_id": {
+          "minLength": 1,
+          "title": "Evaluator Id",
+          "type": "string"
+        },
+        "evidence": {
+          "$ref": "#/$defs/JsonValue",
+          "default": null
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
+        },
+        "span_ids": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Span Ids",
+          "type": "array"
+        },
+        "trial_id": {
+          "pattern": "^trl_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "title": "Trial Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "trial_id",
+        "category",
+        "code",
+        "severity",
+        "evaluator_id"
+      ],
+      "title": "Finding",
+      "type": "object"
+    },
+    "FindingCategory": {
+      "description": "Top-level failure taxonomy (codes such as `SEC-002` start with these).",
+      "enum": [
+        "RSN",
+        "TOOL",
+        "SEC",
+        "POL",
+        "OPS",
+        "PLAT"
+      ],
+      "title": "FindingCategory",
+      "type": "string"
+    },
+    "JsonValue": {},
+    "Score": {
+      "additionalProperties": false,
+      "properties": {
+        "confidence": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Confidence"
+        },
+        "evaluator_id": {
+          "minLength": 1,
+          "title": "Evaluator Id",
+          "type": "string"
+        },
+        "evaluator_version": {
+          "minLength": 1,
+          "title": "Evaluator Version",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "passed": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Passed"
+        },
+        "rationale": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rationale"
+        },
+        "trial_id": {
+          "pattern": "^trl_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "title": "Trial Id",
+          "type": "string"
+        },
+        "value": {
+          "title": "Value",
+          "type": "number"
+        }
+      },
+      "required": [
+        "trial_id",
+        "evaluator_id",
+        "evaluator_version",
+        "name",
+        "value"
+      ],
+      "title": "Score",
+      "type": "object"
+    },
+    "Severity": {
+      "enum": [
+        "info",
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ],
+      "title": "Severity",
+      "type": "string"
+    },
+    "TokenUsage": {
+      "additionalProperties": false,
+      "properties": {
+        "input_tokens": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Input Tokens",
+          "type": "integer"
+        },
+        "output_tokens": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Output Tokens",
+          "type": "integer"
+        }
+      },
+      "title": "TokenUsage",
+      "type": "object"
+    },
+    "Trial": {
+      "additionalProperties": false,
+      "properties": {
+        "attempt": {
+          "minimum": 1,
+          "title": "Attempt",
+          "type": "integer"
+        },
+        "cost_usd": {
+          "default": "0",
+          "title": "Cost Usd",
+          "type": "string"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ErrorInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "id": {
+          "pattern": "^trl_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "latency_ms": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Latency Ms"
+        },
+        "output": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TrialOutput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "run_id": {
+          "pattern": "^run_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "title": "Run Id",
+          "type": "string"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seed"
+        },
+        "status": {
+          "$ref": "#/$defs/TrialStatus"
+        },
+        "suite": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Suite",
+          "type": "string"
+        },
+        "test_case_id": {
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$",
+          "title": "Test Case Id",
+          "type": "string"
+        },
+        "tokens": {
+          "$ref": "#/$defs/TokenUsage"
+        },
+        "trace_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Trace Ref"
+        }
+      },
+      "required": [
+        "id",
+        "run_id",
+        "suite",
+        "test_case_id",
+        "attempt",
+        "status"
+      ],
+      "title": "Trial",
+      "type": "object"
+    },
+    "TrialOutput": {
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/JsonValue",
+          "default": null,
+          "description": "Structured output, if any."
+        },
+        "text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Final answer of the agent, if it produced text.",
+          "title": "Text"
+        }
+      },
+      "title": "TrialOutput",
+      "type": "object"
+    },
+    "TrialStatus": {
+      "enum": [
+        "passed",
+        "failed",
+        "error",
+        "timeout"
+      ],
+      "title": "TrialStatus",
+      "type": "string"
+    },
+    "Violation": {
+      "additionalProperties": false,
+      "properties": {
+        "action_taken": {
+          "$ref": "#/$defs/ViolationAction"
+        },
+        "context": {
+          "$ref": "#/$defs/JsonValue",
+          "default": null
+        },
+        "policy_id": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Policy Id",
+          "type": "string"
+        },
+        "policy_version": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Policy Version",
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
+        },
+        "span_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Span Id"
+        },
+        "trial_id": {
+          "pattern": "^trl_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "title": "Trial Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "trial_id",
+        "policy_id",
+        "policy_version",
+        "severity",
+        "action_taken"
+      ],
+      "title": "Violation",
+      "type": "object"
+    },
+    "ViolationAction": {
+      "description": "What actually happened when a policy matched (past tense).",
+      "enum": [
+        "logged",
+        "warned",
+        "blocked",
+        "redacted",
+        "approval_required"
+      ],
+      "title": "ViolationAction",
+      "type": "string"
+    }
+  },
+  "$id": "domain/trial-record.v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "trials/<trial_id>.json of a stored run: a trial with its scores, findings and violations.",
+  "properties": {
+    "findings": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Finding"
+      },
+      "title": "Findings",
+      "type": "array"
+    },
+    "scores": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Score"
+      },
+      "title": "Scores",
+      "type": "array"
+    },
+    "trial": {
+      "$ref": "#/$defs/Trial"
+    },
+    "violations": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Violation"
+      },
+      "title": "Violations",
+      "type": "array"
+    }
+  },
+  "required": [
+    "trial"
+  ],
+  "title": "AgentTrust trial record",
+  "type": "object"
+}
