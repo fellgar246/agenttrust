@@ -1,7 +1,4 @@
-"""Entry point for the ``agenttrust`` command.
-
-For now it only exposes the command group and ``--version``. User-facing text is English.
-"""
+"""Entry point for the ``agenttrust`` command. User-facing text comes from ``messages``."""
 
 from __future__ import annotations
 
@@ -12,21 +9,24 @@ from rich.console import Console
 
 import agenttrust_core
 from agenttrust_cli import __version__
+from agenttrust_cli.commands.validate import validate
+from agenttrust_cli.messages import text
 
 app = typer.Typer(
     name="agenttrust",
-    help="Test, attack, evaluate and gate AI agents before production.",
+    help=text("app.help"),
     no_args_is_help=True,
     add_completion=False,
     pretty_exceptions_show_locals=False,  # never dump local variables (may hold secrets)
 )
+app.command("validate", help=text("validate.help"))(validate)
 
 _console = Console()
 
 
 def _version_callback(value: bool) -> None:
     if value:
-        _console.print(f"agenttrust {__version__} (core {agenttrust_core.__version__})")
+        _console.print(text("app.version", cli=__version__, core=agenttrust_core.__version__))
         raise typer.Exit
 
 
@@ -36,7 +36,7 @@ def main(
         bool,
         typer.Option(
             "--version",
-            help="Show the version and exit.",
+            help=text("option.version"),
             callback=_version_callback,
             is_eager=True,
         ),

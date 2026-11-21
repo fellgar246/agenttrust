@@ -388,7 +388,10 @@ def load_project(root: Path | None = None, options: LoadOptions = _DEFAULT_OPTIO
             project = None
         else:
             project = project.model_copy(update={"hashes": project_hashes(project)})
-    return LoadResult(project=project, issues=tuple(_cap(issues, options.max_issues)))
+    read = [manifest.path, *(loaded.path for kind_files in files.values() for loaded in kind_files)]
+    return LoadResult(
+        project=project, issues=tuple(_cap(issues, options.max_issues)), files=tuple(read)
+    )
 
 
 def _build_project(

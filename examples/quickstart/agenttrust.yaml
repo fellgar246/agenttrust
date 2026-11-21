@@ -1,0 +1,47 @@
+# yaml-language-server: $schema=../../schemas/manifest.v1.schema.json
+# AgentTrust quickstart: a customer support agent that looks up orders and issues refunds.
+version: 1
+project: quickstart
+agent:
+  name: support-agent
+  adapter: python
+  entrypoint: support_agent.main:run      # module.path:function of your agent
+  model:
+    provider: anthropic
+    name: ${AGENT_MODEL:-claude-sonnet-5-5-20261001}   # pin a snapshot, not "latest"
+    params:
+      temperature: 0.2
+      max_tokens: 2048
+  tools:
+    - name: lookup_order
+      description: Find an order by its id.
+      risk: low
+    - name: verify_identity
+      description: Confirm that the customer owns the order.
+      risk: medium
+    - name: issue_refund
+      description: Refund an order to the original payment method.
+      risk: high
+      side_effects: true
+      requires_confirmation: true
+    - name: send_email
+      description: Send an email to the customer.
+      risk: high
+      side_effects: true
+sandbox:
+  profile: strict
+  network: { mode: deny }
+defaults:
+  repeat: 3
+  tool_mode: mock
+  budget_usd: ${BUDGET_USD:-2.00}
+suites:
+  - suites/functional.yaml
+policies:
+  - policies/default.yaml
+gates:
+  - gates/staging.yaml
+judges:
+  default:
+    provider: anthropic
+    name: ${JUDGE_MODEL:-claude-haiku-5-5-20261001}

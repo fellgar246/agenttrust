@@ -116,11 +116,18 @@ def test_looks_like_text(data: bytes, text: bool) -> None:
 # ---------------------------------------------------------------- projects
 
 
-def test_hash_golden_values() -> None:
-    expected = json.loads(GOLDEN.read_text(encoding="utf-8"))["valid_full"]
-    actual = _hashes(PROJECTS / "valid_full").model_dump(mode="json")
+GOLDEN_PROJECTS = {
+    "valid_full": PROJECTS / "valid_full",
+    "quickstart": Path(__file__).resolve().parents[4] / "examples" / "quickstart",
+}
+
+
+@pytest.mark.parametrize("name", sorted(GOLDEN_PROJECTS))
+def test_hash_golden_values(name: str) -> None:
+    expected = json.loads(GOLDEN.read_text(encoding="utf-8"))[name]
+    actual = _hashes(GOLDEN_PROJECTS[name]).model_dump(mode="json")
     assert actual == expected, (
-        "config_hash changed. If the change is intended, update "
+        f"config_hash of '{name}' changed. If the change is intended, update "
         f"tests/fixtures/golden_hashes.json with:\n{json.dumps(actual, indent=2, sort_keys=True)}"
     )
 

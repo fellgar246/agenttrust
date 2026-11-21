@@ -27,3 +27,9 @@ def test_version_shows_cli_and_core_versions() -> None:
     assert result.exit_code == 0
     assert f"agenttrust {__version__}" in result.output
     assert f"core {agenttrust_core.__version__}" in result.output
+
+
+def test_module_entry_point_exposes_the_app() -> None:
+    import agenttrust_cli.__main__ as entry
+
+    assert entry.app is app

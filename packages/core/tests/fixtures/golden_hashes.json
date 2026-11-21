@@ -1,4 +1,16 @@
 {
+  "quickstart": {
+    "agent": "sha256:c71d33fa2f295702e4d7bba26b05a3ac583ce71031a76201103a4f7774de012b",
+    "gates": {
+      "staging": "sha256:82a18538dfa1082f3dbeceea054f34d95ae5621bf1a32b49ea1f0e32e33f5313"
+    },
+    "policy_sets": {
+      "default": "sha256:84830476193601c85f24cf997b691538c0dcd618cb2c5aeb7864cbd7ff3a995b"
+    },
+    "suites": {
+      "functional": "sha256:113a050b238d263a7431f17e8b218aa70083a27e4a4bcf35bff38c444fb08496"
+    }
+  },
   "valid_full": {
     "agent": "sha256:5f45522caa21542c6d253008ea04d8ba98b9a26d190f2b11687a63a1e590be18",
     "gates": {

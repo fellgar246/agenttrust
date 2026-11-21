@@ -154,6 +154,8 @@ class LoadResult(ATModel):
     """``None`` when there are errors (or, in ``lenient`` mode, when a required field
     depends on an unset variable)."""
     issues: tuple[ConfigIssue, ...] = ()
+    files: tuple[str, ...] = ()
+    """Every YAML file that was read, relative to the project root."""
 
     @property
     def ok(self) -> bool:
