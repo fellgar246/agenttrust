@@ -60,6 +60,8 @@ select = [
 # assert is idiomatic in pytest; tests run fixed commands through subprocess.
 "**/tests/**" = ["S101", "S603"]
 "tests/**" = ["S101", "S603"]
+# Contract tests shipped in the package for implementers of the interfaces.
+"packages/core/src/agenttrust_core/testing/**" = ["S101"]
 # Command-line entry points write their report to stdout.
 "**/__main__.py" = ["T201"]
 

@@ -21,6 +21,7 @@ __all__ = [
     "InvalidObjectKeyError",
     "LayoutVersionError",
     "LeaseExpiredError",
+    "ObjectExistsError",
     "ObjectNotFoundError",
     "PluginError",
     "PluginIncompatibleError",
@@ -115,6 +116,12 @@ class ProviderError(AgentTrustError):
 
 class ObjectNotFoundError(ProviderError):
     code = "provider.object_not_found"
+
+
+class ObjectExistsError(ProviderError):
+    """``put(if_absent=True)`` found an object already stored under the key."""
+
+    code = "provider.object_exists"
 
 
 class InvalidObjectKeyError(ProviderError):
