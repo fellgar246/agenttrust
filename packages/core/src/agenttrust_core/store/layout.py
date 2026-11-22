@@ -1,0 +1,135 @@
+"""Layout of the result store (``.agenttrust/``) and the keys of every record.
+
+::
+
+    .agenttrust/                      0700
+    ├── LAYOUT                        "1"
+    ├── .gitignore                    "*"
+    ├── runs/<run_id>/
+    │   ├── manifest.json             RunManifest, rewritten atomically
+    │   ├── config/…                  raw, uninterpolated configuration files
+    │   ├── trials/<trial_id>.json    TrialRecord, immutable
+    │   ├── traces/<trial_id>.jsonl   trace of one trial, immutable
+    │   ├── artifacts/<trial_id>/…    sandbox artifacts
+    │   ├── reports/…                 report.html, report.json, junit.xml
+    │   └── logs/run.log
+    ├── cache/                        reserved
+    └── tmp/                          temporary files of atomic writes
+
+References stored in records (``trace_ref``, artifact names) are relative to the run
+directory, so a run can be moved or uploaded without rewriting them.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Final
+
+from agenttrust_core.errors import InvalidObjectKeyError
+from agenttrust_core.models.ids import is_valid_id
+from agenttrust_core.providers.base import validate_object_key
+
+__all__ = [
+    "ARTIFACT_SECTIONS",
+    "GITIGNORE_FILE",
+    "HOME_ENV",
+    "LAYOUT_FILE",
+    "LAYOUT_VERSION",
+    "MANIFEST_NAME",
+    "RUNS_PREFIX",
+    "STORE_DIR",
+    "TEMP_DIR",
+    "artifact_key",
+    "manifest_key",
+    "run_id_from_manifest_key",
+    "run_prefix",
+    "store_root",
+    "trace_key",
+    "trace_ref",
+    "trial_key",
+    "trials_prefix",
+]
+
+LAYOUT_VERSION: Final = 1
+LAYOUT_FILE: Final = "LAYOUT"
+GITIGNORE_FILE: Final = ".gitignore"
+STORE_DIR: Final = ".agenttrust"
+HOME_ENV: Final = "AGENTTRUST_HOME"
+"""Environment variable that moves the store out of ``<project root>/.agenttrust``."""
+TEMP_DIR: Final = "tmp"
+RUNS_PREFIX: Final = "runs/"
+MANIFEST_NAME: Final = "manifest.json"
+ARTIFACT_SECTIONS: Final = frozenset({"config", "artifacts", "reports", "logs"})
+"""Run subdirectories that ``write_artifact`` may write to."""
+
+
+def store_root(project_root: Path, environ: Mapping[str, str] | None = None) -> Path:
+    """Directory of the store: ``$AGENTTRUST_HOME`` if set, else ``<root>/.agenttrust``.
+
+    A relative ``AGENTTRUST_HOME`` is resolved against the project root.
+    """
+    home = (os.environ if environ is None else environ).get(HOME_ENV, "").strip()
+    if not home:
+        return project_root / STORE_DIR
+    return project_root / Path(home).expanduser()
+
+
+def _run_id(run_id: str) -> str:
+    if not is_valid_id(run_id, "run"):
+        raise InvalidObjectKeyError(f"{run_id[:60]!r} is not a run id")
+    return run_id
+
+
+def _trial_id(trial_id: str) -> str:
+    if not is_valid_id(trial_id, "trl"):
+        raise InvalidObjectKeyError(f"{trial_id[:60]!r} is not a trial id")
+    return trial_id
+
+
+def run_prefix(run_id: str) -> str:
+    return f"{RUNS_PREFIX}{_run_id(run_id)}/"
+
+
+def manifest_key(run_id: str) -> str:
+    return run_prefix(run_id) + MANIFEST_NAME
+
+
+def trials_prefix(run_id: str) -> str:
+    return run_prefix(run_id) + "trials/"
+
+
+def trial_key(run_id: str, trial_id: str) -> str:
+    return f"{trials_prefix(run_id)}{_trial_id(trial_id)}.json"
+
+
+def trace_ref(trial_id: str) -> str:
+    """Reference to a trial's trace, relative to the run directory."""
+    return f"traces/{_trial_id(trial_id)}.jsonl"
+
+
+def trace_key(run_id: str, trial_id: str) -> str:
+    return run_prefix(run_id) + trace_ref(trial_id)
+
+
+def artifact_key(run_id: str, name: str) -> str:
+    """Key of an artifact; ``name`` is relative to the run directory (``reports/x.html``)."""
+    section = validate_object_key(name).split("/", 1)[0]
+    if section not in ARTIFACT_SECTIONS or "/" not in name:
+        allowed = ", ".join(f"{s}/" for s in sorted(ARTIFACT_SECTIONS))
+        raise InvalidObjectKeyError(f"artifact {name[:120]!r} must be under one of {allowed}")
+    return run_prefix(run_id) + name
+
+
+def run_id_from_manifest_key(key: str) -> str | None:
+    """The run id if ``key`` is a run manifest key, else ``None``."""
+    parts = key.split("/")
+    if (
+        len(parts) == 3
+        and f"{parts[0]}/" == RUNS_PREFIX
+        and parts[2] == MANIFEST_NAME
+        and is_valid_id(parts[1], "run")
+    ):
+        return parts[1]
+    return None
