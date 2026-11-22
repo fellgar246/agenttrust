@@ -11,25 +11,57 @@ behaves like the local one by subclassing the contract in a pytest module::
         def store(self, bucket: str) -> ObjectStore:
             return S3ObjectStore(bucket, prefix=f"test-{uuid4()}/")
 
-The ``store`` fixture must return an empty store. Every ``test_*`` method of the
-contract then runs against it.
+Every ``test_*`` method of the contract then runs against the implementation. Each
+contract documents the fixtures it needs:
+
+- ``ObjectStoreContract``: ``store``, an empty store.
+- ``JobQueueContract``: ``queue``, an empty queue, and ``advance``, a function that
+  moves the queue's time forward by some seconds (by default it sleeps).
+- ``SecretStoreContract``: ``secret_store``, holding ``CONTRACT_SECRET_NAME`` with
+  ``CONTRACT_SECRET_VALUE`` and nothing named ``CONTRACT_MISSING_SECRET``.
+- ``TraceSourceContract``: ``trace_source``, serving exactly the traces of
+  ``CONTRACT_OTLP_DOCUMENTS``.
 """
 
 from __future__ import annotations
 
 import hashlib
 import io
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime
 
 import pytest
+from pydantic import JsonValue
 
-from agenttrust_core.errors import InvalidObjectKeyError, ObjectExistsError, ObjectNotFoundError
+from agenttrust_core.errors import (
+    InvalidObjectKeyError,
+    LeaseExpiredError,
+    ObjectExistsError,
+    ObjectNotFoundError,
+    SecretNotFoundError,
+)
 from agenttrust_core.providers.base import (
     MAX_OBJECT_KEY_LENGTH,
     MAX_OBJECT_KEY_SEGMENT_LENGTH,
+    JobQueue,
     ObjectStore,
+    SecretStore,
+    TraceSource,
 )
 
-__all__ = ["INVALID_OBJECT_KEYS", "ObjectStoreContract"]
+__all__ = [
+    "CONTRACT_MISSING_SECRET",
+    "CONTRACT_OTLP_DOCUMENTS",
+    "CONTRACT_SECRET_NAME",
+    "CONTRACT_SECRET_VALUE",
+    "CONTRACT_TRACE_IDS",
+    "INVALID_OBJECT_KEYS",
+    "JobQueueContract",
+    "ObjectStoreContract",
+    "SecretStoreContract",
+    "TraceSourceContract",
+]
 
 INVALID_OBJECT_KEYS: tuple[str, ...] = (
     "",
@@ -219,3 +251,243 @@ class ObjectStoreContract:
         assert "://" in uri
         assert uri.endswith("runs/run_1/manifest.json")
         assert store.uri("runs/run_1/manifest.json") == uri
+
+
+# --------------------------------------------------------------------------- job queue
+
+QUEUE = "contract-jobs"
+
+
+class JobQueueContract:
+    """Behavior every ``JobQueue`` implementation must have."""
+
+    @pytest.fixture
+    def queue(self) -> JobQueue:
+        """Return an empty queue; implementations override this fixture."""
+        raise NotImplementedError("override the 'queue' fixture to return an empty queue")
+
+    @pytest.fixture
+    def advance(self) -> Callable[[float], None]:
+        """Move the queue's time forward; override it when the queue takes a clock."""
+        return time.sleep  # pragma: no cover - used by queues without an injectable clock
+
+    def test_implements_the_protocol(self, queue: JobQueue) -> None:
+        assert isinstance(queue, JobQueue)
+
+    def test_enqueue_then_reserve(self, queue: JobQueue) -> None:
+        payload: JsonValue = {"case": "refund", "n": [1, 2.5, None, True], "text": "caf\u00e9"}
+        job_id = queue.enqueue(QUEUE, payload)
+        lease = queue.reserve(QUEUE)
+        assert lease is not None
+        assert (lease.job_id, lease.queue, lease.payload, lease.attempt) == (
+            job_id,
+            QUEUE,
+            payload,
+            1,
+        )
+        assert lease.expires_at > datetime(2000, 1, 1, tzinfo=UTC)
+
+    def test_reserve_on_an_empty_queue(self, queue: JobQueue) -> None:
+        assert queue.reserve(QUEUE) is None
+
+    def test_a_leased_job_is_not_delivered_twice(self, queue: JobQueue) -> None:
+        queue.enqueue(QUEUE, "x")
+        assert queue.reserve(QUEUE) is not None
+        assert queue.reserve(QUEUE) is None
+
+    def test_queues_are_independent(self, queue: JobQueue) -> None:
+        queue.enqueue(QUEUE, "x")
+        assert queue.reserve(QUEUE + "-other") is None
+
+    def test_enqueue_is_idempotent_by_job_id(self, queue: JobQueue) -> None:
+        assert queue.enqueue(QUEUE, "first", job_id="job-1") == "job-1"
+        assert queue.enqueue(QUEUE, "second", job_id="job-1") == "job-1"
+        lease = queue.reserve(QUEUE)
+        assert lease is not None
+        assert lease.payload == "first"
+        assert queue.reserve(QUEUE) is None
+
+    def test_acked_job_is_gone(self, queue: JobQueue, advance: Callable[[float], None]) -> None:
+        queue.enqueue(QUEUE, "x")
+        lease = queue.reserve(QUEUE, visibility_timeout_s=1)
+        assert lease is not None
+        queue.ack(lease)
+        advance(1.5)
+        assert queue.reserve(QUEUE) is None
+
+    def test_expired_lease_returns_the_job_with_the_next_attempt(
+        self, queue: JobQueue, advance: Callable[[float], None]
+    ) -> None:
+        queue.enqueue(QUEUE, "x")
+        first = queue.reserve(QUEUE, visibility_timeout_s=1)
+        assert first is not None
+        advance(1.5)
+        second = queue.reserve(QUEUE, visibility_timeout_s=30)
+        assert second is not None
+        assert (second.job_id, second.attempt) == (first.job_id, 2)
+        with pytest.raises(LeaseExpiredError):
+            queue.ack(first)
+        queue.ack(second)
+
+    def test_expired_lease_cannot_be_extended_or_nacked(
+        self, queue: JobQueue, advance: Callable[[float], None]
+    ) -> None:
+        queue.enqueue(QUEUE, "x")
+        lease = queue.reserve(QUEUE, visibility_timeout_s=1)
+        assert lease is not None
+        advance(1.5)
+        with pytest.raises(LeaseExpiredError):
+            queue.extend(lease, 30)
+        with pytest.raises(LeaseExpiredError):
+            queue.nack(lease)
+
+    def test_nack_requeues_or_drops(self, queue: JobQueue) -> None:
+        queue.enqueue(QUEUE, "x")
+        first = queue.reserve(QUEUE)
+        assert first is not None
+        queue.nack(first)
+        second = queue.reserve(QUEUE)
+        assert second is not None
+        assert second.attempt == 2
+        queue.nack(second, requeue=False)
+        assert queue.reserve(QUEUE) is None
+
+    def test_delayed_job_waits(self, queue: JobQueue, advance: Callable[[float], None]) -> None:
+        queue.enqueue(QUEUE, "later", delay_s=2)
+        assert queue.reserve(QUEUE) is None
+        advance(2.5)
+        lease = queue.reserve(QUEUE)
+        assert lease is not None
+        assert lease.payload == "later"
+
+    def test_extend_keeps_the_lease(
+        self, queue: JobQueue, advance: Callable[[float], None]
+    ) -> None:
+        queue.enqueue(QUEUE, "x")
+        lease = queue.reserve(QUEUE, visibility_timeout_s=1)
+        assert lease is not None
+        extended = queue.extend(lease, 30)
+        assert extended.expires_at > lease.expires_at
+        advance(1.5)
+        assert queue.reserve(QUEUE) is None
+        queue.ack(extended)
+
+
+# --------------------------------------------------------------------------- secrets
+
+CONTRACT_SECRET_NAME = "AGENTTRUST_CONTRACT_SECRET"
+CONTRACT_SECRET_VALUE = "contract-secret-value-7d3f9a"
+CONTRACT_MISSING_SECRET = "AGENTTRUST_CONTRACT_MISSING_SECRET"
+
+
+class SecretStoreContract:
+    """Behavior every ``SecretStore`` implementation must have."""
+
+    @pytest.fixture
+    def secret_store(self) -> SecretStore:
+        """Return a store holding ``CONTRACT_SECRET_NAME``; implementations override it."""
+        raise NotImplementedError("override the 'secret_store' fixture")
+
+    def test_implements_the_protocol(self, secret_store: SecretStore) -> None:
+        assert isinstance(secret_store, SecretStore)
+
+    def test_get_returns_a_hidden_value(self, secret_store: SecretStore) -> None:
+        secret = secret_store.get(CONTRACT_SECRET_NAME)
+        assert secret.get_secret_value() == CONTRACT_SECRET_VALUE
+        assert CONTRACT_SECRET_VALUE not in f"{secret} {secret!r} {secret_store!r}"
+
+    def test_has(self, secret_store: SecretStore) -> None:
+        assert secret_store.has(CONTRACT_SECRET_NAME)
+        assert not secret_store.has(CONTRACT_MISSING_SECRET)
+        assert not secret_store.has("")
+
+    def test_missing_secret_is_named_without_values(self, secret_store: SecretStore) -> None:
+        with pytest.raises(SecretNotFoundError) as caught:
+            secret_store.get(CONTRACT_MISSING_SECRET)
+        assert CONTRACT_MISSING_SECRET in str(caught.value)
+        assert CONTRACT_SECRET_VALUE not in str(caught.value)
+        with pytest.raises(SecretNotFoundError):
+            secret_store.get("")
+
+
+# --------------------------------------------------------------------------- traces
+
+_HOUR_NS = 3600 * 10**9
+_BASE_NS = int(datetime(2026, 1, 1, tzinfo=UTC).timestamp()) * 10**9
+
+CONTRACT_TRACE_IDS = (
+    "0af7651916cd43dd8448eb211c80319c",
+    "4bf92f3577b34da6a3ce929d0e0e4736",
+    "c0ffee00c0ffee00c0ffee00c0ffee00",
+)
+
+
+def _otlp_document(trace_id: str, start_ns: int) -> dict[str, JsonValue]:
+    names = ["agent.run", "llm.call", "tool.call"]
+    spans: list[JsonValue] = [
+        {
+            "traceId": trace_id,
+            "spanId": f"{index + 1:016x}",
+            "name": name,
+            "startTimeUnixNano": str(start_ns + index * 10**6),
+            "endTimeUnixNano": str(start_ns + (index + 1) * 10**6),
+        }
+        for index, name in enumerate(names)
+    ]
+    return {
+        "resourceSpans": [
+            {
+                "resource": {
+                    "attributes": [
+                        {"key": "service.name", "value": {"stringValue": "contract-agent"}}
+                    ]
+                },
+                "scopeSpans": [{"scope": {"name": "agenttrust"}, "spans": spans}],
+            }
+        ]
+    }
+
+
+CONTRACT_OTLP_DOCUMENTS: tuple[dict[str, JsonValue], ...] = tuple(
+    _otlp_document(trace_id, _BASE_NS + n * _HOUR_NS)
+    for n, trace_id in enumerate(CONTRACT_TRACE_IDS)
+)
+"""Three traces of three spans each, one hour apart, as OTLP/JSON export requests."""
+
+
+class TraceSourceContract:
+    """Behavior every ``TraceSource`` implementation must have."""
+
+    @pytest.fixture
+    def trace_source(self) -> TraceSource:
+        """Return a source serving ``CONTRACT_OTLP_DOCUMENTS``; implementations override it."""
+        raise NotImplementedError("override the 'trace_source' fixture")
+
+    def test_implements_the_protocol(self, trace_source: TraceSource) -> None:
+        assert isinstance(trace_source, TraceSource)
+        assert trace_source.id
+
+    def test_every_trace_once_with_its_spans(self, trace_source: TraceSource) -> None:
+        envelopes = list(trace_source.iter_traces())
+        assert sorted(e.trace_id for e in envelopes) == sorted(CONTRACT_TRACE_IDS)
+        for envelope in envelopes:
+            assert envelope.source_id == trace_source.id
+            assert len(envelope.spans) == 3
+            for span in envelope.spans:
+                assert isinstance(span, dict)
+                assert span["traceId"] == envelope.trace_id
+
+    def test_limit(self, trace_source: TraceSource) -> None:
+        assert len(list(trace_source.iter_traces(limit=2))) == 2
+        assert list(trace_source.iter_traces(limit=0)) == []
+
+    def test_time_window_is_half_open(self, trace_source: TraceSource) -> None:
+        envelopes = list(trace_source.iter_traces())
+        pivot = sorted(e.received_at for e in envelopes)[1]
+        later = {e.trace_id for e in trace_source.iter_traces(since=pivot)}
+        earlier = {e.trace_id for e in trace_source.iter_traces(until=pivot)}
+        assert later == {e.trace_id for e in envelopes if e.received_at >= pivot}
+        assert earlier == {e.trace_id for e in envelopes if e.received_at < pivot}
+        assert later.isdisjoint(earlier)
+        assert later | earlier == set(CONTRACT_TRACE_IDS)
+        assert list(trace_source.iter_traces(since=pivot, until=pivot)) == []

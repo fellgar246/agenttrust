@@ -13,6 +13,7 @@ from agenttrust_core.models import (
     ExperimentId,
     GateDecisionId,
     IdKind,
+    JobId,
     RunId,
     TrialId,
     is_valid_id,
@@ -20,7 +21,13 @@ from agenttrust_core.models import (
 )
 from agenttrust_core.models.ids import _MonotonicUlid
 
-ID_TYPES = {"run": RunId, "trl": TrialId, "exp": ExperimentId, "gdc": GateDecisionId}
+ID_TYPES = {
+    "run": RunId,
+    "trl": TrialId,
+    "exp": ExperimentId,
+    "gdc": GateDecisionId,
+    "job": JobId,
+}
 
 
 @pytest.mark.parametrize("kind", get_args(IdKind))
