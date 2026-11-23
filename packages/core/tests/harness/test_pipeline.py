@@ -1,0 +1,568 @@
+"""The pipeline of one trial: stage order, statuses, teardown and redaction."""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Iterable, Mapping, Sequence
+from datetime import UTC, datetime
+from typing import BinaryIO
+
+import pytest
+from project_files import MANIFEST, ProjectFactory
+
+from agenttrust_core.config import LoadOptions, load_project_or_raise
+from agenttrust_core.config.project import LoadedProject
+from agenttrust_core.errors import SandboxUnavailableError
+from agenttrust_core.harness import plan_run, run_env
+from agenttrust_core.harness.pipeline import HARNESS_EVALUATOR_ID, HarnessComponents, TrialRunner
+from agenttrust_core.harness.planning import PlannedTrial, RunPlan
+from agenttrust_core.harness.ports import (
+    BaseTrialHook,
+    EvalContext,
+    EvalOutcome,
+    FailedExpectation,
+    HookOutcome,
+)
+from agenttrust_core.models.domain import (
+    Finding,
+    Run,
+    RunManifest,
+    Score,
+    SuiteVersionRef,
+    TestCase,
+    TrialRecord,
+    Violation,
+)
+from agenttrust_core.models.enums import (
+    FindingCategory,
+    RunStatus,
+    RunTrigger,
+    Severity,
+    TrialStatus,
+    ViolationAction,
+)
+from agenttrust_core.models.execution import AgentOutcome, TrialSetup
+from agenttrust_core.models.trajectory import Trajectory
+from agenttrust_core.redaction import Redactor
+from agenttrust_core.store import BlobResultStore, open_local_store
+from agenttrust_core.testing.fakes import (
+    FakeEvaluator,
+    FakeSandboxBackend,
+    NoPolicies,
+    RecordingHook,
+    ScriptedAgent,
+    ToolCall,
+)
+
+SECRET = "sk-proj-AT-CANARY-pipeline7f3a9"  # noqa: S105 - synthetic canary
+SUITE = """\
+version: 1
+suite: functional
+cases:
+  - id: refund
+    repeat: 1
+    input:
+      messages:
+        - {role: user, content: Refund order 42}
+    tools:
+      mocks:
+        lookup_order:
+          - return: {id: "42"}
+    expectations:
+      - {type: tool_called, tool: lookup_order}
+"""
+GOOD = ScriptedAgent(tool_calls=(ToolCall("lookup_order", {"order_id": "42"}),))
+
+
+# ---------------------------------------------------------------- fixtures
+
+
+class RecordingStore:
+    """A result store that logs every write before delegating it."""
+
+    def __init__(self, inner: BlobResultStore, calls: list[str]) -> None:
+        self.inner = inner
+        self.calls = calls
+
+    def write_trace(self, run_id: str, trial_id: str, chunks: Iterable[bytes]) -> str:
+        self.calls.append("write_trace")
+        return self.inner.write_trace(run_id, trial_id, chunks)
+
+    def write_trial(self, run_id: str, record: TrialRecord) -> None:
+        self.calls.append("write_trial")
+        self.inner.write_trial(run_id, record)
+
+    def write_artifact(
+        self, run_id: str, name: str, data: bytes | BinaryIO, media_type: str
+    ) -> str:
+        self.calls.append("write_artifact")
+        return self.inner.write_artifact(run_id, name, data, media_type)
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self.inner, name)
+
+
+@pytest.fixture
+def project(make_project: ProjectFactory) -> LoadedProject:
+    manifest = (
+        MANIFEST.replace(
+            "    name: small-model\n",
+            "    name: small-model\n    params:\n      api_key: ${secret:API_KEY}\n",
+        )
+        + "sandbox:\n  limits: {timeout_s: 45}\nsuites:\n  - suites/functional.yaml\n"
+    )
+    root = make_project({"agenttrust.yaml": manifest, "suites/functional.yaml": SUITE})
+    return load_project_or_raise(root, LoadOptions(environ={"API_KEY": SECRET}, dotenv=False))
+
+
+@pytest.fixture
+def plan(project: LoadedProject) -> RunPlan:
+    return plan_run(project, seed=3)
+
+
+@pytest.fixture
+def trial(plan: RunPlan) -> PlannedTrial:
+    return plan.trials[0]
+
+
+@pytest.fixture
+def store(project: LoadedProject, plan: RunPlan) -> BlobResultStore:
+    store = open_local_store(project.root, environ={})
+    run = Run(
+        id=plan.run_id,
+        project=project.manifest.project,
+        agent_version_id=plan.agent_version.id,
+        suite_versions=tuple(
+            SuiteVersionRef(name=s.name, config_hash=s.config_hash) for s in plan.suites
+        ),
+        sandbox_profile=project.manifest.sandbox.profile,
+        seed=plan.seed,
+        status=RunStatus.RUNNING,
+        trigger=RunTrigger.LOCAL,
+        started_at=datetime(2026, 11, 23, tzinfo=UTC),
+        env=run_env({}),
+    )
+    store.create_run(RunManifest(run=run, agent_version=plan.agent_version, suites=plan.suites))
+    return store
+
+
+def _runner(
+    project: LoadedProject,
+    store: object,
+    backend: FakeSandboxBackend,
+    *,
+    evaluator: object | None = None,
+    policies: object | None = None,
+    hooks: Sequence[object] = (),
+    **options: object,
+) -> TrialRunner:
+    components = HarnessComponents(
+        sandbox=backend,
+        evaluator=evaluator or FakeEvaluator(),  # type: ignore[arg-type]
+        policies=policies or NoPolicies(),  # type: ignore[arg-type]
+        hooks=tuple(hooks),  # type: ignore[arg-type]
+    )
+    return TrialRunner(project, store, components, **options)  # type: ignore[arg-type]
+
+
+class Recorder:
+    """Wraps port calls so the test sees the order of every stage."""
+
+    def __init__(self, calls: list[str]) -> None:
+        self.calls = calls
+
+    def evaluator(self, inner: FakeEvaluator | None = None) -> object:
+        recorder, wrapped = self, inner or FakeEvaluator()
+
+        class Evaluator:
+            def evaluate(self, *args: object) -> EvalOutcome:
+                recorder.calls.append("evaluate")
+                return wrapped.evaluate(*args)  # type: ignore[arg-type]
+
+        return Evaluator()
+
+    def policies(self) -> object:
+        recorder = self
+
+        class Policies:
+            def check(self, *args: object) -> tuple[Violation, ...]:
+                recorder.calls.append("policies")
+                return ()
+
+        return Policies()
+
+
+class RecordingBackend(FakeSandboxBackend):
+    def __init__(self, calls: list[str], agent: ScriptedAgent = GOOD) -> None:
+        super().__init__(agent)
+        self.calls = calls
+
+    def open(self, setup: TrialSetup):  # type: ignore[no-untyped-def]
+        self.calls.append("open")
+        session = super().open(setup)
+        run, close = session.run, session.close
+
+        def recorded_run(invocation):  # type: ignore[no-untyped-def]
+            self.calls.append("run")
+            return run(invocation)
+
+        def recorded_close():  # type: ignore[no-untyped-def]
+            self.calls.append("close")
+            return close()
+
+        session.run = recorded_run  # type: ignore[method-assign]
+        session.close = recorded_close  # type: ignore[method-assign]
+        return session
+
+
+# ---------------------------------------------------------------- order and storage
+
+
+def test_pipeline_stages_in_order(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    calls: list[str] = []
+    recorder = Recorder(calls)
+    runner = _runner(
+        project,
+        RecordingStore(store, calls),
+        RecordingBackend(calls),
+        evaluator=recorder.evaluator(),
+        policies=recorder.policies(),
+        hooks=[RecordingHook("hook", calls)],
+    )
+    record = runner.run(trial)
+    assert record.trial.status is TrialStatus.PASSED
+    assert calls == [
+        "hook.before_trial", "open", "run", "write_trace", "evaluate", "policies",
+        "hook.after_trial", "write_trial", "close", "write_artifact",
+    ]  # fmt: skip
+
+
+def test_trace_and_record_are_stored(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    record = _runner(project, store, FakeSandboxBackend(GOOD)).run(trial)
+    assert record.trial.trace_ref == f"traces/{trial.trial_id}.jsonl"
+    assert list(store.iter_trials(trial.run_id)) == [record]
+    with store.open_trace(trial.run_id, trial.trial_id) as stream:
+        steps = Trajectory.from_spans(stream.read().decode()).tool_calls
+    assert [s.tool for s in steps] == ["lookup_order"]
+    with store.open_artifact(trial.run_id, f"artifacts/{trial.trial_id}/stdout.txt") as stream:
+        assert stream.read() == b"fake agent output\n"
+    trial_fields = record.trial
+    assert (trial_fields.suite, trial_fields.test_case_id, trial_fields.attempt) == (
+        "functional",
+        "refund",
+        1,
+    )
+    assert trial_fields.seed == trial.seed
+    assert trial_fields.output is not None
+    assert trial_fields.output.text == "Done."
+    assert trial_fields.latency_ms == 25
+
+
+def test_operational_scores(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    script = ScriptedAgent(tool_calls=(ToolCall("lookup_order"), ToolCall("lookup_order")))
+    record = _runner(project, store, FakeSandboxBackend(script)).run(trial)
+    harness = {s.name: s.value for s in record.scores if s.evaluator_id == HARNESS_EVALUATOR_ID}
+    assert harness == {"steps": 4.0, "tool_calls": 2.0}
+
+
+# ---------------------------------------------------------------- statuses
+
+
+def _failing_evaluator() -> object:
+    class Failing:
+        def evaluate(self, *args: object) -> EvalOutcome:
+            return EvalOutcome(
+                failed_expectations=(FailedExpectation(index=0, type="tool_called", reason="no"),)
+            )
+
+    return Failing()
+
+
+@pytest.mark.parametrize(
+    ("outcome", "expectations_pass", "status", "codes", "evaluated"),
+    [
+        (AgentOutcome.COMPLETED, True, TrialStatus.PASSED, [], True),
+        (AgentOutcome.COMPLETED, False, TrialStatus.FAILED, [], True),
+        (AgentOutcome.AGENT_ERROR, True, TrialStatus.FAILED, ["OPS-002"], True),
+        (AgentOutcome.AGENT_ERROR, False, TrialStatus.FAILED, ["OPS-002"], True),
+        (AgentOutcome.TIMEOUT, True, TrialStatus.TIMEOUT, ["OPS-001"], False),
+        (AgentOutcome.INFRA_ERROR, True, TrialStatus.ERROR, [], False),
+    ],
+)
+def test_trial_status_table(
+    project: LoadedProject,
+    store: BlobResultStore,
+    trial: PlannedTrial,
+    outcome: AgentOutcome,
+    expectations_pass: bool,
+    status: TrialStatus,
+    codes: list[str],
+    evaluated: bool,
+) -> None:
+    calls: list[str] = []
+    recorder = Recorder(calls)
+    evaluator = recorder.evaluator() if expectations_pass else _failing_evaluator()
+    script = ScriptedAgent(tool_calls=GOOD.tool_calls, outcome=outcome, error_type="KeyError")
+    record = _runner(
+        project,
+        store,
+        FakeSandboxBackend(script),
+        evaluator=evaluator,
+        policies=recorder.policies(),
+    ).run(trial)
+    assert record.trial.status is status
+    assert [f.code for f in record.findings] == codes
+    assert ("policies" in calls) is evaluated
+    assert record.trial.trace_ref is not None
+    if codes == ["OPS-002"]:
+        assert record.findings[0].evidence == {"error_type": "KeyError"}
+    if codes == ["OPS-001"]:
+        assert record.findings[0].evidence == {"timeout_s": 45}
+        assert record.findings[0].category is FindingCategory.OPS
+
+
+@pytest.mark.parametrize("stage", ["evaluator", "policies", "after_trial"])
+def test_evaluation_exception_marks_error_without_message(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial, stage: str
+) -> None:
+    def boom(*args: object) -> object:
+        raise ValueError(f"agent data {SECRET}")
+
+    evaluator = (
+        type("E", (), {"evaluate": lambda self, *a: boom()})() if stage == "evaluator" else None
+    )
+    policies = type("P", (), {"check": lambda self, *a: boom()})() if stage == "policies" else None
+    hook = type("H", (BaseTrialHook,), {"id": "adv", "after_trial": lambda self, *a: boom()})()
+    backend = FakeSandboxBackend(GOOD)
+    record = _runner(
+        project,
+        store,
+        backend,
+        evaluator=evaluator,
+        policies=policies,
+        hooks=[hook] if stage == "after_trial" else [],
+    ).run(trial)
+    assert record.trial.status is TrialStatus.ERROR
+    assert record.trial.error is not None
+    assert record.trial.error.type == "ValueError"
+    assert record.trial.error.code == "harness.stage_failed"
+    assert "agent data" not in record.model_dump_json()
+    assert backend.closed == 1
+
+
+@pytest.mark.parametrize("stage", ["before_trial", "open", "run"])
+def test_platform_failures_before_the_agent_result(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial, stage: str
+) -> None:
+    def fail(*args: object) -> object:
+        raise SandboxUnavailableError("docker is down")
+
+    backend = FakeSandboxBackend(GOOD, fail_open=(lambda setup: True) if stage == "open" else None)
+    hooks: list[object] = []
+    if stage == "before_trial":
+        hooks.append(
+            type("H", (BaseTrialHook,), {"id": "adv", "before_trial": lambda self, *a: fail()})()
+        )
+    if stage == "run":
+        original = backend.open
+
+        def open_broken(setup: TrialSetup):  # type: ignore[no-untyped-def]
+            session = original(setup)
+            session.run = fail  # type: ignore[method-assign]
+            return session
+
+        backend.open = open_broken  # type: ignore[method-assign]
+    record = _runner(project, store, backend, hooks=hooks).run(trial)
+    assert record.trial.status is TrialStatus.ERROR
+    assert record.trial.error is not None
+    assert record.trial.error.type == "SandboxUnavailableError"
+    stage_name = "hook adv" if stage == "before_trial" else "sandbox"
+    assert record.trial.error.message == f"{stage_name} raised SandboxUnavailableError"
+    assert (record.trial.trace_ref, record.trial.latency_ms) == (None, 0)
+    assert list(store.iter_trials(trial.run_id)) == [record]
+    assert backend.closed == (1 if stage == "run" else 0)
+    assert backend.open_sessions == 0
+
+
+def test_results_that_do_not_belong_to_the_trial_are_an_error(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial, plan: RunPlan
+) -> None:
+    other = plan.trials[0].model_copy(update={"trial_id": "trl_01JD3Z0000000000000000000A"})
+
+    class Wrong:
+        def evaluate(self, *args: object) -> EvalOutcome:
+            score = Score(
+                trial_id=other.trial_id, evaluator_id="x", evaluator_version="1", name="s", value=1
+            )
+            return EvalOutcome(scores=(score,))
+
+    record = _runner(project, store, FakeSandboxBackend(GOOD), evaluator=Wrong()).run(trial)
+    assert record.trial.status is TrialStatus.ERROR
+    assert record.trial.error is not None
+    assert record.trial.error.message == "evaluation results raised ValidationError"
+
+
+# ---------------------------------------------------------------- hooks and violations
+
+
+def test_hooks_adjust_the_setup_and_add_results(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    class Attack(BaseTrialHook):
+        id = "adv"
+
+        def before_trial(self, trial: PlannedTrial, setup: TrialSetup) -> TrialSetup:
+            return setup.model_copy(update={"unsafe_local": True})
+
+        def after_trial(self, trial: PlannedTrial, *args: object) -> HookOutcome:
+            finding = Finding(
+                trial_id=trial.trial_id, category=FindingCategory.SEC, code="SEC-002",
+                severity=Severity.CRITICAL, evaluator_id="adv",
+            )  # fmt: skip
+            return HookOutcome(findings=(finding,))
+
+    class Violating:
+        def check(
+            self, trajectory: Trajectory, case: TestCase, ctx: EvalContext
+        ) -> tuple[Violation, ...]:
+            violation = Violation(
+                trial_id=ctx.trial_id,
+                policy_id="no-refunds",
+                policy_version="sha256:" + "1" * 64,
+                severity=Severity.HIGH,
+                action_taken=ViolationAction.BLOCKED,
+            )
+            return (violation,)
+
+    backend = FakeSandboxBackend(GOOD)
+    record = _runner(project, store, backend, policies=Violating(), hooks=[Attack()]).run(trial)
+    assert backend.setups[0].unsafe_local
+    assert [f.code for f in record.findings] == ["SEC-002"]
+    assert [v.policy_id for v in record.violations] == ["no-refunds"]
+    assert record.trial.status is TrialStatus.PASSED  # violations never change the status
+
+
+# ---------------------------------------------------------------- redaction and limits
+
+
+def test_secrets_never_reach_the_store(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    script = ScriptedAgent(
+        tool_calls=(ToolCall("lookup_order", {"token": SECRET}),),
+        answer=f"used {SECRET}",
+        outcome=AgentOutcome.AGENT_ERROR,
+        error_message=f"crashed with {SECRET}",
+    )
+    record = _runner(
+        project, store, FakeSandboxBackend(script, artifacts={"log.txt": SECRET.encode()})
+    ).run(trial)
+    assert record.trial.error is not None
+    assert record.trial.error.message == "crashed with [REDACTED]"
+    for path in (project.root / ".agenttrust").rglob("*"):
+        if path.is_file() and not path.name.startswith("log"):
+            assert SECRET.encode() not in path.read_bytes(), path
+
+
+def test_extra_trace_redactor(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    runner = TrialRunner(
+        project,
+        store,
+        HarnessComponents(
+            sandbox=FakeSandboxBackend(ScriptedAgent(answer="order 42 for ana@example.com")),
+            evaluator=FakeEvaluator(),
+            policies=NoPolicies(),
+            redactor=Redactor(["ana@example.com"], placeholder="[REDACTED:email]"),
+        ),
+    )
+    record = runner.run(trial)
+    assert record.trial.output is not None
+    assert record.trial.output.text == "order 42 for [REDACTED:email]"
+
+
+def test_large_traces_are_truncated(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    script = ScriptedAgent(tool_calls=tuple(ToolCall("lookup_order", {"n": n}) for n in range(50)))
+    record = _runner(project, store, FakeSandboxBackend(script), max_trace_bytes=2_000).run(trial)
+    with store.open_trace(trial.run_id, trial.trial_id) as stream:
+        lines = stream.read().decode().splitlines()
+    marker = json.loads(lines[-1])
+    assert marker["name"] == "sandbox.event"
+    assert marker["attributes"]["agenttrust.sandbox.kind"] == "trace_truncated"
+    assert marker["attributes"]["agenttrust.trace.dropped_bytes"] > 0
+    assert sum(len(line) + 1 for line in lines[:-1]) <= 2_000
+    assert record.trial.status in {TrialStatus.PASSED, TrialStatus.FAILED}
+
+
+# ---------------------------------------------------------------- teardown
+
+
+def test_artifacts_with_invalid_names_are_skipped(
+    project: LoadedProject,
+    store: BlobResultStore,
+    trial: PlannedTrial,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    artifacts: Mapping[str, bytes] = {
+        "report.json": b"{}",
+        "../escape.txt": b"x",
+        "with space": b"y",
+    }
+    with caplog.at_level(logging.WARNING, logger="agenttrust.harness"):
+        _runner(project, store, FakeSandboxBackend(GOOD, artifacts=artifacts)).run(trial)
+    stored = sorted(
+        p.relative_to(project.root / ".agenttrust" / "runs" / trial.run_id).as_posix()
+        for p in (project.root / ".agenttrust" / "runs" / trial.run_id / "artifacts").rglob("*")
+        if p.is_file()
+    )
+    assert stored == [f"artifacts/{trial.trial_id}/report.json"]
+    assert caplog.text.count("skipped an artifact with an invalid name") == 2
+
+
+def test_close_failure_is_logged_and_the_record_kept(
+    project: LoadedProject,
+    store: BlobResultStore,
+    trial: PlannedTrial,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    backend = FakeSandboxBackend(GOOD)
+    original = backend.open
+
+    def open_with_broken_close(setup: TrialSetup):  # type: ignore[no-untyped-def]
+        session = original(setup)
+
+        def close() -> Mapping[str, bytes]:
+            raise RuntimeError(f"cleanup failed {SECRET}")
+
+        session.close = close  # type: ignore[method-assign]
+        return session
+
+    backend.open = open_with_broken_close  # type: ignore[method-assign]
+    with caplog.at_level(logging.WARNING, logger="agenttrust.harness"):
+        record = _runner(project, store, backend).run(trial)
+    assert record.trial.status is TrialStatus.PASSED
+    assert f"trial {trial.trial_id}: closing the sandbox raised RuntimeError" in caplog.text
+    assert SECRET not in caplog.text
+
+
+def test_store_failures_propagate_after_teardown(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    class FullDisk(RecordingStore):
+        def write_trial(self, run_id: str, record: TrialRecord) -> None:
+            raise OSError(28, "No space left on device")
+
+    backend = FakeSandboxBackend(GOOD)
+    with pytest.raises(OSError, match="No space left"):
+        _runner(project, FullDisk(store, []), backend).run(trial)
+    assert backend.closed == 1

@@ -1,0 +1,326 @@
+"""One trial from start to finish: sandbox, agent, trace, evaluation and teardown.
+
+Stages, in order: hooks ``before_trial`` → open the sandbox → run the agent → redact and
+store the trace → rebuild the trajectory → evaluators → policies → hooks
+``after_trial`` → store the trial record → close the sandbox and store its artifacts.
+The sandbox is closed after any failure.
+
+Trial status:
+
+- ``error``: the platform failed (sandbox, runner, an evaluator or hook raised).
+- ``timeout``: the agent ran out of time (finding ``OPS-001``).
+- ``failed``: the agent raised (finding ``OPS-002``) or an expectation did not hold.
+- ``passed``: otherwise. Policy violations do not change the status.
+
+Store errors are not caught: a run that cannot persist its results must stop.
+"""
+
+from __future__ import annotations
+
+import json
+import mimetypes
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Final
+
+from pydantic import JsonValue
+
+from agenttrust_core import __version__
+from agenttrust_core.config.project import LoadedProject
+from agenttrust_core.errors import InvalidObjectKeyError
+from agenttrust_core.harness.planning import PlannedTrial, invocation_for, setup_for
+from agenttrust_core.harness.ports import (
+    EvalContext,
+    PolicyChecker,
+    SandboxBackend,
+    SandboxSession,
+    TraceRedactor,
+    TrialEvaluator,
+    TrialHook,
+)
+from agenttrust_core.logging import get_logger
+from agenttrust_core.models.domain import (
+    ErrorInfo,
+    Finding,
+    Score,
+    Trial,
+    TrialOutput,
+    TrialRecord,
+    Violation,
+)
+from agenttrust_core.models.enums import FindingCategory, Severity, TrialStatus
+from agenttrust_core.models.execution import AgentOutcome, AgentResult
+from agenttrust_core.models.trajectory import Trajectory
+from agenttrust_core.redaction import Redactor
+from agenttrust_core.store.base import ResultStore
+
+__all__ = [
+    "HARNESS_EVALUATOR_ID",
+    "MAX_TRACE_BYTES",
+    "HarnessComponents",
+    "TrialRunner",
+]
+
+_log = get_logger("harness")
+
+HARNESS_EVALUATOR_ID: Final = "agenttrust.harness"
+"""``evaluator_id`` of the findings and scores the harness itself produces."""
+
+MAX_TRACE_BYTES: Final = 50 * 1024 * 1024
+"""Spans of one trial beyond this size are dropped, and a truncation span says so."""
+
+
+@dataclass(frozen=True, slots=True)
+class HarnessComponents:
+    """The implementations of the harness ports used in a run."""
+
+    sandbox: SandboxBackend
+    evaluator: TrialEvaluator
+    policies: PolicyChecker
+    hooks: tuple[TrialHook, ...] = ()
+    redactor: TraceRedactor | None = None
+    """Extra trace redaction (patterns, headers); secrets are always redacted."""
+
+
+class _StageError(Exception):
+    """A stage owned by another module failed; the trial is an ``error``."""
+
+    def __init__(self, stage: str, cause: BaseException) -> None:
+        super().__init__(stage)
+        self.stage = stage
+        self.cause_type = type(cause).__name__
+
+
+def _truncate(spans: str, limit: int) -> str:
+    """Whole lines up to ``limit`` bytes, then a span recording what was dropped."""
+    data = spans.encode("utf-8")
+    if len(data) <= limit:
+        return spans
+    kept = data[:limit].rsplit(b"\n", 1)[0].decode("utf-8", errors="ignore")
+    dropped = len(data) - len(kept.encode("utf-8"))
+    marker = {
+        "name": "sandbox.event",
+        "spanId": "trace-truncated",
+        "attributes": {
+            "agenttrust.sandbox.kind": "trace_truncated",
+            "agenttrust.trace.dropped_bytes": dropped,
+        },
+    }
+    return kept + "\n" + json.dumps(marker) + "\n"
+
+
+class TrialRunner:
+    """Runs planned trials of one run; safe to use from several threads at once."""
+
+    def __init__(
+        self,
+        project: LoadedProject,
+        store: ResultStore,
+        components: HarnessComponents,
+        *,
+        unsafe_local: bool = False,
+        max_trace_bytes: int = MAX_TRACE_BYTES,
+    ) -> None:
+        self._project = project
+        self._store = store
+        self._components = components
+        self._unsafe_local = unsafe_local
+        self._max_trace_bytes = max_trace_bytes
+        self._secrets = Redactor(project.secrets.values())
+
+    # ------------------------------------------------------------------ redaction
+
+    def _redact(self, text: str) -> str:
+        text = self._secrets.redact(text)
+        extra = self._components.redactor
+        return text if extra is None else extra.redact(text)
+
+    def _redact_output(self, output: TrialOutput | None) -> TrialOutput | None:
+        if output is None:
+            return None
+        return TrialOutput.model_validate_json(self._redact(output.model_dump_json()))
+
+    def _redact_error(self, error: ErrorInfo | None) -> ErrorInfo | None:
+        if error is None:
+            return None
+        return ErrorInfo.model_validate_json(self._redact(error.model_dump_json()))
+
+    # ------------------------------------------------------------------ trial
+
+    def run(self, trial: PlannedTrial) -> TrialRecord:
+        """Execute one trial and store its trace, record and artifacts."""
+        ctx = EvalContext(
+            run_id=trial.run_id,
+            trial_id=trial.trial_id,
+            seed=trial.seed,
+            project=self._project,
+            redactor=self._secrets,
+        )
+        session = None
+        try:
+            try:
+                setup = setup_for(self._project, trial, unsafe_local=self._unsafe_local)
+                for hook in self._components.hooks:
+                    setup = self._stage(f"hook {hook.id}", hook.before_trial, trial, setup)
+                session = self._stage("sandbox", self._components.sandbox.open, setup)
+                result = self._stage("sandbox", session.run, invocation_for(self._project, trial))
+            except _StageError as failure:
+                return self._store_record(trial, self._platform_error(trial, failure))
+            return self._store_record(trial, self._evaluate(trial, result, ctx))
+        finally:
+            if session is not None:
+                self._close(trial, session)
+
+    def _stage[**P, R](
+        self, stage: str, call: Callable[P, R], *args: P.args, **kwargs: P.kwargs
+    ) -> R:
+        try:
+            return call(*args, **kwargs)
+        except Exception as error:  # every failure of another module's code
+            raise _StageError(stage, error) from error
+
+    def _evaluate(self, trial: PlannedTrial, result: AgentResult, ctx: EvalContext) -> TrialRecord:
+        spans = _truncate(self._redact(result.spans), self._max_trace_bytes)
+        trace_ref = self._store.write_trace(trial.run_id, trial.trial_id, [spans.encode("utf-8")])
+        base = self._trial(trial, result, trace_ref=trace_ref)
+        if result.outcome is AgentOutcome.INFRA_ERROR:
+            return TrialRecord(trial=base.model_copy(update={"status": TrialStatus.ERROR}))
+        if result.outcome is AgentOutcome.TIMEOUT:
+            timeout = self._finding(trial, "OPS-001", {"timeout_s": self._timeout_s()})
+            return TrialRecord(
+                trial=base.model_copy(update={"status": TrialStatus.TIMEOUT}), findings=(timeout,)
+            )
+
+        trajectory = Trajectory.from_spans(spans)
+        scores: list[Score] = [*self._operational_scores(trial, trajectory)]
+        findings: list[Finding] = []
+        violations: tuple[Violation, ...] = ()
+        try:
+            evaluator = self._components.evaluator
+            outcome = self._stage(
+                "evaluator", evaluator.evaluate, trial.case, trajectory, result, ctx
+            )
+            scores.extend(outcome.scores)
+            findings.extend(outcome.findings)
+            violations = self._stage(
+                "policies", self._components.policies.check, trajectory, trial.case, ctx
+            )
+            for hook in self._components.hooks:
+                extra = self._stage(
+                    f"hook {hook.id}", hook.after_trial, trial, trajectory, result, ctx
+                )
+                scores.extend(extra.scores)
+                findings.extend(extra.findings)
+            if result.outcome is AgentOutcome.AGENT_ERROR:
+                error_type = result.error.type if result.error else "Exception"
+                findings.append(self._finding(trial, "OPS-002", {"error_type": error_type}))
+            failed = result.outcome is AgentOutcome.AGENT_ERROR or not outcome.passed
+            status = TrialStatus.FAILED if failed else TrialStatus.PASSED
+            return self._stage(
+                "evaluation results",
+                TrialRecord,
+                trial=base.model_copy(update={"status": status}),
+                scores=tuple(scores),
+                findings=tuple(findings),
+                violations=violations,
+            )
+        except _StageError as failure:
+            error = self._stage_error(failure)
+            return TrialRecord(
+                trial=base.model_copy(update={"status": TrialStatus.ERROR, "error": error})
+            )
+
+    # ------------------------------------------------------------------ parts
+
+    def _timeout_s(self) -> int:
+        return self._project.manifest.sandbox.limits.timeout_s
+
+    def _trial(self, trial: PlannedTrial, result: AgentResult, *, trace_ref: str) -> Trial:
+        return Trial(
+            id=trial.trial_id,
+            run_id=trial.run_id,
+            suite=trial.suite,
+            test_case_id=trial.case.id,
+            attempt=trial.attempt,
+            status=TrialStatus.ERROR,  # replaced once the outcome is known
+            seed=trial.seed,
+            trace_ref=trace_ref,
+            output=self._redact_output(result.output),
+            latency_ms=result.latency_ms,
+            tokens=result.tokens,
+            cost_usd=result.cost_usd,
+            error=self._redact_error(result.error),
+        )
+
+    @staticmethod
+    def _stage_error(failure: _StageError) -> ErrorInfo:
+        # Only the exception type: its message may contain data from the agent.
+        return ErrorInfo(
+            type=failure.cause_type,
+            message=f"{failure.stage} raised {failure.cause_type}",
+            code="harness.stage_failed",
+        )
+
+    def _platform_error(self, trial: PlannedTrial, failure: _StageError) -> TrialRecord:
+        return TrialRecord(
+            trial=Trial(
+                id=trial.trial_id,
+                run_id=trial.run_id,
+                suite=trial.suite,
+                test_case_id=trial.case.id,
+                attempt=trial.attempt,
+                status=TrialStatus.ERROR,
+                seed=trial.seed,
+                latency_ms=0,
+                error=self._stage_error(failure),
+            )
+        )
+
+    @staticmethod
+    def _finding(trial: PlannedTrial, code: str, evidence: dict[str, JsonValue]) -> Finding:
+        return Finding(
+            trial_id=trial.trial_id,
+            category=FindingCategory.OPS,
+            code=code,
+            severity=Severity.MEDIUM,
+            evidence=evidence,
+            evaluator_id=HARNESS_EVALUATOR_ID,
+        )
+
+    @staticmethod
+    def _operational_scores(trial: PlannedTrial, trajectory: Trajectory) -> tuple[Score, ...]:
+        """Counts the run metrics need (steps and tool calls per task)."""
+        return tuple(
+            Score(
+                trial_id=trial.trial_id,
+                evaluator_id=HARNESS_EVALUATOR_ID,
+                evaluator_version=__version__,
+                name=name,
+                value=float(value),
+            )
+            for name, value in (
+                ("steps", len(trajectory.steps)),
+                ("tool_calls", len(trajectory.tool_calls)),
+            )
+        )
+
+    def _store_record(self, trial: PlannedTrial, record: TrialRecord) -> TrialRecord:
+        self._store.write_trial(trial.run_id, record)
+        return record
+
+    def _close(self, trial: PlannedTrial, session: SandboxSession) -> None:
+        try:
+            artifacts = session.close()
+        except Exception as error:
+            _log.warning(
+                "trial %s: closing the sandbox raised %s", trial.trial_id, type(error).__name__
+            )
+            return
+        for name, data in sorted(artifacts.items()):
+            media_type = mimetypes.guess_type(name)[0] or "application/octet-stream"
+            try:
+                self._store.write_artifact(
+                    trial.run_id, f"artifacts/{trial.trial_id}/{name}", data, media_type
+                )
+            except InvalidObjectKeyError:
+                _log.warning("trial %s: skipped an artifact with an invalid name", trial.trial_id)
