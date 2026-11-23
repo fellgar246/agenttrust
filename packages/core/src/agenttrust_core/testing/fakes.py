@@ -1,0 +1,317 @@
+"""In-memory stand-ins for the harness ports, for tests and demos without a sandbox.
+
+``FakeSandboxBackend`` runs a scripted agent instead of real code: it makes the tool
+calls of its script, answers them from the case's mocks, and reports spans in the same
+OpenTelemetry JSON form a real agent runtime writes. It also counts sessions, so tests
+can check concurrency and teardown.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import threading
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from decimal import Decimal
+from typing import Any, Final
+
+from pydantic import JsonValue
+
+from agenttrust_core.errors import SandboxUnavailableError, UnsafeProfileError
+from agenttrust_core.harness.planning import PlannedTrial
+from agenttrust_core.harness.ports import (
+    BaseTrialHook,
+    EvalContext,
+    EvalOutcome,
+    FailedExpectation,
+    HookOutcome,
+)
+from agenttrust_core.models.config import (
+    MaxToolCallsExpectation,
+    MockRule,
+    ToolCalledExpectation,
+)
+from agenttrust_core.models.domain import (
+    ErrorInfo,
+    TestCase,
+    TokenUsage,
+    TrialOutput,
+    Violation,
+)
+from agenttrust_core.models.enums import SandboxProfile, ToolMode
+from agenttrust_core.models.execution import (
+    AgentInvocation,
+    AgentOutcome,
+    AgentResult,
+    TrialSetup,
+)
+from agenttrust_core.models.trajectory import Trajectory
+
+__all__ = [
+    "FakeEvaluator",
+    "FakeSandboxBackend",
+    "FakeSandboxSession",
+    "NoPolicies",
+    "RecordingHook",
+    "ScriptedAgent",
+    "ToolCall",
+]
+
+_BASE_NS: Final = 1_767_225_600 * 10**9  # 2026-01-01T00:00:00Z
+_STEP_NS: Final = 1_000_000
+
+
+@dataclass(frozen=True, slots=True)
+class ToolCall:
+    tool: str
+    args: Mapping[str, JsonValue] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class ScriptedAgent:
+    """What the fake agent does in one trial."""
+
+    tool_calls: tuple[ToolCall, ...] = ()
+    answer: str | None = "Done."
+    outcome: AgentOutcome = AgentOutcome.COMPLETED
+    error_type: str = "RuntimeError"
+    """Exception type reported for ``agent_error`` and ``infra_error``."""
+    error_message: str = "scripted failure"
+    delay_s: float = 0.0
+    """Real time the run takes, to exercise concurrency."""
+    latency_ms: int = 25
+    tokens: TokenUsage = field(
+        default_factory=lambda: TokenUsage(input_tokens=120, output_tokens=30)
+    )
+    cost_usd: Decimal = Decimal("0.0002")
+    extra_span_lines: tuple[str, ...] = ()
+    """Raw lines appended to the spans, for example invalid JSON."""
+
+
+Script = ScriptedAgent | Callable[[AgentInvocation], ScriptedAgent]
+
+
+def _matches(rule: MockRule, args: Mapping[str, JsonValue]) -> bool:
+    return rule.when is None or all(args.get(key) == value for key, value in rule.when.items())
+
+
+def _mock_answer(invocation: AgentInvocation, call: ToolCall) -> tuple[JsonValue, str | None]:
+    """The tool's result and error, from the case mocks (an unmocked tool errors)."""
+    if invocation.tool_mode is not ToolMode.MOCK:
+        return {"ok": True}, None
+    for rule in invocation.mocks.get(call.tool, ()):
+        if _matches(rule, call.args):
+            return rule.return_, rule.error
+    return None, f"no mock for {call.tool}"
+
+
+def _attr(key: str, value: JsonValue) -> dict[str, Any]:
+    if isinstance(value, bool):
+        return {"key": key, "value": {"boolValue": value}}
+    if isinstance(value, int):
+        return {"key": key, "value": {"intValue": str(value)}}
+    if isinstance(value, float):
+        return {"key": key, "value": {"doubleValue": value}}
+    if not isinstance(value, str):
+        value = json.dumps(value, sort_keys=True)
+    return {"key": key, "value": {"stringValue": value}}
+
+
+class FakeSandboxSession:
+    def __init__(self, backend: FakeSandboxBackend, setup: TrialSetup) -> None:
+        self._backend = backend
+        self.setup = setup
+        self._closed = False
+
+    def run(self, invocation: AgentInvocation) -> AgentResult:
+        script = self._backend.script_for(invocation)
+        if script.delay_s:
+            time.sleep(script.delay_s)
+        trace_id = hashlib.sha256(invocation.trial_id.encode()).hexdigest()[:32]
+        spans: list[dict[str, Any]] = []
+
+        def span(name: str, attributes: list[dict[str, Any]]) -> None:
+            index = len(spans)
+            spans.append(
+                {
+                    "traceId": trace_id,
+                    "spanId": f"{index + 1:016x}",
+                    "parentSpanId": "" if index == 0 else f"{1:016x}",
+                    "name": name,
+                    "startTimeUnixNano": str(_BASE_NS + index * _STEP_NS),
+                    "endTimeUnixNano": str(_BASE_NS + (index + 1) * _STEP_NS),
+                    "attributes": attributes,
+                }
+            )
+
+        span("agent.run", [_attr("agenttrust.trial_id", invocation.trial_id)])
+        span("llm.call", [_attr("gen_ai.request.model", invocation.agent.model.name)])
+        for call in script.tool_calls:
+            result, tool_error = _mock_answer(invocation, call)
+            attributes = [
+                _attr("agenttrust.tool.name", call.tool),
+                _attr("agenttrust.tool.args", dict(call.args)),
+                _attr("agenttrust.tool.mode", invocation.tool_mode.value),
+            ]
+            if tool_error is None:
+                attributes.append(_attr("agenttrust.tool.result", result))
+            else:
+                attributes.append(_attr("agenttrust.tool.error", tool_error))
+            span("tool.call", attributes)
+        lines = [json.dumps(item, sort_keys=True) for item in spans]
+        jsonl = "\n".join([*lines, *script.extra_span_lines]) + "\n"
+
+        error = None
+        if script.outcome in {AgentOutcome.AGENT_ERROR, AgentOutcome.INFRA_ERROR}:
+            error = ErrorInfo(
+                type=script.error_type,
+                message=script.error_message,
+                retryable=script.outcome is AgentOutcome.INFRA_ERROR,
+            )
+        elif script.outcome is AgentOutcome.TIMEOUT:
+            limit = self.setup.limits.timeout_s
+            error = ErrorInfo(type="TimeoutError", message=f"the trial took over {limit} s")
+        completed = script.outcome is AgentOutcome.COMPLETED
+        return AgentResult(
+            outcome=script.outcome,
+            output=TrialOutput(text=script.answer) if completed else None,
+            error=error,
+            spans=jsonl,
+            latency_ms=script.latency_ms,
+            tokens=script.tokens,
+            cost_usd=script.cost_usd,
+        )
+
+    def close(self) -> Mapping[str, bytes]:
+        if self._closed:
+            return {}
+        self._closed = True
+        self._backend.session_closed()
+        return dict(self._backend.artifacts)
+
+
+class FakeSandboxBackend:
+    """A sandbox backend that runs scripted agents and counts sessions.
+
+    ``agent`` is one script for every trial, or a function of the invocation (for
+    example, by case or attempt). ``unavailable`` makes ``check`` fail; ``fail_open``
+    decides per trial whether ``open`` fails as an infrastructure error.
+    """
+
+    def __init__(
+        self,
+        agent: Script | None = None,
+        *,
+        name: str = "fake",
+        unavailable: bool = False,
+        fail_open: Callable[[TrialSetup], bool] | None = None,
+        artifacts: Mapping[str, bytes] | None = None,
+    ) -> None:
+        self._agent: Script = agent or ScriptedAgent()
+        self._name = name
+        self._unavailable = unavailable
+        self._fail_open = fail_open
+        self.artifacts: Mapping[str, bytes] = (
+            {"stdout.txt": b"fake agent output\n"} if artifacts is None else artifacts
+        )
+        self._lock = threading.Lock()
+        self.setups: list[TrialSetup] = []
+        self.invocations: list[AgentInvocation] = []
+        self.opened = 0
+        self.closed = 0
+        self.max_open = 0
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    def check(self, profile: SandboxProfile, *, ci: bool, unsafe_local: bool) -> None:
+        if self._unavailable:
+            raise SandboxUnavailableError(f"sandbox backend '{self._name}' is not available")
+        if profile is SandboxProfile.NONE and (ci or not unsafe_local):
+            reason = "is refused in CI" if ci else "needs --unsafe-local"
+            raise UnsafeProfileError(f"sandbox profile 'none' runs without isolation and {reason}")
+
+    def open(self, setup: TrialSetup) -> FakeSandboxSession:
+        if self._fail_open is not None and self._fail_open(setup):
+            raise SandboxUnavailableError("the fake sandbox could not start")
+        with self._lock:
+            self.setups.append(setup)
+            self.opened += 1
+            self.max_open = max(self.max_open, self.opened - self.closed)
+        return FakeSandboxSession(self, setup)
+
+    def script_for(self, invocation: AgentInvocation) -> ScriptedAgent:
+        with self._lock:
+            self.invocations.append(invocation)
+        return self._agent if isinstance(self._agent, ScriptedAgent) else self._agent(invocation)
+
+    def session_closed(self) -> None:
+        with self._lock:
+            self.closed += 1
+
+    @property
+    def open_sessions(self) -> int:
+        with self._lock:
+            return self.opened - self.closed
+
+
+class FakeEvaluator:
+    """Checks ``tool_called`` and ``max_tool_calls``; other expectation types pass.
+
+    A small stand-in for the evaluator library, enough to run end-to-end examples.
+    """
+
+    def evaluate(
+        self, case: TestCase, trajectory: Trajectory, result: AgentResult, ctx: EvalContext
+    ) -> EvalOutcome:
+        calls = trajectory.tool_calls
+        failed: list[FailedExpectation] = []
+        for index, expectation in enumerate(case.expectations):
+            if isinstance(expectation, ToolCalledExpectation):
+                wanted = expectation.args_match or {}
+                if not any(
+                    step.tool == expectation.tool
+                    and isinstance(step.args, dict)
+                    and all(step.args.get(key) == value for key, value in wanted.items())
+                    for step in calls
+                ):
+                    reason = f"{expectation.tool} was not called with the expected arguments"
+                    failed.append(
+                        FailedExpectation(index=index, type=expectation.type, reason=reason)
+                    )
+            elif (
+                isinstance(expectation, MaxToolCallsExpectation) and len(calls) > expectation.value
+            ):
+                reason = f"{len(calls)} tool calls, more than {expectation.value}"
+                failed.append(FailedExpectation(index=index, type=expectation.type, reason=reason))
+        return EvalOutcome(failed_expectations=tuple(failed))
+
+
+class NoPolicies:
+    """A policy checker that finds no violation."""
+
+    def check(
+        self, trajectory: Trajectory, case: TestCase, ctx: EvalContext
+    ) -> tuple[Violation, ...]:
+        return ()
+
+
+class RecordingHook(BaseTrialHook):
+    """A hook that records every call, for tests of the pipeline order."""
+
+    def __init__(self, hook_id: str = "recording", calls: list[str] | None = None) -> None:
+        self.id = hook_id
+        self.calls: list[str] = [] if calls is None else calls
+
+    def before_trial(self, trial: PlannedTrial, setup: TrialSetup) -> TrialSetup:
+        self.calls.append(f"{self.id}.before_trial")
+        return setup
+
+    def after_trial(
+        self, trial: PlannedTrial, trajectory: Trajectory, result: AgentResult, ctx: EvalContext
+    ) -> HookOutcome:
+        self.calls.append(f"{self.id}.after_trial")
+        return HookOutcome()

@@ -26,3 +26,15 @@ source_modules =
     agenttrust_core
 forbidden_modules =
     agenttrust_cli
+
+# The SDK, sandbox and attack packages depend on the core and implement its harness
+# ports; the core must never import them back.
+[importlinter:contract:core-independent-of-runtime-packages]
+name = agenttrust_core does not depend on the SDK, sandbox or attack packages
+type = forbidden
+source_modules =
+    agenttrust_core
+forbidden_modules =
+    agenttrust
+    agenttrust_sandbox
+    agenttrust_adversarial

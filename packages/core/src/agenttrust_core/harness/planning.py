@@ -8,7 +8,7 @@ from collections.abc import Collection, Iterable
 from datetime import UTC, datetime
 from typing import Annotated, Final
 
-from pydantic import Field
+from pydantic import Field, ValidationError
 
 from agenttrust_core.config.diagnostics import suggest
 from agenttrust_core.config.hashing import ProjectHashes, substitute_fields
@@ -17,7 +17,7 @@ from agenttrust_core.config.project import LoadedProject
 from agenttrust_core.errors import EmptyPlanError, InvalidFilterError
 from agenttrust_core.harness.environment import GitInfo
 from agenttrust_core.models.base import ATModel, Slug
-from agenttrust_core.models.config import SuiteFile
+from agenttrust_core.models.config import AgentConfig, SuiteFile
 from agenttrust_core.models.domain import (
     AgentVersion,
     ModelRef,
@@ -26,6 +26,7 @@ from agenttrust_core.models.domain import (
     ToolSpec,
 )
 from agenttrust_core.models.enums import Severity, ToolMode
+from agenttrust_core.models.execution import AgentInvocation, PolicySetRef, TrialSetup
 from agenttrust_core.models.ids import RunId, TrialId, new_id
 
 __all__ = [
@@ -36,8 +37,10 @@ __all__ = [
     "RunPlan",
     "agent_version",
     "derive_seed",
+    "invocation_for",
     "materialize_cases",
     "plan_run",
+    "setup_for",
     "suite_versions",
 ]
 
@@ -195,6 +198,7 @@ class CaseFilter(ATModel):
 
 
 class PlannedTrial(ATModel):
+    run_id: RunId
     trial_id: TrialId
     suite: Slug
     case: TestCase
@@ -245,8 +249,10 @@ def plan_run(
     run_seed = secrets.randbits(63) if seed is None else seed
     if not 0 <= run_seed <= MAX_SEED:
         raise ValueError(f"the run seed must be between 0 and {MAX_SEED}")
+    run_id = new_id("run")
     trials = [
         PlannedTrial(
+            run_id=run_id,
             trial_id=new_id("trl"),
             suite=suite,
             case=case,
@@ -262,9 +268,68 @@ def plan_run(
         raise EmptyPlanError(f"no test case matches the filters ({selection.describe()})")
     planned = {trial.suite for trial in trials}
     return RunPlan(
-        run_id=new_id("run"),
+        run_id=run_id,
         seed=run_seed,
         agent_version=agent_version(project, git=git, now=now),
         suites=tuple(v for v in suite_versions(project, now=now) if v.name in planned),
         trials=tuple(trials),
+    )
+
+
+# --------------------------------------------------------------------------- execution inputs
+
+
+def setup_for(
+    project: LoadedProject, trial: PlannedTrial, *, unsafe_local: bool = False
+) -> TrialSetup:
+    """The sandbox setup of a planned trial: profile, network, limits and fixtures."""
+    sandbox = project.manifest.sandbox
+    return TrialSetup(
+        run_id=trial.run_id,
+        trial_id=trial.trial_id,
+        seed=trial.seed,
+        profile=sandbox.profile,
+        network=sandbox.network,
+        limits=sandbox.limits,
+        project_root=project.root,
+        fixtures=trial.case.fixtures,
+        unsafe_local=unsafe_local,
+    )
+
+
+def invocation_for(project: LoadedProject, trial: PlannedTrial) -> AgentInvocation:
+    """What the agent runner receives for a planned trial, without any secret value.
+
+    Agent fields that came from secret variables are replaced by their ``${secret:NAME}``
+    reference; the runtime resolves them through the platform gateway.
+
+    Raises:
+        ValueError: a secret is used in an agent field that only accepts non-text
+            values (a URL or a number), so its reference cannot stand in for it.
+    """
+    refs = agent_secret_refs(project.variables)
+    safe = substitute_fields(
+        project.manifest.agent.model_dump(mode="json", by_alias=True, exclude_none=True), refs
+    )
+    try:
+        agent = AgentConfig.model_validate(safe)
+    except ValidationError:
+        fields = ", ".join(sorted(refs))
+        raise ValueError(
+            f"agent fields set from secrets ({fields}) cannot be passed to the agent as "
+            "references; use secrets only in text fields such as model.params"
+        ) from None
+    hashes = _project_hashes(project)
+    return AgentInvocation(
+        run_id=trial.run_id,
+        trial_id=trial.trial_id,
+        seed=trial.seed,
+        agent=agent,
+        input=trial.case.input,
+        tool_mode=trial.case.tool_mode,
+        mocks=trial.case.mocks,
+        policies=tuple(
+            PolicySetRef(name=name, config_hash=hashes.policy_sets[name])
+            for name in project.policy_sets
+        ),
     )

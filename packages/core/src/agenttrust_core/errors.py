@@ -34,11 +34,13 @@ __all__ = [
     "QueueError",
     "RunAlreadyExistsError",
     "RunNotFoundError",
+    "SandboxUnavailableError",
     "SchemaVersionError",
     "SecretNotFoundError",
     "StoreError",
     "TagNotFoundError",
     "TrialAlreadyExistsError",
+    "UnsafeProfileError",
 ]
 
 
@@ -164,6 +166,18 @@ class InvalidFilterError(HarnessError):
     """A filter names a suite or case that the project does not have."""
 
     code = "harness.invalid_filter"
+
+
+class UnsafeProfileError(HarnessError):
+    """The sandbox profile may not run here (``none`` without ``--unsafe-local``, or in CI)."""
+
+    code = "harness.unsafe_profile"
+
+
+class SandboxUnavailableError(HarnessError):
+    """The sandbox backend cannot create environments (for example, Docker is down)."""
+
+    code = "harness.sandbox_unavailable"
 
 
 # --------------------------------------------------------------------------- plugins
