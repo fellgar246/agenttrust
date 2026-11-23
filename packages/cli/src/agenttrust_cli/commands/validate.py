@@ -12,6 +12,7 @@ import typer
 from rich.console import Console
 from rich.text import Text
 
+from agenttrust_cli.logs import redactor
 from agenttrust_cli.messages import count, text
 from agenttrust_core.config import (
     ConfigIssue,
@@ -135,6 +136,8 @@ def validate(
         path = error.filename or start
         raise _fail(errors, text("error.unreadable", path=path, reason=error.strerror)) from None
 
+    if result.project is not None:
+        redactor.add(*result.project.secrets.values())
     report = ValidateReport.from_issues(result.issues, files=len(result.files))
     if output_format is OutputFormat.JSON:
         sys.stdout.write(report.model_dump_json(indent=2) + "\n")

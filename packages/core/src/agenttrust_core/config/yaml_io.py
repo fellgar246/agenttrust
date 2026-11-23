@@ -107,6 +107,9 @@ _INF_RE: Final = re.compile(r"^[-+]?\.(?:inf|Inf|INF)$")
 _NAN_RE: Final = re.compile(r"^\.(?:nan|NaN|NAN)$")
 
 
+_SURROGATE: Final = re.compile("[\ud800-\udfff]")
+
+
 def _resolve_plain(text: str) -> YamlValue:
     """Value of an untagged plain scalar. Raises ``ValueError`` for oversized integers."""
     if _NULL_RE.match(text):
@@ -376,6 +379,8 @@ class _Builder:
 
     def on_scalar(self, event: Any) -> None:
         at = _position(event.start_mark)
+        if _SURROGATE.search(event.value):
+            event.value = self.unicode_text(event.value, at)
         if self.expecting_key():
             self.on_key(event, at)
             return
@@ -383,6 +388,25 @@ class _Builder:
         self.count(1, at)
         value = self.scalar_value(event, path, at)
         self.attach(value, size=1, height=0, path=path, key_at=key_at, at=at, anchor=event.anchor)
+
+    def unicode_text(self, text: str, at: Position) -> str:
+        """Join ``\\uD83D\\uDE00``-style surrogate pairs; report unpaired ones (``CFG-001``).
+
+        YAML ``\\u`` escapes are 16-bit, so JSON-style pairs for characters beyond U+FFFF
+        arrive as two surrogates. A lone surrogate cannot be stored as UTF-8 at all.
+        """
+        data = text.encode("utf-16-le", "surrogatepass")
+        try:
+            return data.decode("utf-16-le")
+        except UnicodeDecodeError:
+            self.report(
+                IssueCode.YAML_SYNTAX,
+                "string contains an unpaired surrogate escape (\\uD800-\\uDFFF)",
+                at,
+                self._stack[-1].path if self.expecting_key() else self.slot(at)[0],
+                "write the character itself, or escape it as \\U0001F600",
+            )
+            return data.decode("utf-16-le", "replace")
 
     def scalar_value(self, event: Any, path: YamlPath, at: Position) -> YamlValue:
         tag: str | None = event.tag

@@ -43,6 +43,13 @@ Use `--format json` for a machine-readable report (its JSON Schema is
 
 ## Variables
 
-`agenttrust.yaml` uses `${AGENT_MODEL:-…}`, `${JUDGE_MODEL:-…}` and `${BUDGET_USD:-…}`. Set
-them in the environment to override the defaults. An unset variable without a default is a
-warning locally and an error when `CI=true` (or with `--strict-env`).
+`agenttrust.yaml` uses `${AGENT_MODEL:-…}`, `${JUDGE_MODEL:-…}` and `${BUDGET_USD:-…}`. To
+override the defaults, copy `.env.example` to `.env` and edit it, or export the variables
+in the shell. A variable is looked up in the environment first, then in `.env`, then in
+its default; `.env` is never exported to other processes. An unset variable without a
+default is a warning locally and an error when `CI=true` (or with `--strict-env`).
+
+Keep API keys out of `agenttrust.yaml`: reference them as `${secret:OPENAI_API_KEY}` and
+put the value in `.env` or the environment. Secret values are never written to the
+result store or shown in messages, and `validate` warns (`CFG-W04`) when a value in
+`agenttrust.yaml` looks like a real key.

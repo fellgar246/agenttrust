@@ -80,6 +80,7 @@ class IssueCode(StrEnum):
     PLUGIN_NOT_INSTALLED = "CFG-W02"
     UNKNOWN_ADAPTER = "CFG-W03"
     LITERAL_SECRET = "CFG-W04"  # noqa: S105 - a diagnostic code, not a secret
+    INVALID_DOTENV_LINE = "CFG-W05"
 
 
 class ConfigIssue(ATModel):

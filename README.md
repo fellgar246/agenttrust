@@ -34,9 +34,13 @@ examples/quickstart/agenttrust.yaml:31:1: error[CFG-003] unknown field 'sandbx' 
   errors, `2` when the project cannot be found or read.
 - `--format json` prints a report for CI; its JSON Schema is
   [`schemas/domain/validate-report.v1.schema.json`](schemas/domain/validate-report.v1.schema.json).
-- `${VAR}` references in `agenttrust.yaml` are read from the environment. An unset
-  variable without a default is a warning locally and an error when `CI=true`; force
-  either behavior with `--strict-env` or `--lenient-env`.
+- `${VAR}` references in `agenttrust.yaml` are read from the environment, then from a
+  `.env` file in the project root, then from their `${VAR:-default}`. An unset variable
+  without a default is a warning locally and an error when `CI=true`; force either
+  behavior with `--strict-env` or `--lenient-env`.
+- Secrets (`${secret:NAME}`, names such as `*_API_KEY` or `*_TOKEN`, and values that look
+  like credentials) are kept in memory only: they never reach results, logs or messages.
+  A literal key written in `agenttrust.yaml` is reported as warning `CFG-W04`.
 - Without `--project`, the manifest is searched from the current directory upwards.
 
 ## Development

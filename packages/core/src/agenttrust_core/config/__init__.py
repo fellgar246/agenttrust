@@ -13,6 +13,7 @@ from agenttrust_core.config.diagnostics import (
     unknown_model_parameters,
     validate_tree,
 )
+from agenttrust_core.config.dotenv import DOTENV_FILE, DotEnv, parse_dotenv, read_dotenv
 from agenttrust_core.config.hashing import (
     HashKind,
     ProjectHashes,
@@ -24,6 +25,7 @@ from agenttrust_core.config.interpolation import (
     Interpolation,
     ResolveMode,
     SecretRegistry,
+    find_literal_secrets,
     interpolate,
     is_secret_name,
 )
@@ -49,6 +51,11 @@ from agenttrust_core.config.project import (
     LoadOptions,
     LoadResult,
 )
+from agenttrust_core.config.secret_patterns import (
+    KnownSecret,
+    find_known_secret,
+    looks_like_secret,
+)
 from agenttrust_core.config.semantic import (
     SemanticCheck,
     register_semantic_check,
@@ -65,14 +72,17 @@ from agenttrust_core.config.yaml_io import (
 
 __all__ = [
     "ATTACK_LIBRARY_DIR",
+    "DOTENV_FILE",
     "MANIFEST_FILE",
     "SUPPORTED_VERSION",
     "ConfigIssue",
+    "DotEnv",
     "FileKind",
     "HashKind",
     "Interpolation",
     "IssueCode",
     "IssueSeverity",
+    "KnownSecret",
     "LoadOptions",
     "LoadResult",
     "LoadedFile",
@@ -95,6 +105,8 @@ __all__ = [
     "config_hash",
     "fields_at",
     "file_digest",
+    "find_known_secret",
+    "find_literal_secrets",
     "find_project_root",
     "format_path",
     "interpolate",
@@ -103,8 +115,11 @@ __all__ = [
     "load_file",
     "load_project",
     "load_project_or_raise",
+    "looks_like_secret",
+    "parse_dotenv",
     "parse_yaml",
     "project_hashes",
+    "read_dotenv",
     "read_yaml_file",
     "register_semantic_check",
     "registered_semantic_checks",

@@ -10,6 +10,7 @@ from rich.console import Console
 import agenttrust_core
 from agenttrust_cli import __version__
 from agenttrust_cli.commands.validate import validate
+from agenttrust_cli.logs import configure_logging
 from agenttrust_cli.messages import text
 
 app = typer.Typer(
@@ -43,3 +44,4 @@ def main(
     ] = False,
 ) -> None:
     """AgentTrust command line interface."""
+    configure_logging()

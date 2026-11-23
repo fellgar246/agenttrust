@@ -74,6 +74,12 @@ def test_local_providers(tmp_path: Path) -> None:
     assert not (tmp_path / ".agenttrust").exists()  # nothing is created until used
 
 
+def test_local_secrets_include_the_project_dotenv(tmp_path: Path) -> None:
+    (tmp_path / ".env").write_text("API_KEY=from-dotenv\n", encoding="utf-8")
+    assert Providers.local(tmp_path, environ={}).secret_store.has("API_KEY")
+    assert not Providers.local(tmp_path, environ={}, dotenv=False).secret_store.has("API_KEY")
+
+
 def test_local_providers_follow_agenttrust_home(tmp_path: Path) -> None:
     providers = Providers.local(tmp_path, environ={"AGENTTRUST_HOME": "ci-results"})
     assert isinstance(providers.object_store, LocalFSObjectStore)

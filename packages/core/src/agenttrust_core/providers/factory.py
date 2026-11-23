@@ -9,6 +9,7 @@ from pathlib import Path
 
 from pydantic import JsonValue
 
+from agenttrust_core.config.dotenv import DOTENV_FILE
 from agenttrust_core.config.project import LoadedProject
 from agenttrust_core.config.semantic import PROVIDERS_ENTRY_POINT_GROUP
 from agenttrust_core.errors import DuplicatePluginError, PluginLoadError
@@ -44,16 +45,24 @@ class Providers:
     trace_sources: tuple[TraceSource, ...] = ()
 
     @classmethod
-    def local(cls, project_root: Path, *, environ: Mapping[str, str] | None = None) -> Providers:
+    def local(
+        cls,
+        project_root: Path,
+        *,
+        environ: Mapping[str, str] | None = None,
+        dotenv: bool = True,
+    ) -> Providers:
         """Local providers: files under the store directory, in-memory queue, env secrets.
 
         ``environ`` (default: the process environment) sets ``AGENTTRUST_HOME`` and is
-        where secrets are read from.
+        where secrets are read from first; with ``dotenv``, ``<project_root>/.env`` next.
         """
         return cls(
             object_store=LocalFSObjectStore(store_root(project_root, environ), temp_dir=TEMP_DIR),
             job_queue=InMemoryJobQueue(),
-            secret_store=EnvSecretStore(environ),
+            secret_store=EnvSecretStore(
+                environ, dotenv_path=project_root / DOTENV_FILE if dotenv else None
+            ),
         )
 
     @classmethod

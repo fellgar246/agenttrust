@@ -24,7 +24,7 @@ from agenttrust_core.config.hashing import (
 from agenttrust_core.models.base import ATModel, HashExclude
 
 GOLDEN = Path(__file__).resolve().parents[1] / "fixtures" / "golden_hashes.json"
-NO_ENV = LoadOptions(environ={})
+NO_ENV = LoadOptions(environ={}, dotenv=False)  # independent of a local .env
 
 
 def _hashes(root: Path, options: LoadOptions = NO_ENV) -> ProjectHashes:

@@ -21,8 +21,14 @@ from agenttrust_core.config.diagnostics import (
     sort_issues,
     validate_tree,
 )
+from agenttrust_core.config.dotenv import DOTENV_FILE, DotEnv, read_dotenv
 from agenttrust_core.config.hashing import HashKind, ProjectHashes, config_hash, file_digest
-from agenttrust_core.config.interpolation import ResolveMode, SecretRegistry, interpolate
+from agenttrust_core.config.interpolation import (
+    ResolveMode,
+    SecretRegistry,
+    find_literal_secrets,
+    interpolate,
+)
 from agenttrust_core.config.paths import (
     ATTACK_LIBRARY_DIR,
     MANIFEST_FILE,
@@ -181,13 +187,29 @@ def _read(root: Path, relative: str, kind: FileKind, options: LoadOptions) -> _F
     unresolved: frozenset[YamlPath] = frozenset()
     if kind is FileKind.MANIFEST:
         environ = os.environ if options.environ is None else options.environ
+        dotenv = (
+            read_dotenv(root / DOTENV_FILE, max_bytes=options.max_file_bytes)
+            if options.dotenv
+            else DotEnv()
+        )
         result = interpolate(
-            tree, file=relative, positions=parsed.positions, environ=environ, mode=options.resolve
+            tree,
+            file=relative,
+            positions=parsed.positions,
+            environ=environ,
+            dotenv=dotenv.values,
+            mode=options.resolve,
         )
         tree, sources, unresolved = result.tree, result.sources, result.unresolved
         loaded.variables, loaded.secrets = result.variables, result.secrets
         loaded.sources = sources
+        loaded.issues.extend(dotenv.issues)
         loaded.issues.extend(result.issues)
+        loaded.issues.extend(
+            find_literal_secrets(
+                parsed.tree, file=relative, positions=parsed.positions, secrets=result.secrets
+            )
+        )
     loaded.tree = tree
 
     model_type = FILE_MODELS[kind]

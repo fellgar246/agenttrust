@@ -9,6 +9,11 @@ Grammar (no other form is accepted):
 
 Only string values of the project manifest are interpolated, never keys or other files.
 Resolved values are inserted as they are: a value that contains ``${B}`` is not expanded.
+
+A variable is looked up in the process environment, then in the project's ``.env``,
+then in its ``:-`` default. It is a secret when written as ``${secret:NAME}``, when its
+name looks sensitive (``is_secret_name``) or when its value looks like a credential
+(``looks_like_secret``).
 """
 
 from __future__ import annotations
@@ -23,6 +28,7 @@ from pydantic import SecretStr
 
 from agenttrust_core.config.diagnostics import ConfigIssue, IssueCode, IssueSeverity
 from agenttrust_core.config.positions import PositionIndex, YamlPath, format_path
+from agenttrust_core.config.secret_patterns import find_known_secret, looks_like_secret
 from agenttrust_core.models.domain import VariableUse
 
 __all__ = [
@@ -30,6 +36,7 @@ __all__ = [
     "Interpolation",
     "ResolveMode",
     "SecretRegistry",
+    "find_literal_secrets",
     "interpolate",
     "is_secret_name",
 ]
@@ -167,11 +174,18 @@ def _segments(text: str) -> list[str | _Reference]:
 
 class _Resolver:
     def __init__(
-        self, *, file: str, positions: PositionIndex, environ: Mapping[str, str], mode: ResolveMode
+        self,
+        *,
+        file: str,
+        positions: PositionIndex,
+        environ: Mapping[str, str],
+        dotenv: Mapping[str, str],
+        mode: ResolveMode,
     ) -> None:
         self.file = file
         self.positions = positions
         self.environ = environ
+        self.dotenv = dotenv
         self.mode = mode
         self.variables: list[VariableUse] = []
         self.secrets = SecretRegistry()
@@ -226,6 +240,8 @@ class _Resolver:
     def resolve(self, reference: _Reference, path: YamlPath) -> str:
         value = self.environ.get(reference.name)
         source = "env"
+        if value is None and reference.name in self.dotenv:
+            value, source = self.dotenv[reference.name], "dotenv"
         if value is None and reference.default is not None:
             value, source = reference.default, "default"
         if value is None:
@@ -236,21 +252,30 @@ class _Resolver:
                 "error" if strict else "warning",
                 f"variable '{reference.name}' is not set",
                 path,
-                f"set {reference.name} in the environment, or give it a default: "
+                f"set {reference.name} in the environment or in .env, or give it a default: "
                 f"${{{reference.name}:-value}}",
             )
             self.record(reference, "unresolved", None, path)
             return f"${{{reference.name}}}"
-        if reference.secret:
+        secret = reference.secret or looks_like_secret(value)
+        if secret:
             self.secrets.add(reference.name, SecretStr(value))
-        self.record(reference, source, None if reference.secret else value, path)
+        self.record(reference, source, None if secret else value, path, secret=secret)
         return value
 
-    def record(self, reference: _Reference, source: str, value: str | None, path: YamlPath) -> None:
+    def record(
+        self,
+        reference: _Reference,
+        source: str,
+        value: str | None,
+        path: YamlPath,
+        *,
+        secret: bool | None = None,
+    ) -> None:
         self.variables.append(
             VariableUse(
                 name=reference.name,
-                secret=reference.secret,
+                secret=reference.secret if secret is None else secret,
                 source=source,  # type: ignore[arg-type]
                 value=value,
                 file=self.file,
@@ -265,12 +290,18 @@ def interpolate(
     file: str,
     positions: PositionIndex,
     environ: Mapping[str, str],
+    dotenv: Mapping[str, str] | None = None,
     mode: ResolveMode = ResolveMode.STRICT,
 ) -> Interpolation:
-    """Resolve the references in a manifest tree. Keys are never interpolated."""
+    """Resolve the references in a manifest tree. Keys are never interpolated.
+
+    ``environ`` wins over ``dotenv`` (the parsed ``.env``), which wins over defaults.
+    """
     if mode is ResolveMode.OFF:
         return Interpolation(tree)
-    resolver = _Resolver(file=file, positions=positions, environ=environ, mode=mode)
+    resolver = _Resolver(
+        file=file, positions=positions, environ=environ, dotenv=dotenv or {}, mode=mode
+    )
     resolved = resolver.walk(tree, ())
     return Interpolation(
         tree=resolved,
@@ -280,3 +311,51 @@ def interpolate(
         unresolved=frozenset(resolver.unresolved),
         issues=tuple(resolver.issues),
     )
+
+
+def _literal_text(text: str) -> str:
+    """``text`` without its ``${…}`` references (each one becomes a space)."""
+    try:
+        parts = _segments(text) if "${" in text else [text]
+    except _SyntaxError:
+        return text  # reported by interpolation; scan the text as written
+    return " ".join(part for part in parts if isinstance(part, str))
+
+
+def find_literal_secrets(
+    tree: Any, *, file: str, positions: PositionIndex, secrets: SecretRegistry | None = None
+) -> tuple[ConfigIssue, ...]:
+    """``CFG-W04`` warnings for credentials written literally in a manifest tree.
+
+    Only text outside ``${…}`` references counts. Each credential found is added to
+    ``secrets`` so it is redacted like any other secret.
+    """
+    issues: list[ConfigIssue] = []
+
+    def walk(node: Any, path: YamlPath) -> None:
+        if isinstance(node, dict):
+            for key, value in node.items():
+                walk(value, (*path, key))
+        elif isinstance(node, list):
+            for index, item in enumerate(node):
+                walk(item, (*path, index))
+        elif isinstance(node, str) and (found := find_known_secret(_literal_text(node))):
+            shown = format_path(path)
+            if secrets is not None:
+                secrets.add(f"literal:{shown}", SecretStr(found.text))
+            at = positions.locate(path)
+            issues.append(
+                ConfigIssue(
+                    code=IssueCode.LITERAL_SECRET,
+                    severity="warning",
+                    file=file,
+                    line=at.line if at else None,
+                    column=at.column if at else None,
+                    path=shown,
+                    message=f"value looks like a real {found.kind}",
+                    suggestion="move it to .env or the environment and reference it as ${NAME}",
+                )
+            )
+
+    walk(tree, ())
+    return tuple(issues)

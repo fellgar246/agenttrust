@@ -58,6 +58,8 @@ class LoadOptions(ATModel):
     resolve: ResolveMode = ResolveMode.STRICT
     environ: Mapping[str, str] | None = None
     """Variables for ``${…}``; ``None`` uses ``os.environ``."""
+    dotenv: bool = True
+    """Also look up variables in ``<project root>/.env``, after ``environ``."""
     max_file_bytes: PositiveInt = 5_000_000
     max_depth: PositiveInt = 64
     max_alias_expansions: PositiveInt = 1_000

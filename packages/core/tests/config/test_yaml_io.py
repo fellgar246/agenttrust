@@ -458,3 +458,36 @@ def test_large_suite_parses_quickly() -> None:
     assert isinstance(result.tree, dict)
     assert len(result.tree["cases"]) == 1000
     assert elapsed < 2.0, f"parsing 1000 cases took {elapsed:.2f}s"
+
+
+# ---------------------------------------------------------------- unicode escapes
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (b'a: "\\ud83d\\ude00"', {"a": "\U0001f600"}),  # JSON-style surrogate pair
+        (b'a: "\\U0001F600 and \\u00e9"', {"a": "\U0001f600 and é"}),
+        (b'{"\\ud83d\\ude00": "key"}', {"\U0001f600": "key"}),
+    ],
+)
+def test_surrogate_pairs_are_joined(source: bytes, expected: object) -> None:
+    result = parse_yaml(source, "f.yaml")
+    assert result.issues == ()
+    assert result.tree == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "path", "column"),
+    [
+        (b'a: "\\ud800 alone"', "a", 4),
+        (b'list: ["ok", "\\udc00"]', "list[1]", 14),
+        (b'"key\\udc00": 1', "", 1),
+    ],
+)
+def test_unpaired_surrogate_is_a_syntax_error(source: bytes, path: str, column: int) -> None:
+    result = parse_yaml(source, "f.yaml")
+    assert not result.ok
+    (issue,) = result.issues
+    assert (issue.code, issue.path, issue.line, issue.column) == ("CFG-001", path, 1, column)
+    assert "unpaired surrogate" in issue.message
