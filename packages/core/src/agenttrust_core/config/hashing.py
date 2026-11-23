@@ -35,6 +35,7 @@ __all__ = [
     "config_hash",
     "file_digest",
     "looks_like_text",
+    "substitute_fields",
 ]
 
 HASH_PREFIX: Final = b"agenttrust/config_hash/v1/"
@@ -110,14 +111,23 @@ def _strip_excluded(value: Any, dumped: Any) -> None:
             _strip_excluded(item, dumped[str(key)])
 
 
-def _replace(node: Any, path: YamlPath, replacements: Mapping[str, str]) -> Any:
+def substitute_fields(node: Any, replacements: Mapping[str, str], path: YamlPath = ()) -> Any:
+    """A copy of the JSON-like ``node`` with the values at ``replacements`` paths replaced.
+
+    Keys are field paths in ``format_path`` form (``model.params.api_key``). Used to put
+    ``${secret:NAME}`` references in place of secret values before hashing or storing.
+    """
     shown = format_path(path)
     if shown in replacements:
         return replacements[shown]
     if isinstance(node, dict):
-        return {key: _replace(value, (*path, key), replacements) for key, value in node.items()}
+        return {
+            key: substitute_fields(value, replacements, (*path, key)) for key, value in node.items()
+        }
     if isinstance(node, list):
-        return [_replace(item, (*path, index), replacements) for index, item in enumerate(node)]
+        return [
+            substitute_fields(item, replacements, (*path, index)) for index, item in enumerate(node)
+        ]
     return node
 
 
@@ -137,6 +147,6 @@ def config_hash(
     config = model.model_dump(mode="json", by_alias=True)
     _strip_excluded(model, config)
     if secret_refs:
-        config = _replace(config, (), secret_refs)
+        config = substitute_fields(config, secret_refs)
     payload = {"config": config, "files": dict(file_digests or {})}
     return _sha256(HASH_PREFIX + kind.value.encode() + b"\n" + canonical_bytes(payload))

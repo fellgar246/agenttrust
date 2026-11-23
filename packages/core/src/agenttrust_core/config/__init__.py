@@ -20,6 +20,7 @@ from agenttrust_core.config.hashing import (
     canonical_bytes,
     config_hash,
     file_digest,
+    substitute_fields,
 )
 from agenttrust_core.config.interpolation import (
     Interpolation,
@@ -31,6 +32,7 @@ from agenttrust_core.config.interpolation import (
 )
 from agenttrust_core.config.loader import (
     SUPPORTED_VERSION,
+    agent_secret_refs,
     load_file,
     load_project,
     load_project_or_raise,
@@ -100,6 +102,7 @@ __all__ = [
     "YamlLimits",
     "YamlPath",
     "YamlValue",
+    "agent_secret_refs",
     "canonical_bytes",
     "check_project_path",
     "config_hash",
@@ -124,6 +127,7 @@ __all__ = [
     "register_semantic_check",
     "registered_semantic_checks",
     "sort_issues",
+    "substitute_fields",
     "suggest",
     "unknown_model_parameters",
     "unregister_semantic_check",

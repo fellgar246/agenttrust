@@ -18,6 +18,9 @@ __all__ = [
     "ConfigValidationError",
     "CorruptRecordError",
     "DuplicatePluginError",
+    "EmptyPlanError",
+    "HarnessError",
+    "InvalidFilterError",
     "InvalidObjectKeyError",
     "LayoutVersionError",
     "LeaseExpiredError",
@@ -142,6 +145,25 @@ class QueueError(ProviderError):
 
 class LeaseExpiredError(QueueError):
     code = "provider.lease_expired"
+
+
+# --------------------------------------------------------------------------- harness
+
+
+class HarnessError(AgentTrustError):
+    code = "harness.error"
+
+
+class EmptyPlanError(HarnessError):
+    """The filters select no trial."""
+
+    code = "harness.empty_plan"
+
+
+class InvalidFilterError(HarnessError):
+    """A filter names a suite or case that the project does not have."""
+
+    code = "harness.invalid_filter"
 
 
 # --------------------------------------------------------------------------- plugins

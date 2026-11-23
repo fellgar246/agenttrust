@@ -61,6 +61,7 @@ from agenttrust_core.models.domain import VariableUse
 
 __all__ = [
     "SUPPORTED_VERSION",
+    "agent_secret_refs",
     "load_file",
     "load_project",
     "load_project_or_raise",
@@ -452,8 +453,12 @@ def _suite_files(project: LoadedProject, suite: SuiteFile) -> dict[str, str]:
     return {relative: file_digest(project.root / relative) for relative in sorted(paths)}
 
 
-def _agent_secret_refs(variables: Iterable[VariableUse]) -> dict[str, str]:
-    """Agent fields that came from secret variables → ``${secret:NAME}``."""
+def agent_secret_refs(variables: Iterable[VariableUse]) -> dict[str, str]:
+    """Agent fields that came from secret variables → ``${secret:NAME}``.
+
+    Paths are relative to ``agent`` (``model.params.api_key``), as ``substitute_fields``
+    and ``config_hash`` expect them.
+    """
     names: dict[str, list[str]] = {}
     for use in variables:
         if use.secret and use.path.startswith("agent."):
@@ -467,7 +472,7 @@ def project_hashes(project: LoadedProject) -> ProjectHashes:
         agent=config_hash(
             HashKind.AGENT,
             project.manifest.agent,
-            secret_refs=_agent_secret_refs(project.variables),
+            secret_refs=agent_secret_refs(project.variables),
         ),
         suites={
             name: config_hash(
