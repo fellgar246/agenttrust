@@ -9,6 +9,7 @@ from rich.console import Console
 
 import agenttrust_core
 from agenttrust_cli import __version__
+from agenttrust_cli.commands.init import init
 from agenttrust_cli.commands.validate import validate
 from agenttrust_cli.logs import configure_logging
 from agenttrust_cli.messages import text
@@ -20,6 +21,7 @@ app = typer.Typer(
     add_completion=False,
     pretty_exceptions_show_locals=False,  # never dump local variables (may hold secrets)
 )
+app.command("init", help=text("init.help"))(init)
 app.command("validate", help=text("validate.help"))(validate)
 
 _console = Console()

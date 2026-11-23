@@ -162,5 +162,5 @@ jobs:
           python-version: "3.12"
           enable-cache: true
       - run: uv sync
-      - name: Pre-commit hook rejects a leaked key
-        run: uv run pytest -m integration tests/repo
+      - name: Pre-commit hooks reject a leaked key (this repository and init projects)
+        run: uv run pytest -m integration tests/repo tests/e2e

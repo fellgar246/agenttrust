@@ -46,14 +46,41 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "count.warning.other": "{n} warnings",
         "count.file.one": "1 file",
         "count.file.other": "{n} files",
+        # init
+        "init.help": (
+            "Create a project with a valid example configuration, a .gitignore that keeps "
+            "results and .env files out of git, and a pre-commit hook that blocks commits "
+            "containing secrets. Existing example files are kept unless --force is given; "
+            ".env is never created or read. Exit code 0 when done, 1 when the secret "
+            "scanner could not be added, 2 when files cannot be written."
+        ),
+        "init.directory": "Project directory, created if missing. Default: the current directory.",
+        "option.force": (
+            "Overwrite the example files if they exist. .gitignore and "
+            ".pre-commit-config.yaml are always completed, never overwritten."
+        ),
+        "init.action.created": "created",
+        "init.action.overwritten": "overwritten",
+        "init.action.kept": "kept",
+        "init.action.updated": "updated",
+        "init.action.unchanged": "unchanged",
+        "init.action.invalid": "not updated",
+        "init.added": " (added {rules})",
+        "init.invalid": "could not add the secret scanner to {path}: {reason}",
+        "init.invalid.hint": "  hint: fix {path} and add this entry under 'repos:'",
+        "init.next": "Next steps:",
+        "init.next.cd": "  cd {path}",
+        "init.next.env": "  cp .env.example .env       # then set your values; git ignores .env",
+        "init.next.precommit": "  pre-commit install         # block commits that contain secrets",
+        "init.next.validate": "  agenttrust validate",
         # environment errors (exit code 2)
         "error.prefix": "error: ",
         "error.project_not_found": "no agenttrust.yaml found in {path} or any parent directory",
         "error.project_not_found.hint": (
-            "  hint: create agenttrust.yaml at the root of your project (examples/quickstart "
-            "has a complete one), or point to it with --project PATH"
+            "  hint: create a project with 'agenttrust init', or point to it with --project PATH"
         ),
         "error.unreadable": "cannot read {path}: {reason}",
+        "error.unwritable": "cannot write {path}: {reason}",
     }
 )
 

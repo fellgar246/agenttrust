@@ -2,13 +2,31 @@
 
 > AI Agent Evaluation, Security & Governance Platform — test, attack, evaluate and gate AI agents **before** they reach production.
 
-**Status:** pre-alpha. Projects can be validated; running tests against an agent is not
-available yet.
+**Status:** pre-alpha. Projects can be created and validated; running tests against an
+agent is not available yet.
 
 - Example project: [`examples/quickstart/`](examples/quickstart/)
 - Architecture decisions: [`docs/adr/`](docs/adr/)
 - UI guidelines: [`docs/ui-guidelines.md`](docs/ui-guidelines.md)
 - Editor autocomplete for AgentTrust files: [`docs/guides/ide-autocomplete.md`](docs/guides/ide-autocomplete.md)
+
+## Create a project
+
+```bash
+uv run agenttrust init my-agent
+```
+
+`init` writes a small, valid example project (`agenttrust.yaml`, a suite, a policy set, a
+gate and `.env.example`) and makes it safe to commit:
+
+- `.gitignore` ignores the result store (`.agenttrust/`) and `.env` files; an existing
+  `.gitignore` keeps all its lines and only gets the missing rules.
+- `.pre-commit-config.yaml` runs the gitleaks secret scanner, pinned by commit SHA; run
+  `pre-commit install` once and commits that contain a key are rejected.
+- Editor schemas are generated in `.agenttrust-schemas/`, and each YAML file points to its
+  schema, so editors autocomplete fields out of the box.
+
+Existing example files are kept unless `--force` is given; `.env` is never created or read.
 
 ## Validate a project
 

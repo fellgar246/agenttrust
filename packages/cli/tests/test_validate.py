@@ -127,7 +127,7 @@ def test_missing_project_exits_2_and_explains_how_to_create_one(tmp_path: Path) 
     code, output = _validate("--project", str(tmp_path))
     assert code == 2
     assert f"error: no agenttrust.yaml found in {tmp_path} or any parent directory" in output
-    assert "hint: create agenttrust.yaml at the root of your project" in output
+    assert "hint: create a project with 'agenttrust init'" in output
 
 
 @pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="needs file permissions")

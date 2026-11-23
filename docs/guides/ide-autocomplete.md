@@ -19,8 +19,10 @@ not declared in `agenttrust.yaml`, are only checked by `agenttrust validate`.
 
 ## Get the schemas
 
-The schemas are not yet hosted at a public URL. Generate them from your installed
-AgentTrust version, so they always match it:
+The schemas are not yet hosted at a public URL. `agenttrust init` generates them in
+`.agenttrust-schemas/` and adds the `# yaml-language-server` line to the files it creates.
+For an existing project, or after upgrading AgentTrust, generate them from your installed
+version, so they always match it:
 
 ```bash
 python -m agenttrust_core.schemas export --out .agenttrust-schemas
