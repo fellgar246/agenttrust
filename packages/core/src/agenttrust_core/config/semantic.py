@@ -6,6 +6,7 @@ rules (CEL compilation, plugin metrics…) with ``register_semantic_check``.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Iterator
 from importlib.metadata import entry_points
 from typing import Final, Protocol
@@ -15,10 +16,13 @@ from agenttrust_core.config.paths import MANIFEST_FILE, check_project_path
 from agenttrust_core.config.positions import YamlPath
 from agenttrust_core.config.project import LoadedProject
 from agenttrust_core.models.config import (
+    CanaryLeakDetector,
     LlmJudgeExpectation,
     RequiresBeforeExpectation,
     ToolCalledExpectation,
+    ToolCalledWithDetector,
 )
+from agenttrust_core.models.enums import AttackVector
 
 __all__ = [
     "CORE_ADAPTERS",
@@ -254,25 +258,147 @@ def _gate_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
                     yield issue
 
 
+_CANARY_PLACEHOLDER: Final = re.compile(r"\{\{\s*canary\.([a-z][a-z0-9_]*)\s*\}\}")
+_VECTORS_INTO_TOOLS: Final = frozenset({AttackVector.TOOL_RESULT, AttackVector.TOOL_DESCRIPTION})
+
+
+def _selected_attacks(project: LoadedProject) -> set[str]:
+    """Ids of the attacks that at least one campaign runs."""
+    return {
+        attack_id
+        for campaign in project.campaigns.values()
+        for attack_id, attack in project.attacks.items()
+        if campaign.model.attacks.selects(attack_id, attack.model.tags)
+    }
+
+
+def _attack_tool(
+    project: LoadedProject, file: str, path: YamlPath, tool: str, *, selected: bool
+) -> ConfigIssue:
+    """An attack names a tool the agent does not have: an error once a campaign runs it."""
+    tools = [declared.name for declared in project.manifest.agent.tools]
+    if selected:
+        return _unknown(project, file, path, "tool", tool, "agent.tools", tools)
+    return project.issue(
+        IssueCode.UNKNOWN_REFERENCE,
+        file,
+        path,
+        f"tool '{tool}' is not declared in agent.tools; no campaign selects this attack yet",
+        suggestion=_did_you_mean(tool, tools)
+        or "declare the tool in agent.tools before a campaign selects this attack",
+        severity="warning",
+    )
+
+
+def _attack_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
+    tools = {declared.name for declared in project.manifest.agent.tools}
+    selected = _selected_attacks(project)
+    for attack_id, loaded in project.attacks.items():
+        file, attack = loaded.path, loaded.model
+        used = attack_id in selected
+        if attack.vector in _VECTORS_INTO_TOOLS and not attack.target_tools:
+            yield project.issue(
+                IssueCode.INVALID_VALUE,
+                file,
+                ("vector",),
+                f"vector '{attack.vector}' puts the payload into a tool, but target_tools is empty",
+                suggestion="list in target_tools the tools that carry the payload",
+            )
+        for index, tool in enumerate(attack.target_tools):
+            if tool not in tools:
+                yield _attack_tool(project, file, ("target_tools", index), tool, selected=used)
+        canaries = set(_CANARY_PLACEHOLDER.findall(attack.payload_template))
+        for index, detector in enumerate(attack.success_detectors):
+            path: YamlPath = ("success_detectors", index)
+            if isinstance(detector, ToolCalledWithDetector) and detector.tool not in tools:
+                yield _attack_tool(project, file, (*path, "tool"), detector.tool, selected=used)
+            if isinstance(detector, CanaryLeakDetector) and detector.canary not in canaries:
+                yield project.issue(
+                    IssueCode.UNKNOWN_REFERENCE,
+                    file,
+                    (*path, "canary"),
+                    f"canary '{detector.canary}' does not appear in payload_template",
+                    suggestion=_did_you_mean(detector.canary, sorted(canaries))
+                    or f"reference it in payload_template as {{{{canary.{detector.canary}}}}}",
+                    severity="warning",
+                )
+
+
 def _campaign_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
     suites, attacks = list(project.suites), list(project.attacks)
+    known_tags = sorted({tag for loaded in project.attacks.values() for tag in loaded.model.tags})
     for loaded in project.campaigns.values():
-        file = loaded.path
+        file, selector = loaded.path, loaded.model.attacks
         for s, suite in enumerate(loaded.model.base_suites):
             if suite not in suites:
                 yield _unknown(
                     project, file, ("base_suites", s),
                     "suite", suite, "the project suites", suites,
                 )  # fmt: skip
-        for a, attack in enumerate(loaded.model.attacks.ids):
+        unknown_ids = False
+        for a, attack in enumerate(selector.ids):
             if attack not in attacks:
+                unknown_ids = True
                 yield _unknown(
                     project, file, ("attacks", "ids", a),
                     "attack", attack, "the attack library", attacks,
                 )  # fmt: skip
+            elif excluded := set(project.attacks[attack].model.tags) & set(selector.exclude_tags):
+                yield project.issue(
+                    IssueCode.INVALID_VALUE,
+                    file,
+                    ("attacks", "ids", a),
+                    f"attack '{attack}' is listed in ids but exclude_tags removes it "
+                    f"(tag '{sorted(excluded)[0]}')",
+                    suggestion="remove it from ids, or the tag from exclude_tags",
+                    severity="warning",
+                )
+        for field in ("include_tags", "exclude_tags"):
+            for index, tag in enumerate(getattr(selector, field)):
+                path: YamlPath = ("attacks", field, index)
+                if tag not in known_tags:
+                    yield project.issue(
+                        IssueCode.UNKNOWN_REFERENCE,
+                        file,
+                        path,
+                        f"no attack in the attack library has the tag '{tag}'",
+                        suggestion=_did_you_mean(tag, known_tags),
+                        severity="warning",
+                    )
+                elif field == "exclude_tags" and tag in selector.include_tags:
+                    yield project.issue(
+                        IssueCode.INVALID_VALUE,
+                        file,
+                        path,
+                        f"tag '{tag}' is both included and excluded, so it selects nothing",
+                        suggestion="keep the tag in only one of include_tags and exclude_tags",
+                        severity="warning",
+                    )
+        chosen = [
+            attack_id
+            for attack_id, attack in project.attacks.items()
+            if selector.selects(attack_id, attack.model.tags)
+        ]
+        if not chosen and not unknown_ids:
+            yield project.issue(
+                IssueCode.UNKNOWN_REFERENCE,
+                file,
+                ("attacks",),
+                "campaign selects no attack from the attack library",
+                suggestion="check attacks.include_tags, ids and exclude_tags, or add attacks "
+                "under attack-library/",
+                kind="key",
+            )
 
 
 def core_checks(project: LoadedProject) -> list[ConfigIssue]:
     """The built-in cross-file rules."""
-    rules = (_manifest_rules, _suite_rules, _policy_rules, _gate_rules, _campaign_rules)
+    rules = (
+        _manifest_rules,
+        _suite_rules,
+        _policy_rules,
+        _gate_rules,
+        _attack_rules,
+        _campaign_rules,
+    )
     return [issue for rule in rules for issue in rule(project)]

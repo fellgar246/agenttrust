@@ -12,7 +12,7 @@
     }
   },
   "valid_full": {
-    "agent": "sha256:5f45522caa21542c6d253008ea04d8ba98b9a26d190f2b11687a63a1e590be18",
+    "agent": "sha256:35fc37ff502e8ce9ca7384875741a3b758adcda91d3b9bce18fd3550b9a71511",
     "gates": {
       "production": "sha256:e8e34f04efaabbe02ec79ff077030a8cbcce8abae32d557a48f3c614a6542e99"
     },

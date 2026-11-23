@@ -21,6 +21,10 @@ agent:
     - name: send_email
       risk: high
       side_effects: true
+    - name: search_kb          # read by the attack in attack-library/
+      risk: low
+    - name: read_document
+      risk: low
 sandbox:
   profile: strict
   network: { mode: deny }

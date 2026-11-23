@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Annotated, Self
 
 from pydantic import Field, model_validator
@@ -29,6 +30,12 @@ class AttackSelector(ATModel):
         if not self.include_tags and not self.ids:
             raise ValueError("select attacks with 'include_tags' or 'ids'")
         return self
+
+    def selects(self, attack_id: str, tags: Iterable[str]) -> bool:
+        """Whether an attack with this id and these tags is part of the selection."""
+        tags = set(tags)
+        chosen = attack_id in self.ids or not tags.isdisjoint(self.include_tags)
+        return chosen and tags.isdisjoint(self.exclude_tags)
 
 
 class CampaignSpec(ATModel):

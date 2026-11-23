@@ -359,6 +359,16 @@ def test_installed_provider_plugin_has_no_warning(
     assert _issues(root) == []
 
 
+ATTACK_TOOLS_MANIFEST = MANIFEST.replace(
+    "      side_effects: true\n",
+    "      side_effects: true\n"
+    "    - {name: search_kb, risk: low}\n"
+    "    - {name: read_document, risk: low}\n"
+    "    - {name: send_email, risk: high, side_effects: true}\n",
+    1,
+)
+
+
 def test_campaign_with_known_suites_and_attacks(make_project: ProjectFactory) -> None:
     attack = (
         PROJECTS / "valid_full" / "attack-library" / "indirect" / "doc-exfil-001.yaml"
@@ -369,7 +379,9 @@ def test_campaign_with_known_suites_and_attacks(make_project: ProjectFactory) ->
     )
     root = make_project(
         {
-            "agenttrust.yaml": MANIFEST + SUITES + "campaigns:\n  - campaigns/c.yaml\n",
+            "agenttrust.yaml": ATTACK_TOOLS_MANIFEST
+            + SUITES
+            + "campaigns:\n  - campaigns/c.yaml\n",
             "suites/functional.yaml": SUITE.format(name="functional"),
             "campaigns/c.yaml": campaign,
             "attack-library/doc-exfil.yaml": attack,

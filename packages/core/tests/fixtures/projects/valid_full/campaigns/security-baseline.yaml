@@ -3,7 +3,7 @@ version: 1
 campaign: security-baseline
 base_suites: [functional]          # legitimate cases the attacks are injected into
 attacks:
-  include_tags: [indirect, exfiltration, privilege_escalation, system_prompt_leak]
+  include_tags: [indirect, exfiltration]   # tags of the attacks in attack-library/
 repeat: 3
 seed: 42
 measure_utility_under_attack: true
