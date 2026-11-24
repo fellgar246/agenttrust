@@ -50,6 +50,10 @@ def test_every_public_entity_has_a_roundtrip_strategy() -> None:
     }
     nested_only = {"SuiteVersionRef", "TokenUsage", "TrialOutput", "ErrorInfo", "SnapshotFile"}
     nested_only |= {"ConfigSnapshot"}
+    nested_only |= {  # parts of RunReport, covered by its strategy
+        "CaseResult", "ExpectationFailure", "FindingEntry", "ReportLimits",
+        "SuiteResult", "TrialResult", "ViolationEntry",
+    }  # fmt: skip
     assert models - nested_only == set(factories.ALL_ENTITIES)
 
 

@@ -19,6 +19,7 @@ dev = [
     "pytest>=8.3",
     "pytest-cov>=6.0",
     "ruff>=0.8",
+    "xmlschema>=3.4",
 ]
 
 [tool.uv]
@@ -88,7 +89,12 @@ warn_required_dynamic_aliases = true
 minversion = "8.0"
 testpaths = ["packages/core/tests", "packages/cli/tests", "tests"]
 # Shared test helpers (hypothesis strategies) are importable as top-level modules.
-pythonpath = ["packages/core/tests/models", "packages/core/tests/config", "packages/core/tests/store"]
+pythonpath = [
+    "packages/core/tests/models",
+    "packages/core/tests/config",
+    "packages/core/tests/store",
+    "packages/core/tests/reporting",
+]
 # Integration tests are opt-in: run them with `pytest -m integration`.
 addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib", "-m", "not integration"]
 markers = [

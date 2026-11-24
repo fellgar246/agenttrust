@@ -15,7 +15,12 @@ from agenttrust_core.config import LoadOptions, load_project_or_raise
 from agenttrust_core.config.project import LoadedProject
 from agenttrust_core.errors import SandboxUnavailableError
 from agenttrust_core.harness import plan_run, run_env
-from agenttrust_core.harness.pipeline import HARNESS_EVALUATOR_ID, HarnessComponents, TrialRunner
+from agenttrust_core.harness.pipeline import (
+    EXPECTATION_SCORE_PREFIX,
+    HARNESS_EVALUATOR_ID,
+    HarnessComponents,
+    TrialRunner,
+)
 from agenttrust_core.harness.planning import PlannedTrial, RunPlan
 from agenttrust_core.harness.ports import (
     BaseTrialHook,
@@ -261,6 +266,21 @@ def test_trace_and_record_are_stored(
     assert trial_fields.output is not None
     assert trial_fields.output.text == "Done."
     assert trial_fields.latency_ms == 25
+
+
+def test_failed_expectations_are_stored_as_scores(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    class Failing:
+        def evaluate(self, *args: object) -> EvalOutcome:
+            failure = FailedExpectation(index=2, type="tool_called", reason=f"saw {SECRET}")
+            return EvalOutcome(failed_expectations=(failure,))
+
+    record = _runner(project, store, FakeSandboxBackend(GOOD), evaluator=Failing()).run(trial)
+    (score,) = [s for s in record.scores if s.name.startswith(EXPECTATION_SCORE_PREFIX)]
+    assert (score.name, score.passed, score.value) == ("expectation.2.tool_called", False, 0.0)
+    assert score.rationale == "saw [REDACTED]"
+    assert record.trial.status is TrialStatus.FAILED
 
 
 def test_operational_scores(

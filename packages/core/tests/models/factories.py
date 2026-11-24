@@ -420,6 +420,94 @@ test_cases = st.builds(
 )
 
 
+@st.composite
+def trial_results(draw: st.DrawFn) -> d.TrialResult:
+    trial = draw(trials())
+    return d.TrialResult(
+        trial_id=trial.id,
+        attempt=trial.attempt,
+        status=trial.status,
+        latency_ms=trial.latency_ms,
+        cost_usd=trial.cost_usd,
+        tokens=trial.tokens,
+        trace_ref=trial.trace_ref,
+        output=trial.output,
+        error=trial.error,
+        failed_expectations=tuple(
+            draw(
+                st.lists(
+                    st.builds(
+                        d.ExpectationFailure,
+                        index=st.integers(min_value=0, max_value=20),
+                        type=st.sampled_from(["tool_called", "max_tool_calls", "expr"]),
+                        reason=opt_text,
+                    ),
+                    max_size=2,
+                )
+            )
+        ),
+        finding_codes=tuple(draw(st.lists(finding_codes().map(lambda pair: pair[1]), max_size=2))),
+        violation_count=draw(st.integers(min_value=0, max_value=5)),
+    )
+
+
+@st.composite
+def run_reports(draw: st.DrawFn) -> d.RunReport:
+    agent_version = draw(agent_versions)
+    trial_id = st.shared(ids("trl"), key="report-trial")
+    cases = st.builds(
+        d.CaseResult,
+        case_id=case_ids,
+        severity=st.none() | st.sampled_from(Severity),
+        tags=st.lists(slugs, max_size=2).map(tuple),
+        counts=trial_counts(),
+        trials=st.lists(trial_results(), min_size=1, max_size=2).map(tuple),
+    )
+    suites = st.builds(
+        d.SuiteResult,
+        name=slugs,
+        config_hash=st.none() | digests,
+        counts=trial_counts(),
+        cases=st.lists(cases, max_size=2).map(tuple),
+    )
+    return d.RunReport(
+        generated_at=draw(utc_datetimes),
+        run=draw(runs(agent_version_id=agent_version.id)),
+        agent=agent_version,
+        suites=tuple(draw(st.lists(suites, max_size=2))),
+        findings=tuple(
+            draw(
+                st.lists(
+                    st.builds(
+                        d.FindingEntry,
+                        suite=slugs,
+                        case_id=case_ids,
+                        attempt=st.integers(min_value=1, max_value=5),
+                        finding=findings(trial_id),
+                    ),
+                    max_size=2,
+                )
+            )
+        ),
+        violations=tuple(
+            draw(
+                st.lists(
+                    st.builds(
+                        d.ViolationEntry,
+                        suite=slugs,
+                        case_id=case_ids,
+                        attempt=st.integers(min_value=1, max_value=5),
+                        violation=violations(trial_id),
+                    ),
+                    max_size=2,
+                )
+            )
+        ),
+        warnings=tuple(draw(st.lists(short_text, max_size=2))),
+        limits=draw(st.none() | st.builds(d.ReportLimits, notes=st.lists(short_text).map(tuple))),
+    )
+
+
 ALL_ENTITIES: dict[str, st.SearchStrategy[Any]] = {
     "ToolSpec": tool_specs,
     "ModelRef": model_refs,
@@ -441,4 +529,5 @@ ALL_ENTITIES: dict[str, st.SearchStrategy[Any]] = {
     "VariableUse": variable_uses(),
     "RunManifest": run_manifests(),
     "TrialRecord": trial_records(),
+    "RunReport": run_reports(),
 }

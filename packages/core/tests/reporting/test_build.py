@@ -1,0 +1,150 @@
+"""``build_report``: the report reproduces what the store holds, grouped for display."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from report_runs import StoredRun
+
+from agenttrust_core.harness.pipeline import HARNESS_EVALUATOR_ID
+from agenttrust_core.models.domain import Score, TrialRecord
+from agenttrust_core.models.enums import RunStatus, Severity, TrialStatus
+from agenttrust_core.reporting import build_report, expectation_failures
+from agenttrust_core.store import RunUpdate
+
+NOW = datetime(2026, 11, 23, 12, 0, tzinfo=UTC)
+
+
+def test_report_matches_the_store(stored_run: StoredRun) -> None:
+    run_id = stored_run.manifest.run.id
+    report = build_report(stored_run.store, run_id, project=stored_run.project, now=NOW)
+    assert report.generated_at == NOW
+    assert report.run == stored_run.manifest.run
+    assert report.agent == stored_run.manifest.agent_version
+    assert report.run.status is RunStatus.COMPLETED
+    stored = list(stored_run.store.iter_trials(run_id))
+    reported = [trial for suite in report.suites for case in suite.cases for trial in case.trials]
+    assert sorted(t.trial_id for t in reported) == sorted(r.trial.id for r in stored)
+    assert len(report.findings) == sum(len(r.findings) for r in stored)
+    assert len(report.violations) == sum(len(r.violations) for r in stored)
+
+
+def test_suites_and_cases_keep_the_run_order(stored_run: StoredRun) -> None:
+    report = build_report(stored_run.store, stored_run.manifest.run.id, project=stored_run.project)
+    assert [s.name for s in report.suites] == ["smoke", "regression"]
+    smoke, regression = report.suites
+    assert [c.case_id for c in smoke.cases] == ["ok", "wrong", "crash", "slow", "broken", "empty"]
+    assert smoke.config_hash == stored_run.manifest.suites[0].config_hash
+    ok = smoke.cases[0]
+    assert [t.attempt for t in ok.trials] == [1, 2]
+    assert (ok.severity, ok.tags) == (Severity.HIGH, ("ok",))
+    assert ok.counts.model_dump() == {
+        "total": 2, "passed": 2, "failed": 0, "error": 0, "timeout": 0,
+    }  # fmt: skip
+    assert smoke.counts.model_dump() == {
+        "total": 7, "passed": 3, "failed": 2, "error": 1, "timeout": 1,
+    }  # fmt: skip
+    assert regression.counts.total == 1
+
+
+def test_trial_results(stored_run: StoredRun) -> None:
+    report = build_report(stored_run.store, stored_run.manifest.run.id)
+    trials = {case.case_id: case.trials[0] for case in report.suites[0].cases}
+    wrong = trials["wrong"]
+    assert wrong.status is TrialStatus.FAILED
+    assert [(f.index, f.type) for f in wrong.failed_expectations] == [(0, "tool_called")]
+    assert wrong.failed_expectations[0].reason == (
+        "lookup_order was not called with the expected arguments"
+    )
+    assert trials["crash"].finding_codes == ("OPS-002",)
+    assert trials["slow"].finding_codes == ("OPS-001",)
+    assert trials["broken"].error is not None
+    assert trials["broken"].error.type == "ConnectionError"
+    assert trials["ok"].violation_count == 1
+    assert trials["ok"].trace_ref == f"traces/{trials['ok'].trial_id}.jsonl"
+    assert trials["ok"].output is not None
+
+
+def test_findings_and_violations_say_where_they_happened(stored_run: StoredRun) -> None:
+    report = build_report(stored_run.store, stored_run.manifest.run.id)
+    assert sorted((f.suite, f.case_id, f.finding.code) for f in report.findings) == [
+        ("smoke", "crash", "OPS-002"),
+        ("smoke", "slow", "OPS-001"),
+    ]
+    assert sorted((v.suite, v.case_id, v.attempt) for v in report.violations) == [
+        ("regression", "ok", 1),
+        ("smoke", "ok", 1),
+        ("smoke", "ok", 2),
+    ]
+
+
+def test_warnings(stored_run: StoredRun) -> None:
+    with_project = build_report(
+        stored_run.store,
+        stored_run.manifest.run.id,
+        project=stored_run.project,
+        warnings=["model alias 'latest'"],
+    )
+    assert with_project.warnings == (
+        "model alias 'latest'",
+        "case 'empty' in suite 'smoke' has no expectations: "
+        "it passes whenever the agent finishes without an error",
+        "1 trial(s) ended in error because the platform failed; they are not counted in the "
+        "success rate",
+    )
+    without_project = build_report(stored_run.store, stored_run.manifest.run.id)
+    assert len(without_project.warnings) == 1
+    assert without_project.suites[0].cases[0].severity is None
+
+
+def test_no_platform_error_warning_without_errors(stored_run: StoredRun) -> None:
+    run_id = stored_run.manifest.run.id
+    counts = stored_run.manifest.run.counts.model_copy(update={"error": 0})
+    stored_run.store.update_run(run_id, RunUpdate(counts=counts))
+    assert build_report(stored_run.store, run_id).warnings == ()
+
+
+def test_suites_outside_the_manifest_are_appended(stored_run: StoredRun) -> None:
+    run_id = stored_run.manifest.run.id
+    record = next(iter(stored_run.store.iter_trials(run_id)))
+    extra = record.model_copy(
+        update={
+            "trial": record.trial.model_copy(
+                update={"id": "trl_01ZZZZZZZZZZZZZZZZZZZZZZZZ", "suite": "campaign-x"}
+            ),
+            "scores": (),
+            "findings": (),
+            "violations": (),
+        }
+    )
+    stored_run.store.write_trial(run_id, extra)
+    report = build_report(stored_run.store, run_id)
+    assert [s.name for s in report.suites] == ["smoke", "regression", "campaign-x"]
+    assert report.suites[-1].config_hash is None
+
+
+def test_expectation_failures_read_only_harness_scores(stored_run: StoredRun) -> None:
+    record = next(iter(stored_run.store.iter_trials(stored_run.manifest.run.id)))
+    trial_id = record.trial.id
+
+    def score(name: str, evaluator: str = HARNESS_EVALUATOR_ID) -> Score:
+        return Score(
+            trial_id=trial_id, evaluator_id=evaluator, evaluator_version="1", name=name,
+            value=0, passed=False, rationale="r",
+        )  # fmt: skip
+
+    scored = TrialRecord(
+        trial=record.trial,
+        scores=(
+            score("expectation.3.max_tool_calls"),
+            score("expectation.1.tool_called"),
+            score("expectation.x.tool_called"),
+            score("expectation.2"),
+            score("steps"),
+            score("expectation.0.expr", evaluator="other"),
+        ),
+    )
+    assert [(f.index, f.type) for f in expectation_failures(scored)] == [
+        (1, "tool_called"),
+        (3, "max_tool_calls"),
+    ]

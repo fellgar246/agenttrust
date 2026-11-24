@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import json
 import mimetypes
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Final
 
@@ -31,6 +31,7 @@ from agenttrust_core.errors import InvalidObjectKeyError
 from agenttrust_core.harness.planning import PlannedTrial, invocation_for, setup_for
 from agenttrust_core.harness.ports import (
     EvalContext,
+    FailedExpectation,
     PolicyChecker,
     SandboxBackend,
     SandboxSession,
@@ -55,6 +56,7 @@ from agenttrust_core.redaction import Redactor
 from agenttrust_core.store.base import ResultStore
 
 __all__ = [
+    "EXPECTATION_SCORE_PREFIX",
     "HARNESS_EVALUATOR_ID",
     "MAX_TRACE_BYTES",
     "HarnessComponents",
@@ -65,6 +67,9 @@ _log = get_logger("harness")
 
 HARNESS_EVALUATOR_ID: Final = "agenttrust.harness"
 """``evaluator_id`` of the findings and scores the harness itself produces."""
+
+EXPECTATION_SCORE_PREFIX: Final = "expectation."
+"""Harness scores named ``expectation.<index>.<type>`` record a failed expectation."""
 
 MAX_TRACE_BYTES: Final = 50 * 1024 * 1024
 """Spans of one trial beyond this size are dropped, and a truncation span says so."""
@@ -201,6 +206,7 @@ class TrialRunner:
                 "evaluator", evaluator.evaluate, trial.case, trajectory, result, ctx
             )
             scores.extend(outcome.scores)
+            scores.extend(self._expectation_scores(trial, outcome.failed_expectations))
             findings.extend(outcome.findings)
             violations = self._stage(
                 "policies", self._components.policies.check, trajectory, trial.case, ctx
@@ -285,6 +291,23 @@ class TrialRunner:
             severity=Severity.MEDIUM,
             evidence=evidence,
             evaluator_id=HARNESS_EVALUATOR_ID,
+        )
+
+    def _expectation_scores(
+        self, trial: PlannedTrial, failures: Sequence[FailedExpectation]
+    ) -> tuple[Score, ...]:
+        """Failed expectations, stored as harness scores so reports can list them."""
+        return tuple(
+            Score(
+                trial_id=trial.trial_id,
+                evaluator_id=HARNESS_EVALUATOR_ID,
+                evaluator_version=__version__,
+                name=f"{EXPECTATION_SCORE_PREFIX}{failure.index}.{failure.type}",
+                value=0.0,
+                passed=False,
+                rationale=self._redact(failure.reason),
+            )
+            for failure in failures
         )
 
     @staticmethod

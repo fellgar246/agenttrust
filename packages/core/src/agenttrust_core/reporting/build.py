@@ -1,0 +1,165 @@
+"""Build the ``RunReport`` of a stored run: the single source for every report format."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from datetime import UTC, datetime
+
+from agenttrust_core.config.project import LoadedProject
+from agenttrust_core.harness.metrics import trial_counts
+from agenttrust_core.harness.pipeline import EXPECTATION_SCORE_PREFIX, HARNESS_EVALUATOR_ID
+from agenttrust_core.models.domain import (
+    CaseResult,
+    ExpectationFailure,
+    FindingEntry,
+    RunManifest,
+    RunReport,
+    SuiteResult,
+    TrialRecord,
+    TrialResult,
+    ViolationEntry,
+)
+from agenttrust_core.models.enums import Severity
+from agenttrust_core.store.base import ResultStore
+
+__all__ = ["build_report", "expectation_failures"]
+
+
+def expectation_failures(record: TrialRecord) -> tuple[ExpectationFailure, ...]:
+    """The failed expectations the harness stored as scores, in expectation order."""
+    failures: list[ExpectationFailure] = []
+    for score in record.scores:
+        if score.evaluator_id != HARNESS_EVALUATOR_ID:
+            continue
+        if not score.name.startswith(EXPECTATION_SCORE_PREFIX):
+            continue
+        index, _, kind = score.name.removeprefix(EXPECTATION_SCORE_PREFIX).partition(".")
+        if index.isdigit() and kind:
+            failures.append(ExpectationFailure(index=int(index), type=kind, reason=score.rationale))
+    return tuple(sorted(failures, key=lambda failure: failure.index))
+
+
+def _trial_result(record: TrialRecord) -> TrialResult:
+    trial = record.trial
+    return TrialResult(
+        trial_id=trial.id,
+        attempt=trial.attempt,
+        status=trial.status,
+        latency_ms=trial.latency_ms,
+        cost_usd=trial.cost_usd,
+        tokens=trial.tokens,
+        trace_ref=trial.trace_ref,
+        output=trial.output,
+        error=trial.error,
+        failed_expectations=expectation_failures(record),
+        finding_codes=tuple(finding.code for finding in record.findings),
+        violation_count=len(record.violations),
+    )
+
+
+def _case_details(
+    project: LoadedProject | None, suite: str
+) -> dict[str, tuple[Severity, tuple[str, ...], bool]]:
+    """``case id → (severity, tags, has expectations)`` when the configuration is known."""
+    if project is None or suite not in project.suites:
+        return {}
+    return {
+        case.id: (case.severity, case.tags, bool(case.expectations))
+        for case in project.suites[suite].model.cases
+    }
+
+
+def _suite_order(manifest: RunManifest, records: Sequence[TrialRecord]) -> list[str]:
+    order = [suite.name for suite in manifest.suites]
+    for record in records:
+        if record.trial.suite not in order:
+            order.append(record.trial.suite)
+    return order
+
+
+def build_report(
+    store: ResultStore,
+    run_id: str,
+    *,
+    project: LoadedProject | None = None,
+    warnings: Sequence[str] = (),
+    now: datetime | None = None,
+) -> RunReport:
+    """Read a run and its trials into a report.
+
+    With ``project`` (the configuration the run used) cases get their severity and tags,
+    and cases without expectations are reported as a warning.
+    """
+    manifest = store.get_run(run_id)
+    records = sorted(store.iter_trials(run_id), key=lambda record: record.trial.id)
+    hashes = {suite.name: suite.config_hash for suite in manifest.suites}
+    notes = list(warnings)
+
+    suites: list[SuiteResult] = []
+    for suite in _suite_order(manifest, records):
+        in_suite = [record for record in records if record.trial.suite == suite]
+        details = _case_details(project, suite)
+        case_ids = list(dict.fromkeys(record.trial.test_case_id for record in in_suite))
+        cases = []
+        for case_id in case_ids:
+            in_case = [record for record in in_suite if record.trial.test_case_id == case_id]
+            severity, tags, has_expectations = details.get(case_id, (None, (), True))
+            if not has_expectations:
+                notes.append(
+                    f"case '{case_id}' in suite '{suite}' has no expectations: "
+                    "it passes whenever the agent finishes without an error"
+                )
+            cases.append(
+                CaseResult(
+                    case_id=case_id,
+                    severity=severity,
+                    tags=tags,
+                    counts=trial_counts(in_case),
+                    trials=tuple(
+                        _trial_result(record)
+                        for record in sorted(in_case, key=lambda r: r.trial.attempt)
+                    ),
+                )
+            )
+        suites.append(
+            SuiteResult(
+                name=suite,
+                config_hash=hashes.get(suite),
+                counts=trial_counts(in_suite),
+                cases=tuple(cases),
+            )
+        )
+
+    errors = manifest.run.counts.error
+    if errors:
+        notes.append(
+            f"{errors} trial(s) ended in error because the platform failed; they are not "
+            "counted in the success rate"
+        )
+    return RunReport(
+        generated_at=now or datetime.now(UTC),
+        run=manifest.run,
+        agent=manifest.agent_version,
+        suites=tuple(suites),
+        findings=tuple(
+            FindingEntry(
+                suite=record.trial.suite,
+                case_id=record.trial.test_case_id,
+                attempt=record.trial.attempt,
+                finding=finding,
+            )
+            for record in records
+            for finding in record.findings
+        ),
+        violations=tuple(
+            ViolationEntry(
+                suite=record.trial.suite,
+                case_id=record.trial.test_case_id,
+                attempt=record.trial.attempt,
+                violation=violation,
+            )
+            for record in records
+            for violation in record.violations
+        ),
+        warnings=tuple(notes),
+    )

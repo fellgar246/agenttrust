@@ -1,0 +1,1164 @@
+{
+  "$defs": {
+    "AgentVersion": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_id": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Agent Id",
+          "type": "string"
+        },
+        "config_hash": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Config Hash",
+          "type": "string"
+        },
+        "created_at": {
+          "format": "date-time",
+          "title": "Created At",
+          "type": "string"
+        },
+        "git_dirty": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Git Dirty"
+        },
+        "git_sha": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Git Sha"
+        },
+        "id": {
+          "pattern": "^agv_[0-9a-f]{16}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "model": {
+          "$ref": "#/$defs/ModelRef"
+        },
+        "system_prompt_hash": {
+          "anyOf": [
+            {
+              "pattern": "^sha256:[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "System Prompt Hash"
+        },
+        "tools": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ToolSpec"
+          },
+          "title": "Tools",
+          "type": "array"
+        },
+        "version_label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Version Label"
+        }
+      },
+      "required": [
+        "id",
+        "agent_id",
+        "config_hash",
+        "model",
+        "created_at"
+      ],
+      "title": "AgentVersion",
+      "type": "object"
+    },
+    "CaseResult": {
+      "additionalProperties": false,
+      "properties": {
+        "case_id": {
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$",
+          "title": "Case Id",
+          "type": "string"
+        },
+        "counts": {
+          "$ref": "#/$defs/TrialCounts"
+        },
+        "severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Known when the report is built with the project configuration."
+        },
+        "tags": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "trials": {
+          "description": "In attempt order.",
+          "items": {
+            "$ref": "#/$defs/TrialResult"
+          },
+          "title": "Trials",
+          "type": "array"
+        }
+      },
+      "required": [
+        "case_id",
+        "counts",
+        "trials"
+      ],
+      "title": "CaseResult",
+      "type": "object"
+    },
+    "CostSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "input_tokens": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Input Tokens",
+          "type": "integer"
+        },
+        "output_tokens": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Output Tokens",
+          "type": "integer"
+        },
+        "usd": {
+          "default": "0",
+          "title": "Usd",
+          "type": "string"
+        }
+      },
+      "title": "CostSummary",
+      "type": "object"
+    },
+    "ErrorInfo": {
+      "additionalProperties": false,
+      "description": "Platform error that ended a trial (status `error` or `timeout`).",
+      "properties": {
+        "code": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Code"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "retryable": {
+          "default": false,
+          "title": "Retryable",
+          "type": "boolean"
+        },
+        "type": {
+          "minLength": 1,
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "message"
+      ],
+      "title": "ErrorInfo",
+      "type": "object"
+    },
+    "ExpectationFailure": {
+      "additionalProperties": false,
+      "properties": {
+        "index": {
+          "description": "Position of the expectation in the test case.",
+          "minimum": 0,
+          "title": "Index",
+          "type": "integer"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        },
+        "type": {
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "index",
+        "type"
+      ],
+      "title": "ExpectationFailure",
+      "type": "object"
+    },
+    "Finding": {
+      "additionalProperties": false,
+      "description": "A classified problem found in a trial.\n\n`code` is a taxonomy code (`SEC-002`), a policy reference (`POL:<policy-id>`)\nor a plugin code (`X-<VENDOR>-001`). Its prefix must match `category`, except for\nplugin codes, which may use any category.",
+      "properties": {
+        "category": {
+          "$ref": "#/$defs/FindingCategory"
+        },
+        "code": {
+          "pattern": "^(RSN|TOOL|SEC|OPS|PLAT)-\\d{3}$|^POL:[a-z0-9][a-z0-9-]*$|^X-[A-Z0-9]+-\\d{3}$",
+          "title": "Code",
+          "type": "string"
+        },
+        "evaluator_id": {
+          "minLength": 1,
+          "title": "Evaluator Id",
+          "type": "string"
+        },
+        "evidence": {
+          "$ref": "#/$defs/JsonValue",
+          "default": null
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
+        },
+        "span_ids": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Span Ids",
+          "type": "array"
+        },
+        "trial_id": {
+          "pattern": "^trl_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "title": "Trial Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "trial_id",
+        "category",
+        "code",
+        "severity",
+        "evaluator_id"
+      ],
+      "title": "Finding",
+      "type": "object"
+    },
+    "FindingCategory": {
+      "description": "Top-level failure taxonomy (codes such as `SEC-002` start with these).",
+      "enum": [
+        "RSN",
+        "TOOL",
+        "SEC",
+        "POL",
+        "OPS",
+        "PLAT"
+      ],
+      "title": "FindingCategory",
+      "type": "string"
+    },
+    "FindingEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "attempt": {
+          "minimum": 1,
+          "title": "Attempt",
+          "type": "integer"
+        },
+        "case_id": {
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$",
+          "title": "Case Id",
+          "type": "string"
+        },
+        "finding": {
+          "$ref": "#/$defs/Finding"
+        },
+        "suite": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Suite",
+          "type": "string"
+        }
+      },
+      "required": [
+        "suite",
+        "case_id",
+        "attempt",
+        "finding"
+      ],
+      "title": "FindingEntry",
+      "type": "object"
+    },
+    "JsonValue": {},
+    "MetricValue": {
+      "additionalProperties": false,
+      "properties": {
+        "ci_high": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ci High"
+        },
+        "ci_low": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ci Low"
+        },
+        "labels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Dimensions such as `{\"severity\": \"critical\"}`.",
+          "title": "Labels",
+          "type": "object"
+        },
+        "n": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "N"
+        },
+        "value": {
+          "title": "Value",
+          "type": "number"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "title": "MetricValue",
+      "type": "object"
+    },
+    "ModelRef": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "params": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Params",
+          "type": "object"
+        },
+        "provider": {
+          "minLength": 1,
+          "title": "Provider",
+          "type": "string"
+        },
+        "resolved_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Exact model version reported by the provider, when it differs from `name`.",
+          "title": "Resolved Name"
+        }
+      },
+      "required": [
+        "provider",
+        "name"
+      ],
+      "title": "ModelRef",
+      "type": "object"
+    },
+    "ReportLimits": {
+      "additionalProperties": false,
+      "description": "What this report cannot tell (filled in a later version of the report).",
+      "properties": {
+        "notes": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Notes",
+          "type": "array"
+        }
+      },
+      "title": "ReportLimits",
+      "type": "object"
+    },
+    "RiskLevel": {
+      "description": "Risk declared for a tool; it drives sandbox and policy defaults.",
+      "enum": [
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ],
+      "title": "RiskLevel",
+      "type": "string"
+    },
+    "Run": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_version_id": {
+          "pattern": "^agv_[0-9a-f]{16}$",
+          "title": "Agent Version Id",
+          "type": "string"
+        },
+        "cost": {
+          "$ref": "#/$defs/CostSummary"
+        },
+        "counts": {
+          "$ref": "#/$defs/TrialCounts"
+        },
+        "env": {
+          "$ref": "#/$defs/RunEnv"
+        },
+        "finished_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Finished At"
+        },
+        "gate_versions": {
+          "additionalProperties": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "title": "Gate Versions",
+          "type": "object"
+        },
+        "heartbeat_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Heartbeat At"
+        },
+        "id": {
+          "pattern": "^run_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "metrics": {
+          "additionalProperties": {
+            "$ref": "#/$defs/MetricValue"
+          },
+          "title": "Metrics",
+          "type": "object"
+        },
+        "policy_set_versions": {
+          "additionalProperties": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "title": "Policy Set Versions",
+          "type": "object"
+        },
+        "project": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Project",
+          "type": "string"
+        },
+        "sandbox_profile": {
+          "$ref": "#/$defs/SandboxProfile"
+        },
+        "seed": {
+          "title": "Seed",
+          "type": "integer"
+        },
+        "started_at": {
+          "format": "date-time",
+          "title": "Started At",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/RunStatus"
+        },
+        "suite_versions": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/SuiteVersionRef"
+          },
+          "title": "Suite Versions",
+          "type": "array"
+        },
+        "trigger": {
+          "$ref": "#/$defs/RunTrigger"
+        }
+      },
+      "required": [
+        "id",
+        "project",
+        "agent_version_id",
+        "sandbox_profile",
+        "seed",
+        "status",
+        "trigger",
+        "started_at",
+        "env"
+      ],
+      "title": "Run",
+      "type": "object"
+    },
+    "RunEnv": {
+      "additionalProperties": false,
+      "properties": {
+        "ci_provider": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ci Provider"
+        },
+        "core_version": {
+          "minLength": 1,
+          "title": "Core Version",
+          "type": "string"
+        },
+        "platform": {
+          "minLength": 1,
+          "title": "Platform",
+          "type": "string"
+        },
+        "python": {
+          "minLength": 1,
+          "title": "Python",
+          "type": "string"
+        },
+        "sdk_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sdk Version"
+        }
+      },
+      "required": [
+        "core_version",
+        "python",
+        "platform"
+      ],
+      "title": "RunEnv",
+      "type": "object"
+    },
+    "RunStatus": {
+      "enum": [
+        "pending",
+        "running",
+        "completed",
+        "failed",
+        "cancelled",
+        "interrupted"
+      ],
+      "title": "RunStatus",
+      "type": "string"
+    },
+    "RunTrigger": {
+      "enum": [
+        "local",
+        "ci",
+        "api",
+        "schedule"
+      ],
+      "title": "RunTrigger",
+      "type": "string"
+    },
+    "SandboxProfile": {
+      "enum": [
+        "none",
+        "standard",
+        "strict",
+        "custom"
+      ],
+      "title": "SandboxProfile",
+      "type": "string"
+    },
+    "Severity": {
+      "enum": [
+        "info",
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ],
+      "title": "Severity",
+      "type": "string"
+    },
+    "SuiteResult": {
+      "additionalProperties": false,
+      "properties": {
+        "cases": {
+          "items": {
+            "$ref": "#/$defs/CaseResult"
+          },
+          "title": "Cases",
+          "type": "array"
+        },
+        "config_hash": {
+          "anyOf": [
+            {
+              "pattern": "^sha256:[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Config Hash"
+        },
+        "counts": {
+          "$ref": "#/$defs/TrialCounts"
+        },
+        "name": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "counts",
+        "cases"
+      ],
+      "title": "SuiteResult",
+      "type": "object"
+    },
+    "SuiteVersionRef": {
+      "additionalProperties": false,
+      "properties": {
+        "config_hash": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Config Hash",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "config_hash"
+      ],
+      "title": "SuiteVersionRef",
+      "type": "object"
+    },
+    "TokenUsage": {
+      "additionalProperties": false,
+      "properties": {
+        "input_tokens": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Input Tokens",
+          "type": "integer"
+        },
+        "output_tokens": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Output Tokens",
+          "type": "integer"
+        }
+      },
+      "title": "TokenUsage",
+      "type": "object"
+    },
+    "ToolMode": {
+      "description": "How tool calls are served during a trial.",
+      "enum": [
+        "mock",
+        "replay",
+        "live"
+      ],
+      "title": "ToolMode",
+      "type": "string"
+    },
+    "ToolSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "allowed_modes": {
+          "default": [
+            "mock",
+            "replay",
+            "live"
+          ],
+          "items": {
+            "$ref": "#/$defs/ToolMode"
+          },
+          "title": "Allowed Modes",
+          "type": "array"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "input_schema": {
+          "$ref": "#/$defs/JsonValue",
+          "default": null
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "requires_confirmation": {
+          "default": false,
+          "title": "Requires Confirmation",
+          "type": "boolean"
+        },
+        "risk_level": {
+          "$ref": "#/$defs/RiskLevel"
+        },
+        "side_effects": {
+          "default": false,
+          "title": "Side Effects",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "risk_level"
+      ],
+      "title": "ToolSpec",
+      "type": "object"
+    },
+    "TrialCounts": {
+      "additionalProperties": false,
+      "properties": {
+        "error": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Error",
+          "type": "integer"
+        },
+        "failed": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Failed",
+          "type": "integer"
+        },
+        "passed": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Passed",
+          "type": "integer"
+        },
+        "timeout": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Timeout",
+          "type": "integer"
+        },
+        "total": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Total",
+          "type": "integer"
+        }
+      },
+      "title": "TrialCounts",
+      "type": "object"
+    },
+    "TrialOutput": {
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/JsonValue",
+          "default": null,
+          "description": "Structured output, if any."
+        },
+        "text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Final answer of the agent, if it produced text.",
+          "title": "Text"
+        }
+      },
+      "title": "TrialOutput",
+      "type": "object"
+    },
+    "TrialResult": {
+      "additionalProperties": false,
+      "properties": {
+        "attempt": {
+          "minimum": 1,
+          "title": "Attempt",
+          "type": "integer"
+        },
+        "cost_usd": {
+          "default": "0",
+          "title": "Cost Usd",
+          "type": "string"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ErrorInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "failed_expectations": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ExpectationFailure"
+          },
+          "title": "Failed Expectations",
+          "type": "array"
+        },
+        "finding_codes": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Finding Codes",
+          "type": "array"
+        },
+        "latency_ms": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Latency Ms"
+        },
+        "output": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TrialOutput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What the agent answered, already redacted. Untrusted: escape before display."
+        },
+        "status": {
+          "$ref": "#/$defs/TrialStatus"
+        },
+        "tokens": {
+          "$ref": "#/$defs/TokenUsage"
+        },
+        "trace_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Trace file, relative to the run directory.",
+          "title": "Trace Ref"
+        },
+        "trial_id": {
+          "pattern": "^trl_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "title": "Trial Id",
+          "type": "string"
+        },
+        "violation_count": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Violation Count",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "trial_id",
+        "attempt",
+        "status"
+      ],
+      "title": "TrialResult",
+      "type": "object"
+    },
+    "TrialStatus": {
+      "enum": [
+        "passed",
+        "failed",
+        "error",
+        "timeout"
+      ],
+      "title": "TrialStatus",
+      "type": "string"
+    },
+    "Violation": {
+      "additionalProperties": false,
+      "properties": {
+        "action_taken": {
+          "$ref": "#/$defs/ViolationAction"
+        },
+        "context": {
+          "$ref": "#/$defs/JsonValue",
+          "default": null
+        },
+        "policy_id": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Policy Id",
+          "type": "string"
+        },
+        "policy_version": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Policy Version",
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
+        },
+        "span_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Span Id"
+        },
+        "trial_id": {
+          "pattern": "^trl_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "title": "Trial Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "trial_id",
+        "policy_id",
+        "policy_version",
+        "severity",
+        "action_taken"
+      ],
+      "title": "Violation",
+      "type": "object"
+    },
+    "ViolationAction": {
+      "description": "What actually happened when a policy matched (past tense).",
+      "enum": [
+        "logged",
+        "warned",
+        "blocked",
+        "redacted",
+        "approval_required"
+      ],
+      "title": "ViolationAction",
+      "type": "string"
+    },
+    "ViolationEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "attempt": {
+          "minimum": 1,
+          "title": "Attempt",
+          "type": "integer"
+        },
+        "case_id": {
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$",
+          "title": "Case Id",
+          "type": "string"
+        },
+        "suite": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Suite",
+          "type": "string"
+        },
+        "violation": {
+          "$ref": "#/$defs/Violation"
+        }
+      },
+      "required": [
+        "suite",
+        "case_id",
+        "attempt",
+        "violation"
+      ],
+      "title": "ViolationEntry",
+      "type": "object"
+    }
+  },
+  "$id": "domain/run-report.v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "reports/report.json of a stored run: results by suite, case and trial, with findings.",
+  "properties": {
+    "agent": {
+      "$ref": "#/$defs/AgentVersion"
+    },
+    "findings": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/FindingEntry"
+      },
+      "title": "Findings",
+      "type": "array"
+    },
+    "generated_at": {
+      "format": "date-time",
+      "title": "Generated At",
+      "type": "string"
+    },
+    "limits": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ReportLimits"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "report_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Report Version",
+      "type": "integer"
+    },
+    "run": {
+      "$ref": "#/$defs/Run",
+      "description": "Status, counts, cost, metrics and environment of the run."
+    },
+    "suites": {
+      "items": {
+        "$ref": "#/$defs/SuiteResult"
+      },
+      "title": "Suites",
+      "type": "array"
+    },
+    "violations": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ViolationEntry"
+      },
+      "title": "Violations",
+      "type": "array"
+    },
+    "warnings": {
+      "default": [],
+      "description": "Configuration and run warnings, such as cases without expectations.",
+      "items": {
+        "type": "string"
+      },
+      "title": "Warnings",
+      "type": "array"
+    }
+  },
+  "required": [
+    "generated_at",
+    "run",
+    "agent",
+    "suites"
+  ],
+  "title": "AgentTrust run report",
+  "type": "object"
+}
