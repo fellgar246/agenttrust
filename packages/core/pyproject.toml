@@ -15,6 +15,7 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
+    "jinja2>=3.1",
     "pydantic>=2.9,<3",
     "python-ulid>=3.0",
     "rfc8785>=0.1.4",

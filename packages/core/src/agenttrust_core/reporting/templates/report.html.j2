@@ -1,0 +1,199 @@
+<!doctype html>
+{% macro icon(state) %}
+{% if state == "pass" %}<svg class="at-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>
+{% elif state == "fail" %}<svg class="at-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m15 9-6 6M9 9l6 6"/></svg>
+{% elif state == "warn" %}<svg class="at-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 4.2 2.6 17.5A2 2 0 0 0 4.3 20.5h15.4a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0z"/><path d="M12 9.5v4M12 17h.01"/></svg>
+{% elif state == "error" %}<svg class="at-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="17" height="7" rx="1.5"/><rect x="3.5" y="13" width="17" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01M14 14.5l2 2m0-2-2 2"/></svg>
+{% else %}<svg class="at-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.2a2.5 2.5 0 0 1 4.8 1c0 1.8-2.4 2.3-2.4 3.8M12 17h.01"/></svg>
+{% endif %}
+{% endmacro %}
+{% macro badge(state, label, size="") %}<span class="at-badge at-badge--{{ state }}{% if size %} at-badge--{{ size }}{% endif %}">{{ icon(state) }}{{ label }}</span>{% endmacro %}
+{% macro severity(name) %}<span class="at-sev at-sev--{{ name }}">{% if name == "critical" %}<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="1.5"/></svg>{% elif name == "high" %}<svg viewBox="0 0 16 16" aria-hidden="true"><polygon points="8,1 15,8 8,15 1,8"/></svg>{% elif name == "medium" %}<svg viewBox="0 0 16 16" aria-hidden="true"><polygon points="8,1.5 15,14.5 1,14.5"/></svg>{% elif name == "low" %}<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/></svg>{% else %}<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.75"/></svg>{% endif %}{{ name | capitalize }}</span>{% endmacro %}
+{% set report = view.report %}
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="{{ csp }}">
+<meta name="referrer" content="no-referrer">
+<title>AgentTrust report · run {{ report.run.id }}</title>
+<style>
+{{ css }}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="report">
+<nav class="report__nav" aria-label="Contents">
+  <span class="at-caption">Contents</span>
+  <ol>
+    <li><a href="#verdict">Verdict</a></li>
+    <li><a href="#metrics">Metrics</a></li>
+    <li><a href="#security">Security</a></li>
+    <li><a href="#cases">Cases</a></li>
+    <li><a href="#findings">Findings</a></li>
+    <li><a href="#traces">Traces</a></li>
+    <li><a href="#limits">Report limits</a></li>
+  </ol>
+</nav>
+<main class="report__main" id="main">
+
+<header id="verdict">
+  <div class="at-row">
+    <h1 class="title">{{ view.run_label }}</h1>
+    {{ badge(view.run_state, report.run.status.value, "") }}
+  </div>
+  <p class="body-lg">{{ view.verdict }}</p>
+  <p class="report__meta body-sm">
+    <span>Agent <span class="at-id" title="{{ report.agent.id }}">{{ report.agent.agent_id }} · {{ report.agent.id }}</span></span>
+    <span>Run <span class="at-id">{{ report.run.id }}</span></span>
+    <span>Started {{ view.started }}</span>
+    <span>Trigger {{ report.run.trigger.value }}</span>
+    <span>Seed <span class="at-id">{{ report.run.seed }}</span></span>
+    {% if report.agent.git_sha %}<span>Commit <span class="at-id">{{ report.agent.git_sha[:12] }}</span>{% if report.agent.git_dirty %} (uncommitted changes){% endif %}</span>{% endif %}
+  </p>
+  {% for warning in report.warnings %}
+  <div class="at-callout at-callout--warning" role="note">
+    {{ icon("warn") }}<span class="at-callout__title">{{ warning }}</span>
+  </div>
+  {% endfor %}
+</header>
+
+<section id="metrics" aria-labelledby="metrics-title">
+  <h2 id="metrics-title">Metrics</h2>
+  <div class="kpis">
+    {% for kpi in view.kpis %}
+    <div class="kpi{% if kpi.value is none %} at-metric--na{% endif %}">
+      <span class="at-metric__label">{{ kpi.label }}</span>
+      {% if kpi.value is none %}<div class="at-hatch" aria-hidden="true"></div><span class="muted">Not measured</span>{% else %}<span class="kpi__value">{{ kpi.value }}</span>{% endif %}
+      <span class="at-caption">{{ kpi.caption }}</span>
+    </div>
+    {% endfor %}
+  </div>
+  <div class="table-wrap">
+  <table class="at-table">
+    <caption class="at-caption">By suite. Trials that failed because of the platform are not counted.</caption>
+    <thead><tr><th scope="col">Suite</th><th scope="col" class="num">Task success</th><th scope="col" class="num">Trials counted</th><th scope="col" class="num">Platform errors</th><th scope="col" class="num">Latency p50</th><th scope="col" class="num">Latency p95</th><th scope="col" class="num">Cost per task</th><th scope="col" class="num">Tool calls per task</th></tr></thead>
+    <tbody>
+    {% for name, cells in view.suite_rows %}
+      <tr><th scope="row">{{ name }}</th>{% for cell in cells %}<td class="num">{{ cell }}</td>{% endfor %}</tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section id="security" aria-labelledby="security-title">
+  <h2 id="security-title">Security</h2>
+  {% if view.severity_counts %}
+  <p class="at-row">{% for name, count in view.severity_counts %}<span>{{ count }} {{ severity(name) }}</span>{% endfor %}</p>
+  {% else %}
+  <p>No findings in tested categories. See <a href="#limits">report limits</a> for what this run did not test.</p>
+  {% endif %}
+</section>
+
+<section id="cases" aria-labelledby="cases-title">
+  <h2 id="cases-title">Cases</h2>
+  <div class="table-wrap">
+  <table class="at-table">
+    <thead><tr><th scope="col">Suite</th><th scope="col">Case</th><th scope="col">Severity</th><th scope="col">Trials</th><th scope="col" class="num">Passed</th><th scope="col" class="num">Findings</th><th scope="col" class="num">Violations</th></tr></thead>
+    <tbody>
+    {% for row in view.cases %}
+      <tr{% if row.failed %} class="is-failed"{% endif %}>
+        <td>{{ row.suite }}</td>
+        <th scope="row"><span class="at-id">{{ row.case_id }}</span></th>
+        <td>{% if row.severity %}{{ severity(row.severity) }}{% else %}<span class="muted">Unknown</span>{% endif %}</td>
+        <td><span class="attempts">{% for attempt in row.attempts %}<a href="#trial-{{ attempt.trial_id }}" title="Attempt {{ attempt.attempt }}">{{ badge(attempt.state, attempt.label, "sm") }}</a>{% endfor %}</span></td>
+        <td class="num">{{ row.passed }}</td>
+        <td class="num">{{ row.findings }}</td>
+        <td class="num">{{ row.violations }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section id="findings" aria-labelledby="findings-title">
+  <h2 id="findings-title">Findings</h2>
+  {% if view.findings %}
+  <div class="table-wrap">
+  <table class="at-table">
+    <thead><tr><th scope="col">Code</th><th scope="col">Category</th><th scope="col">Severity</th><th scope="col">Where</th><th scope="col">Evidence</th></tr></thead>
+    <tbody>
+    {% for code, category, sev, where, anchor in view.findings %}
+      <tr><td><span class="at-id">{{ code }}</span></td><td>{{ category }}</td><td>{{ severity(sev) }}</td><td>{{ where }}</td><td><a href="#{{ anchor }}">Trial</a></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <p>No findings in this run.</p>
+  {% endif %}
+  <h3>Policy violations</h3>
+  {% if view.violations %}
+  <div class="table-wrap">
+  <table class="at-table">
+    <thead><tr><th scope="col">Policy</th><th scope="col">Severity</th><th scope="col">Action</th><th scope="col">Where</th><th scope="col">Evidence</th></tr></thead>
+    <tbody>
+    {% for policy, sev, action, where, anchor in view.violations %}
+      <tr><td><span class="at-id">{{ policy }}</span></td><td>{{ severity(sev) }}</td><td>{{ action }}</td><td>{{ where }}</td><td><a href="#{{ anchor }}">Trial</a></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <p>No policy violations in this run.</p>
+  {% endif %}
+</section>
+
+<section id="traces" aria-labelledby="traces-title">
+  <h2 id="traces-title">Traces</h2>
+  {% for trace in view.traces %}
+  <details class="trial" id="{{ trace.anchor }}"{% if trace.open %} open{% endif %}>
+    <summary>{{ badge(trace.state, trace.label, "sm") }}<span>{{ trace.title }}</span><span class="at-id muted">{{ trace.trial.trial_id }}</span></summary>
+    <div class="trial__body">
+      <dl class="body-sm">
+        <dt>Latency</dt><dd>{{ trace.trial.latency_ms if trace.trial.latency_ms is not none else "—" }} ms</dd>
+        <dt>Tokens</dt><dd>{{ trace.trial.tokens.input_tokens }} in · {{ trace.trial.tokens.output_tokens }} out</dd>
+        <dt>Cost</dt><dd>${{ "%.4f" | format(trace.trial.cost_usd | float) }}</dd>
+        {% if trace.trial.error %}<dt>Error</dt><dd><span class="at-code">{{ trace.trial.error.type }}</span> {{ trace.trial.error.message | agent_text }}</dd>{% endif %}
+        {% if trace.trial.finding_codes %}<dt>Findings</dt><dd>{% for code in trace.trial.finding_codes %}<span class="at-code">{{ code }}</span> {% endfor %}</dd>{% endif %}
+      </dl>
+      {% if trace.expectations %}
+      <div><h3>Failed expectations</h3><ul class="body-sm">{% for line in trace.expectations %}<li>{{ line | agent_text }}</li>{% endfor %}</ul></div>
+      {% endif %}
+      {% if trace.trial.output and trace.trial.output.text %}
+      <div><h3>Output</h3><pre class="at-payload">{{ trace.trial.output.text | agent_text }}</pre></div>
+      {% endif %}
+      {% if trace.steps is none %}
+      <p class="muted">No trace was recorded for this trial.</p>
+      {% else %}
+      <div class="table-wrap">
+      <table class="at-table">
+        <caption class="at-caption">Spans in start order{% if trace.trace_ref %} · full trace in <span class="at-code">{{ trace.trace_ref }}</span>{% endif %}</caption>
+        <thead><tr><th scope="col">Kind</th><th scope="col">Span</th><th scope="col">Tool</th><th scope="col">Arguments</th><th scope="col">Result or error</th></tr></thead>
+        <tbody>
+        {% for step in trace.steps %}
+          <tr id="{{ step.anchor }}"{% if step.error %} class="is-failed"{% endif %}><td>{{ step.kind }}</td><td class="wrap">{{ step.name | agent_text }}</td><td>{{ step.tool | agent_text }}</td><td><div class="cell-json">{{ step.args | json_cell }}</div></td><td><div class="cell-json">{% if step.error %}{{ step.error | json_cell }}{% else %}{{ step.result | json_cell }}{% endif %}</div></td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      </div>
+      {% if trace.hidden_steps %}<p class="at-caption">{{ trace.hidden_steps }} more span(s) are only in the trace file.</p>{% endif %}
+      {% endif %}
+    </div>
+  </details>
+  {% endfor %}
+</section>
+
+<section id="limits" aria-labelledby="limits-title">
+  <h2 id="limits-title">Limits of this report</h2>
+  <ul>{% for note in view.limits %}<li>{{ note }}</li>{% endfor %}</ul>
+</section>
+
+<footer class="at-caption">Generated by AgentTrust {{ view.version }} on {{ view.generated }}.</footer>
+</main>
+</div>
+</body>
+</html>

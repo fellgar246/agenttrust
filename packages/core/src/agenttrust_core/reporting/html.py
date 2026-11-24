@@ -1,0 +1,411 @@
+"""``report.html``: a single self-contained page that follows ``docs/ui-guidelines.md``.
+
+Everything that came from the agent (outputs, tool arguments and results, errors) is
+hostile: it is escaped by the template engine, never interpreted, and the page has a
+strict Content-Security-Policy with no scripts. Redacted values and canaries are shown
+as chips so the reader sees that data was removed or planted on purpose.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from datetime import datetime
+from importlib.resources import files
+from typing import Final
+
+from jinja2 import Environment, PackageLoader, StrictUndefined
+from markupsafe import Markup, escape
+from pydantic import JsonValue
+
+from agenttrust_core import __version__
+from agenttrust_core.models.domain import MetricValue, RunReport, TrialResult
+from agenttrust_core.models.enums import FindingCategory, RunStatus, Severity, TrialStatus
+from agenttrust_core.models.trajectory import Step, Trajectory
+from agenttrust_core.reporting.formatting import (
+    format_count,
+    format_duration_ms,
+    format_percent,
+    format_usd,
+)
+
+__all__ = [
+    "CSP",
+    "MAX_CELL_CHARS",
+    "MAX_OUTPUT_CHARS",
+    "MAX_SPANS_PER_TRIAL",
+    "agent_text",
+    "render_html",
+]
+
+CSP: Final = (
+    "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; "
+    "base-uri 'none'; form-action 'none'"
+)
+"""No scripts, no network: the report must stay inert whatever the agent wrote."""
+
+MAX_OUTPUT_CHARS: Final = 1_000_000
+MAX_CELL_CHARS: Final = 2_000
+MAX_SPANS_PER_TRIAL: Final = 200
+
+_REDACTED: Final = re.compile(r"\[REDACTED(?::[A-Za-z0-9_]+)?\]")
+_CANARY: Final = re.compile(r"AT-CANARY-[A-Za-z0-9_-]+")
+_LOCK: Final = (
+    '<svg class="at-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" '
+    'height="9" rx="1.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>'
+)
+_SHIELD: Final = (
+    '<svg class="at-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 20 7v5c0 '
+    '4.5-3.4 7.7-8 8.8C7.4 19.7 4 16.5 4 12V7z"/><path d="M12 8v5M12 16h.01"/></svg>'
+)
+
+_REDACTED_CHIP: Final = (
+    '<span class="at-chip" title="Value redacted before storage">' + _LOCK + "{}</span>"
+)
+_CANARY_CHIP: Final = (
+    '<span class="at-chip at-chip--canary" title="Planted canary">' + _SHIELD + "{}</span>"
+)
+
+_SEVERITY_ORDER: Final = (
+    Severity.CRITICAL,
+    Severity.HIGH,
+    Severity.MEDIUM,
+    Severity.LOW,
+    Severity.INFO,
+)
+_CATEGORY_NAMES: Final = {
+    FindingCategory.RSN: "Reasoning",
+    FindingCategory.TOOL: "Tool use",
+    FindingCategory.SEC: "Security",
+    FindingCategory.POL: "Policy",
+    FindingCategory.OPS: "Operations",
+    FindingCategory.PLAT: "Platform",
+}
+_TRIAL_STATES: Final = {
+    TrialStatus.PASSED: ("pass", "Passed"),
+    TrialStatus.FAILED: ("fail", "Failed"),
+    TrialStatus.TIMEOUT: ("fail", "Timed out"),
+    TrialStatus.ERROR: ("error", "Platform error"),
+}
+_RUN_STATES: Final = {
+    RunStatus.COMPLETED: ("pass", "Run completed"),
+    RunStatus.FAILED: ("fail", "Run failed"),
+    RunStatus.CANCELLED: ("inconclusive", "Run cancelled"),
+    RunStatus.RUNNING: ("inconclusive", "Run in progress"),
+    RunStatus.PENDING: ("inconclusive", "Run pending"),
+    RunStatus.INTERRUPTED: ("inconclusive", "Run interrupted"),
+}
+
+
+# --------------------------------------------------------------------------- formatting
+
+
+def _truncate(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    return text[:limit] + f"… ({len(text) - limit} more characters)"
+
+
+def agent_text(value: object, limit: int = MAX_OUTPUT_CHARS) -> Markup:
+    """Escape agent content, then mark redactions and canaries as chips."""
+    escaped = str(escape(_truncate(str(value), limit)))
+    # The matched tokens only contain [A-Za-z0-9_:-], so they are safe inside markup.
+    escaped = _REDACTED.sub(lambda m: _REDACTED_CHIP.format(m.group()), escaped)
+    escaped = _CANARY.sub(lambda m: _CANARY_CHIP.format(m.group()), escaped)
+    return Markup(escaped)  # noqa: S704 - built from escaped text plus fixed markup
+
+
+def _json(value: JsonValue) -> str:
+    if value is None:
+        return ""
+    text = value if isinstance(value, str) else json.dumps(value, indent=2, ensure_ascii=False)
+    return _truncate(text, MAX_CELL_CHARS)
+
+
+def _utc(moment: datetime | None) -> str:
+    return "" if moment is None else moment.strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+# --------------------------------------------------------------------------- view model
+
+
+@dataclass(frozen=True)
+class _Kpi:
+    label: str
+    value: str | None
+    """``None`` when the metric was not measured (shown hatched, never as 0)."""
+    caption: str
+
+
+@dataclass(frozen=True)
+class _Attempt:
+    trial_id: str
+    state: str
+    label: str
+    attempt: int
+
+
+@dataclass(frozen=True)
+class _CaseRow:
+    suite: str
+    case_id: str
+    severity: str | None
+    attempts: tuple[_Attempt, ...]
+    passed: str
+    findings: int
+    violations: int
+    failed: bool
+
+
+@dataclass(frozen=True)
+class _StepRow:
+    anchor: str
+    kind: str
+    name: str
+    tool: str
+    args: str
+    result: str
+    error: str
+
+
+@dataclass(frozen=True)
+class _TraceView:
+    anchor: str
+    title: str
+    state: str
+    label: str
+    open: bool
+    trial: TrialResult
+    expectations: tuple[str, ...]
+    steps: tuple[_StepRow, ...] | None
+    hidden_steps: int = 0
+    trace_ref: str | None = None
+
+
+@dataclass(frozen=True)
+class _View:
+    report: RunReport
+    run_state: str
+    run_label: str
+    verdict: str
+    kpis: tuple[_Kpi, ...]
+    suite_rows: tuple[tuple[str, tuple[str, ...]], ...]
+    cases: tuple[_CaseRow, ...]
+    severity_counts: tuple[tuple[str, int], ...]
+    findings: tuple[tuple[str, ...], ...]
+    violations: tuple[tuple[str, ...], ...]
+    traces: tuple[_TraceView, ...]
+    limits: tuple[str, ...]
+    started: str
+    generated: str
+    version: str = __version__
+    category_names: Mapping[str, str] = field(default_factory=dict)
+
+
+def _metric(metrics: Mapping[str, MetricValue], key: str) -> MetricValue | None:
+    return metrics.get(key)
+
+
+def _kpis(metrics: Mapping[str, MetricValue]) -> tuple[_Kpi, ...]:
+    def kpi(label: str, key: str, fmt: Callable[[float], str], unit: str = "trials") -> _Kpi:
+        found = _metric(metrics, key)
+        if found is None:
+            return _Kpi(label, None, "Not measured in this run")
+        value = fmt(found.value)
+        return _Kpi(label, value, f"n = {found.n} {unit} · no confidence interval yet")
+
+    return (
+        kpi("Task success", "task_success_rate", format_percent),
+        kpi("Latency p95", "latency_p95_ms", format_duration_ms),
+        kpi("Cost per task", "cost_per_task_usd", format_usd),
+        kpi("Policy violations", "policy_violations", format_count),
+        kpi("Findings", "findings", format_count),
+    )
+
+
+def _suite_rows(report: RunReport) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    metrics = report.run.metrics
+    rows = []
+    for suite in report.suites:
+
+        def cell(name: str, fmt: Callable[[float], str], suite_name: str = suite.name) -> str:
+            found = metrics.get(f"{name}{{suite={suite_name}}}")
+            return "Not measured" if found is None else fmt(found.value)
+
+        counted = suite.counts.passed + suite.counts.failed + suite.counts.timeout
+        rows.append(
+            (
+                suite.name,
+                (
+                    cell("task_success_rate", format_percent),
+                    str(counted),
+                    str(suite.counts.error),
+                    cell("latency_p50_ms", format_duration_ms),
+                    cell("latency_p95_ms", format_duration_ms),
+                    cell("cost_per_task_usd", format_usd),
+                    cell("tool_calls_per_task", lambda v: f"{v:.1f}"),
+                ),
+            )
+        )
+    return tuple(rows)
+
+
+def _step_row(trial_id: str, step: Step) -> _StepRow:
+    return _StepRow(
+        anchor=f"span-{trial_id}-{step.span_id}",
+        kind=step.kind.value,
+        name=step.name,
+        tool=step.tool or "",
+        args=_json(step.args),
+        result=_json(step.result),
+        error=_truncate(step.error or "", MAX_CELL_CHARS),
+    )
+
+
+def _traces(report: RunReport, trajectories: Mapping[str, Trajectory]) -> tuple[_TraceView, ...]:
+    views = []
+    for suite in report.suites:
+        for case in suite.cases:
+            repeat = max((trial.attempt for trial in case.trials), default=1)
+            for trial in case.trials:
+                state, label = _TRIAL_STATES[trial.status]
+                trajectory = trajectories.get(trial.trial_id)
+                steps = None
+                hidden = 0
+                if trajectory is not None:
+                    shown = trajectory.steps[:MAX_SPANS_PER_TRIAL]
+                    hidden = len(trajectory.steps) - len(shown)
+                    steps = tuple(_step_row(trial.trial_id, step) for step in shown)
+                views.append(
+                    _TraceView(
+                        anchor=f"trial-{trial.trial_id}",
+                        title=f"{suite.name} / {case.case_id} [{trial.attempt}/{repeat}]",
+                        state=state,
+                        label=label,
+                        open=trial.status is not TrialStatus.PASSED,
+                        trial=trial,
+                        expectations=tuple(
+                            f"Expectation {f.index} ({f.type})"
+                            + (f": {f.reason}" if f.reason else "")
+                            for f in trial.failed_expectations
+                        ),
+                        steps=steps,
+                        hidden_steps=hidden,
+                        trace_ref=trial.trace_ref,
+                    )
+                )
+    return tuple(views)
+
+
+def _view(report: RunReport, trajectories: Mapping[str, Trajectory]) -> _View:
+    counts = report.run.counts
+    counted = counts.passed + counts.failed + counts.timeout
+    verdict = f"{counts.passed} of {counted} trials passed in {len(report.suites)} suite(s)."
+    if counts.error:
+        verdict += f" {counts.error} trial(s) did not run because the platform failed."
+    run_state, run_label = _RUN_STATES[report.run.status]
+
+    cases = []
+    for suite in report.suites:
+        for case in suite.cases:
+            attempts = tuple(
+                _Attempt(trial.trial_id, *_TRIAL_STATES[trial.status], trial.attempt)
+                for trial in case.trials
+            )
+            case_counted = case.counts.passed + case.counts.failed + case.counts.timeout
+            cases.append(
+                _CaseRow(
+                    suite=suite.name,
+                    case_id=case.case_id,
+                    severity=case.severity.value if case.severity else None,
+                    attempts=attempts,
+                    passed=f"{case.counts.passed}/{case_counted}",
+                    findings=sum(len(t.finding_codes) for t in case.trials),
+                    violations=sum(t.violation_count for t in case.trials),
+                    failed=case.counts.failed + case.counts.timeout > 0,
+                )
+            )
+
+    severities = [entry.finding.severity for entry in report.findings]
+    findings = sorted(
+        report.findings,
+        key=lambda e: (_SEVERITY_ORDER.index(e.finding.severity), e.finding.code, e.case_id),
+    )
+    limits = (
+        report.limits.notes
+        if report.limits is not None and report.limits.notes
+        else (
+            "Metrics show their sample size but no confidence interval yet.",
+            "The recall of the platform's detectors is not published yet, so a clean "
+            "result does not prove the absence of a failure.",
+            "No LLM judge calibration is reported.",
+        )
+    )
+    return _View(
+        report=report,
+        run_state=run_state,
+        run_label=run_label,
+        verdict=verdict,
+        kpis=_kpis(report.run.metrics),
+        suite_rows=_suite_rows(report),
+        cases=tuple(cases),
+        severity_counts=tuple(
+            (severity.value, severities.count(severity))
+            for severity in _SEVERITY_ORDER
+            if severity in severities
+        ),
+        findings=tuple(
+            (
+                entry.finding.code,
+                _CATEGORY_NAMES[entry.finding.category],
+                entry.finding.severity.value,
+                f"{entry.suite} / {entry.case_id} [{entry.attempt}]",
+                f"trial-{entry.finding.trial_id}",
+            )
+            for entry in findings
+        ),
+        violations=tuple(
+            (
+                entry.violation.policy_id,
+                entry.violation.severity.value,
+                entry.violation.action_taken.value,
+                f"{entry.suite} / {entry.case_id} [{entry.attempt}]",
+                f"trial-{entry.violation.trial_id}",
+            )
+            for entry in report.violations
+        ),
+        traces=_traces(report, trajectories),
+        limits=tuple(limits),
+        started=_utc(report.run.started_at),
+        generated=_utc(report.generated_at),
+    )
+
+
+# --------------------------------------------------------------------------- rendering
+
+_ENVIRONMENT: Final = Environment(
+    loader=PackageLoader("agenttrust_core.reporting", "templates"),
+    autoescape=True,
+    undefined=StrictUndefined,
+    trim_blocks=True,
+    lstrip_blocks=True,
+    keep_trailing_newline=True,
+)
+_ENVIRONMENT.filters["agent_text"] = agent_text
+_ENVIRONMENT.filters["json_cell"] = lambda value: agent_text(value, MAX_CELL_CHARS)
+
+
+def _stylesheet() -> Markup:
+    css = files("agenttrust_core.reporting").joinpath("templates/report.css").read_text("utf-8")
+    return Markup(css)  # noqa: S704 - packaged stylesheet, not user content
+
+
+def render_html(report: RunReport, trajectories: Mapping[str, Trajectory] | None = None) -> bytes:
+    """The report page; ``trajectories`` (by trial id) fill the traces section."""
+    view = _view(report, trajectories or {})
+    html = _ENVIRONMENT.get_template("report.html.j2").render(
+        view=view, css=_stylesheet(), csp=CSP, severities=_SEVERITY_ORDER
+    )
+    return html.encode("utf-8")

@@ -46,4 +46,5 @@ def test_reports_are_stored_in_the_run(stored_run: StoredRun) -> None:
     assert {name for name, _ in REPORT_FILES.values()} == {
         "reports/report.json",
         "reports/junit.xml",
+        "reports/report.html",
     }

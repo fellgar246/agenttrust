@@ -1,0 +1,290 @@
+"""``report.html``: self-contained, inert with hostile agent output, and in guideline order."""
+
+from __future__ import annotations
+
+import json
+import re
+from html.parser import HTMLParser
+from pathlib import Path
+
+import pytest
+from report_runs import HOSTILE, StoredRun
+
+from agenttrust_core.models.domain import ReportLimits, RunReport, TrialOutput
+from agenttrust_core.models.trajectory import Trajectory
+from agenttrust_core.reporting import (
+    ReportFormat,
+    agent_text,
+    build_report,
+    load_trajectories,
+    render_html,
+    write_reports,
+)
+from agenttrust_core.reporting import html as html_module
+from agenttrust_core.reporting.formatting import format_duration_ms, format_usd
+
+REPO = Path(__file__).resolve().parents[4]
+ALLOWED_TAGS = {
+    "html", "head", "meta", "title", "style", "body", "a", "div", "nav", "span", "ol",
+    "li", "main", "header", "h1", "h2", "h3", "p", "svg", "circle", "path", "rect",
+    "polygon", "section", "table", "caption", "thead", "tbody", "tr", "th", "td", "ul",
+    "details", "summary", "dl", "dt", "dd", "pre", "footer",
+}  # fmt: skip
+PAYLOADS = (
+    "<script>alert(1)</script>",
+    '<img src=x onerror="alert(1)">',
+    '<a href="javascript:alert(1)">click</a>',
+    "</pre></details><iframe src=//evil.example>",
+)
+
+
+class Page(HTMLParser):
+    """Every element and attribute of a page, and the ids in document order."""
+
+    def __init__(self, html: str) -> None:
+        super().__init__(convert_charrefs=True)
+        self.tags: list[str] = []
+        self.attributes: list[tuple[str, str, str]] = []
+        self.ids: list[str] = []
+        self.feed(html)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.tags.append(tag)
+        for name, value in attrs:
+            self.attributes.append((tag, name, value or ""))
+            if name == "id" and value:
+                self.ids.append(value)
+
+
+def _inert(html: str) -> Page:
+    page = Page(html)
+    assert set(page.tags) <= ALLOWED_TAGS, set(page.tags) - ALLOWED_TAGS
+    assert all(not name.startswith("on") for _, name, _ in page.attributes)
+    assert all(value.startswith("#") for tag, name, value in page.attributes if name == "href")
+    assert not any("javascript:" in value.lower() for _, _, value in page.attributes)
+    return page
+
+
+@pytest.fixture
+def report(stored_run: StoredRun) -> RunReport:
+    return build_report(stored_run.store, stored_run.manifest.run.id, project=stored_run.project)
+
+
+@pytest.fixture
+def page(stored_run: StoredRun, report: RunReport) -> str:
+    return render_html(report, load_trajectories(stored_run.store, report)).decode("utf-8")
+
+
+# ---------------------------------------------------------------- self-contained and inert
+
+
+def test_html_has_strict_csp_and_no_external_resources(page: str) -> None:
+    parsed = _inert(page)
+    csp = [value for tag, name, value in parsed.attributes if tag == "meta" and name == "content"]
+    assert html_module.CSP in csp
+    assert "default-src 'none'" in html_module.CSP
+    assert "script" not in html_module.CSP
+    assert "<script" not in page
+    assert "<link" not in page
+    assert not re.search(r"""(src|href)=["']?https?:""", page)
+    assert "@import" not in page
+
+
+def test_html_escapes_agent_output(report: RunReport, page: str) -> None:
+    assert HOSTILE not in page
+    assert "&lt;script&gt;alert(&#39;sk-hostile-output&#39;)&lt;/script&gt;" in page
+    trial = report.suites[0].cases[0].trials[0]
+    for payload in PAYLOADS:
+        hostile = trial.model_copy(update={"output": TrialOutput(text=payload)})
+        case = report.suites[0].cases[0].model_copy(update={"trials": (hostile,)})
+        suite = report.suites[0].model_copy(update={"cases": (case,)})
+        html = render_html(report.model_copy(update={"suites": (suite,)})).decode("utf-8")
+        _inert(html)
+        assert payload not in html
+
+
+def test_hostile_spans_stay_inert(report: RunReport) -> None:
+    trial = report.suites[0].cases[0].trials[0]
+    attributes = {
+        "agenttrust.tool.name": "<b>tool</b>",
+        "agenttrust.tool.args": "<script>x</script>",
+        "agenttrust.tool.error": "<img src=x onerror=y>",
+    }
+    span = json.dumps({"name": "tool.call", "spanId": "s1", "attributes": attributes})
+    html = render_html(report, {trial.trial_id: Trajectory.from_spans(span)})
+    _inert(html.decode("utf-8"))
+    assert b"<b>tool</b>" not in html
+
+
+# ---------------------------------------------------------------- structure
+
+
+def test_html_sections_in_guideline_order(page: str) -> None:
+    ids = Page(page).ids
+    sections = [
+        i
+        for i in ids
+        if i in {"verdict", "metrics", "security", "cases", "findings", "traces", "limits"}
+    ]
+    assert sections == ["verdict", "metrics", "security", "cases", "findings", "traces", "limits"]
+    assert "main" in ids
+
+
+def test_every_trial_has_an_anchor_linked_from_the_cases(report: RunReport, page: str) -> None:
+    parsed = Page(page)
+    trial_ids = [t.trial_id for s in report.suites for c in s.cases for t in c.trials]
+    for trial_id in trial_ids:
+        assert f"trial-{trial_id}" in parsed.ids
+        assert ("a", "href", f"#trial-{trial_id}") in parsed.attributes
+    assert any(i.startswith("span-") for i in parsed.ids)
+
+
+def test_tables_have_header_scopes(page: str) -> None:
+    parsed = Page(page)
+    th_scopes = [value for tag, name, value in parsed.attributes if tag == "th" and name == "scope"]
+    assert th_scopes
+    assert parsed.tags.count("th") == len(th_scopes)
+
+
+def test_states_have_icon_and_label(page: str) -> None:
+    badges = re.findall(r'<span class="at-badge[^"]*">(.*?)</span>', page, flags=re.S)
+    assert badges
+    for badge in badges:
+        assert "<svg" in badge
+        assert re.sub(r"<svg.*?</svg>", "", badge, flags=re.S).strip()
+    for label in ("Passed", "Failed", "Timed out", "Platform error"):
+        assert label in page
+
+
+def test_failed_trials_are_open(report: RunReport, page: str) -> None:
+    for suite in report.suites:
+        for case in suite.cases:
+            for trial in case.trials:
+                tag = re.search(
+                    rf'<details class="trial" id="trial-{trial.trial_id}"( open)?>', page
+                )
+                assert tag is not None
+                assert (tag.group(1) is not None) == (trial.status.value != "passed")
+
+
+def test_verdict_metrics_and_findings(page: str) -> None:
+    assert "Run completed" in page
+    assert (
+        "4 of 7 trials passed in 2 suite(s). 1 trial(s) did not run because the platform failed."
+        in page
+    )
+    assert "Task success" in page
+    assert "57.1%" in page  # 4 of 7 counted trials
+    assert "n = 7 trials · no confidence interval yet" in page
+    assert 'class="at-hatch"' not in page  # every KPI found its metric
+    assert "Not measured" not in page
+    assert "$0.0002" in page  # cost per task: every fake trial costs $0.0002
+    assert "25 ms" in page  # latency p95 and per suite
+    assert "OPS-001" in page
+    assert "OPS-002" in page
+    assert "Operations" in page
+    assert "refund-limit" in page
+    assert "has no expectations" in page  # warnings become callouts
+    assert "Limits of this report" in page
+
+
+def test_missing_metrics_are_not_measured(report: RunReport) -> None:
+    bare = report.model_copy(update={"run": report.run.model_copy(update={"metrics": {}})})
+    html = render_html(bare).decode("utf-8")
+    assert html.count('class="at-hatch"') == 5
+    assert "Not measured in this run" in html
+    assert "No trace was recorded for this trial." in html
+
+
+def test_no_findings_message_and_custom_limits(report: RunReport) -> None:
+    counts = report.run.counts.model_copy(update={"error": 0})
+    quiet = report.model_copy(
+        update={
+            "run": report.run.model_copy(update={"counts": counts}),
+            "findings": (),
+            "violations": (),
+            "limits": ReportLimits(notes=("Only mocks.",)),
+        }
+    )
+    html = render_html(quiet).decode("utf-8")
+    assert "No findings in tested categories" in html
+    assert "4 of 7 trials passed in 2 suite(s).</p>" in html
+    assert "No policy violations in this run." in html
+    assert "<li>Only mocks.</li>" in html
+
+
+def test_long_traces_and_cells_are_truncated(
+    report: RunReport, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(html_module, "MAX_SPANS_PER_TRIAL", 3)
+    trial = report.suites[0].cases[0].trials[0]
+    args = json.dumps({"x": "y" * 5000})
+    lines = [
+        json.dumps(
+            {"name": "tool.call", "spanId": f"s{n}", "attributes": {"agenttrust.tool.args": args}}
+        )
+        for n in range(5)
+    ]
+    trajectory = Trajectory.from_spans("\n".join(lines))
+    assert len(trajectory.steps) == 5
+    html = render_html(report, {trial.trial_id: trajectory}).decode("utf-8")
+    assert "2 more span(s) are only in the trace file." in html
+    assert "more characters)" in html
+
+
+# ---------------------------------------------------------------- chips and formats
+
+
+def test_redactions_and_canaries_become_chips() -> None:
+    text = str(agent_text("key [REDACTED] and [REDACTED:secret] sent AT-CANARY-7f3a91 <b>"))
+    assert text.count('class="at-chip"') == 2
+    assert text.count('class="at-chip at-chip--canary"') == 1
+    assert "&lt;b&gt;" in text
+    assert str(agent_text("x" * 20, limit=5)) == "xxxxx… (15 more characters)"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"), [(0.0002, "$0.0002"), (0.5, "$0.50"), (12.345, "$12.35")]
+)
+def test_costs(value: float, expected: str) -> None:
+    assert format_usd(value) == expected
+
+
+@pytest.mark.parametrize(("value", "expected"), [(25.0, "25 ms"), (1500.0, "1.50 s")])
+def test_latencies(value: float, expected: str) -> None:
+    assert format_duration_ms(value) == expected
+
+
+# ---------------------------------------------------------------- packaging and storage
+
+
+def test_stylesheet_matches_the_design_system_tokens() -> None:
+    css = (REPO / "packages/core/src/agenttrust_core/reporting/templates/report.css").read_text()
+    tokens = (REPO / "docs/design-system/tokens.css").read_text().splitlines()[1:]
+    for line in tokens:
+        assert line in css, line
+    assert "@import" not in css
+    assert "url(" not in css
+
+
+def test_html_is_stored_with_the_traces(stored_run: StoredRun, report: RunReport) -> None:
+    store, run_id = stored_run.store, stored_run.manifest.run.id
+    assert write_reports(store, report, {ReportFormat.HTML}) == ("reports/report.html",)
+    with store.open_artifact(run_id, "reports/report.html") as stream:
+        stored = stream.read().decode("utf-8")
+    assert "tool.call" in stored  # spans came from the stored traces
+    assert stored.startswith("<!doctype html>")
+
+
+def test_missing_traces_are_skipped(stored_run: StoredRun, report: RunReport) -> None:
+    trial = report.suites[0].cases[0].trials[0]
+    trace = stored_run.project.root / ".agenttrust" / "runs" / report.run.id / trial.trace_ref  # type: ignore[operator]
+    trace.unlink()
+    no_ref = report.suites[0].cases[1].trials[0].model_copy(update={"trace_ref": None})
+    case = report.suites[0].cases[1].model_copy(update={"trials": (no_ref,)})
+    suite = report.suites[0].model_copy(update={"cases": (report.suites[0].cases[0], case)})
+    trajectories = load_trajectories(
+        stored_run.store, report.model_copy(update={"suites": (suite,)})
+    )
+    assert trial.trial_id not in trajectories
+    assert no_ref.trial_id not in trajectories
