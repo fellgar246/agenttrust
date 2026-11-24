@@ -2,8 +2,9 @@
 
 > AI Agent Evaluation, Security & Governance Platform — test, attack, evaluate and gate AI agents **before** they reach production.
 
-**Status:** pre-alpha. Projects can be created and validated; running tests against an
-agent is not available yet.
+**Status:** pre-alpha. Projects can be created and validated. The `run` and `report`
+commands are in place, but running an agent needs a sandbox backend, which is not
+available yet: until then `agenttrust run` stops and says so.
 
 - Example project: [`examples/quickstart/`](examples/quickstart/)
 - Architecture decisions: [`docs/adr/`](docs/adr/)
@@ -60,6 +61,47 @@ examples/quickstart/agenttrust.yaml:31:1: error[CFG-003] unknown field 'sandbx' 
   like credentials) are kept in memory only: they never reach results, logs or messages.
   A literal key written in `agenttrust.yaml` is reported as warning `CFG-W04`.
 - Without `--project`, the manifest is searched from the current directory upwards.
+
+## Run the suites and read the report
+
+```bash
+uv run agenttrust run --project examples/quickstart
+```
+
+`run` executes every case of every suite (each `repeat` times) in the sandbox, stores the
+run in the result store (`.agenttrust/`, or `$AGENTTRUST_HOME`) and writes three reports
+in `.agenttrust/runs/<run_id>/reports/`: `report.html`, `report.json` (JSON Schema:
+[`schemas/domain/run-report.v1.schema.json`](schemas/domain/run-report.v1.schema.json))
+and `junit.xml` for CI test reporters. It ends with a summary and the path of the HTML
+report:
+
+```
+Run completed: 6 of 6 trials passed
+  functional: 6/6 passed, p95 latency 25 ms
+Findings: 0, policy violations: 0
+Report: .agenttrust/runs/run_.../reports/report.html
+```
+
+- Exit code `0` when every trial passed; `1` when a trial failed or timed out, or the run
+  failed or was stopped; `2` when the run cannot start (configuration errors, filters
+  that select nothing, a sandbox that is missing or not allowed); `130` or `143` when
+  interrupted with Ctrl-C or `SIGTERM`.
+- Ctrl-C stops starting new trials and lets the running ones finish (press it again to
+  stop now); the run is stored as `cancelled` and still gets its reports.
+- `--suite`, `--case`, `--tag` (repeatable) and `--min-severity` select cases;
+  `--concurrency` (default 4) and `--seed` (to repeat a run's trial seeds) control the
+  execution; `--report json,junit` writes only those formats.
+- The `none` sandbox profile runs the agent on your machine without isolation: it needs
+  `--unsafe-local` and is refused in CI.
+- `logs/run.log` in the run directory records the progress of the run, with secrets
+  redacted like everywhere else.
+
+`agenttrust report` shows a stored run again, or exports it:
+
+```bash
+uv run agenttrust report latest
+uv run agenttrust report <run_id> --format junit --output junit.xml
+```
 
 ## Development
 

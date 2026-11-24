@@ -73,6 +73,64 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "init.next.env": "  cp .env.example .env       # then set your values; git ignores .env",
         "init.next.precommit": "  pre-commit install         # block commits that contain secrets",
         "init.next.validate": "  agenttrust validate",
+        # run
+        "run.help": (
+            "Run the test suites of the project against the agent in the sandbox, store the "
+            "results in the result store and write the reports. Exit code 0 when every trial "
+            "passed, 1 when a trial failed or timed out or the run failed or was stopped, 2 "
+            "when the run cannot start, 130 or 143 when interrupted (Ctrl-C or SIGTERM)."
+        ),
+        "option.suite": "Run only this suite (repeatable).",
+        "option.case": "Run only this case: its id, or suite/id (repeatable).",
+        "option.tag": "Run only cases with this tag (repeatable).",
+        "option.min_severity": "Run only cases of this severity or higher.",
+        "option.concurrency": "Trials that run at the same time.",
+        "option.seed": "Seed of the run, to repeat a previous run's trial seeds.",
+        "option.report": "Report formats to write, comma separated: html, json, junit.",
+        "option.unsafe_local": (
+            "Allow the 'none' sandbox profile, which runs the agent on this machine without "
+            "isolation. Refused when CI=true."
+        ),
+        "run.bad_report": "unknown report format '{value}'; use html, json or junit",
+        "run.unsafe_local": (
+            "the agent runs on this machine without isolation (--unsafe-local): it can read "
+            "your files and use your network"
+        ),
+        "run.unsafe_local.note": "the agent ran without isolation (--unsafe-local)",
+        "run.config_errors": "the configuration has errors; fix them and run again",
+        "run.component_missing": "{component} not available: module '{module}' is not installed",
+        "run.component_missing.hint": (
+            "  hint: install the AgentTrust package that provides it, then run again"
+        ),
+        "run.cannot_start": "the run cannot start: {reason}",
+        "run.hint.InvalidFilterError": (
+            "  hint: use the 'suite:' names and case 'id:' values of the suite files"
+        ),
+        "run.hint.EmptyPlanError": "  hint: relax --suite, --case, --tag or --min-severity",
+        "run.hint.UnsafeProfileError": (
+            "  hint: use a sandbox profile with isolation, or --unsafe-local outside CI"
+        ),
+        "run.hint.SandboxUnavailableError": (
+            "  hint: check that the sandbox backend (for example Docker) is running"
+        ),
+        "run.stopping": (
+            "stopping: no new trials start; waiting for the running ones to finish "
+            "(press Ctrl-C again to stop now)"
+        ),
+        # report
+        "report.help": (
+            "Show the report of a stored run, or write it as JSON, JUnit or HTML. Exit code 0 "
+            "when the report is shown, 2 when the run cannot be found or read."
+        ),
+        "report.run": "Run id, or 'latest' for the most recent run.",
+        "report.format": "Output format: text (summary), json, junit or html.",
+        "report.output": "Write the report to this file instead of the terminal.",
+        "report.no_runs": "no runs yet in {path}",
+        "report.no_runs.hint": "  hint: start one with 'agenttrust run'",
+        "report.not_found": "run '{run_id}' not found in {path}",
+        "report.not_found.hint": "  hint: 'agenttrust report latest' shows the most recent run",
+        "report.corrupt": "run '{run_id}' cannot be read: {reason}",
+        "report.written": "Report: {path}",
         # run summary
         "run.summary.completed": "Run completed",
         "run.summary.failed": "Run failed",

@@ -1,0 +1,284 @@
+"""``agenttrust run``: execute the suites, store the run and write its reports."""
+
+from __future__ import annotations
+
+import signal
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from types import FrameType
+from typing import Annotated, Final
+
+import typer
+from rich.console import Console
+from rich.text import Text
+
+from agenttrust_cli.components import ComponentUnavailableError, load_components
+from agenttrust_cli.logs import capture_log
+from agenttrust_cli.messages import CATALOG, text
+from agenttrust_cli.output import EXIT_ERRORS, EXIT_OK, display_path, fail, make_console
+from agenttrust_cli.projects import open_project, print_issues, resolve_mode
+from agenttrust_cli.summary import render_summary
+from agenttrust_core.config import ValidateReport
+from agenttrust_core.config.project import LoadedProject
+from agenttrust_core.errors import HarnessError
+from agenttrust_core.harness import (
+    CaseFilter,
+    HarnessComponents,
+    RunOptions,
+    RunPlan,
+    execute_run,
+)
+from agenttrust_core.harness.environment import ci_provider
+from agenttrust_core.logging import get_logger
+from agenttrust_core.models.domain import RunManifest, TrialRecord
+from agenttrust_core.models.enums import RunStatus, RunTrigger, SandboxProfile, Severity
+from agenttrust_core.reporting import REPORT_FILES, ReportFormat, build_report, write_reports
+from agenttrust_core.store import ResultStore, open_local_store
+from agenttrust_core.store.layout import artifact_key, store_root
+
+__all__ = ["RUN_LOG", "SignalStop", "parse_formats", "run"]
+
+RUN_LOG: Final = "logs/run.log"
+_DEFAULT_REPORTS: Final = "html,json,junit"
+_HANDLED_SIGNALS: Final = (signal.SIGINT, signal.SIGTERM)
+
+log = get_logger("cli.run")
+
+
+def parse_formats(value: str) -> frozenset[ReportFormat]:
+    """``html,json`` → the report formats; an unknown name is a usage error."""
+    formats: set[ReportFormat] = set()
+    for item in value.split(","):
+        name = item.strip().lower()
+        try:
+            formats.add(ReportFormat(name))
+        except ValueError:
+            raise typer.BadParameter(text("run.bad_report", value=name)) from None
+    return frozenset(formats)
+
+
+class SignalStop:
+    """Signal handler: the first Ctrl-C or SIGTERM stops new trials, a second Ctrl-C now."""
+
+    def __init__(self, stop: threading.Event, console: Console) -> None:
+        self.stop = stop
+        self.console = console
+        self.received: int | None = None
+
+    def __call__(self, signum: int, frame: FrameType | None) -> None:
+        if self.received is not None and signum == signal.SIGINT:
+            raise KeyboardInterrupt
+        if self.received is None:
+            self.received = signum
+            self.console.print(Text(text("run.stopping"), style="yellow"))
+        self.stop.set()
+
+    @property
+    def exit_code(self) -> int | None:
+        """``128 + signal``, the shell convention, once a signal was received."""
+        return None if self.received is None else 128 + self.received
+
+
+@contextmanager
+def _handle_signals(handler: SignalStop) -> Iterator[None]:
+    previous = {signum: signal.signal(signum, handler) for signum in _HANDLED_SIGNALS}
+    try:
+        yield
+    finally:
+        for signum, old in previous.items():
+            signal.signal(signum, old)
+
+
+class _RunLog:
+    """Writes the progress of the run to the log (and remembers the run id)."""
+
+    def __init__(self) -> None:
+        self.run_id: str | None = None
+
+    def run_started(self, plan: RunPlan) -> None:
+        self.run_id = plan.run_id
+        log.info(
+            "run %s started: %d trial(s), seed %d, agent %s",
+            plan.run_id,
+            len(plan.trials),
+            plan.seed,
+            plan.agent_version.id,
+        )
+
+    def trial_finished(self, record: TrialRecord) -> None:
+        trial = record.trial
+        error = f" ({trial.error.type})" if trial.error is not None else ""
+        log.info(
+            "trial %s %s/%s attempt %d: %s%s in %s ms",
+            trial.id,
+            trial.suite,
+            trial.test_case_id,
+            trial.attempt,
+            trial.status.value,
+            error,
+            trial.latency_ms if trial.latency_ms is not None else "-",
+        )
+
+    def run_finished(self, manifest: RunManifest) -> None:
+        counts = manifest.run.counts
+        log.info(
+            "run %s %s: %d passed, %d failed, %d timeout, %d error",
+            manifest.run.id,
+            manifest.run.status.value,
+            counts.passed,
+            counts.failed,
+            counts.timeout,
+            counts.error,
+        )
+
+
+def _exit_code(manifest: RunManifest | None, signals: SignalStop) -> int:
+    if signals.exit_code is not None or manifest is None:
+        return signals.exit_code or EXIT_ERRORS
+    run = manifest.run
+    passed = run.status is RunStatus.COMPLETED and run.counts.passed == run.counts.total
+    return EXIT_OK if passed else EXIT_ERRORS
+
+
+def _unwritable(errors: Console, error: OSError, root: Path) -> typer.Exit:
+    path = error.filename or store_root(root)
+    return fail(errors, text("error.unwritable", path=path, reason=error.strerror))
+
+
+def _load_components(loaded: LoadedProject, errors: Console) -> HarnessComponents:
+    try:
+        return load_components(loaded)
+    except ComponentUnavailableError as error:
+        component = error.component
+        raise fail(
+            errors,
+            text("run.component_missing", component=component.name, module=component.module),
+            text("run.component_missing.hint"),
+        ) from None
+
+
+def _execute(
+    loaded: LoadedProject,
+    store: ResultStore,
+    components: HarnessComponents,
+    options: RunOptions,
+    signals: SignalStop,
+    progress: _RunLog,
+    errors: Console,
+) -> RunManifest | None:
+    """Run it; ``None`` when a second Ctrl-C stopped it (the run is closed as cancelled)."""
+    try:
+        with _handle_signals(signals):
+            return execute_run(
+                loaded, store, components, options, observer=progress, stop=signals.stop
+            )
+    except KeyboardInterrupt:
+        signals.received = signals.received or signal.SIGINT
+        return None
+    except HarnessError as error:
+        hint = f"run.hint.{type(error).__name__}"
+        raise fail(
+            errors,
+            text("run.cannot_start", reason=error),
+            text(hint) if hint in CATALOG else None,
+        ) from None
+
+
+def run(
+    project: Annotated[
+        Path | None, typer.Option("--project", help=text("option.project"), show_default=False)
+    ] = None,
+    suite: Annotated[
+        list[str] | None, typer.Option("--suite", help=text("option.suite"), show_default=False)
+    ] = None,
+    case: Annotated[
+        list[str] | None, typer.Option("--case", help=text("option.case"), show_default=False)
+    ] = None,
+    tag: Annotated[
+        list[str] | None, typer.Option("--tag", help=text("option.tag"), show_default=False)
+    ] = None,
+    min_severity: Annotated[
+        Severity | None,
+        typer.Option("--min-severity", help=text("option.min_severity"), show_default=False),
+    ] = None,
+    concurrency: Annotated[
+        int, typer.Option("--concurrency", help=text("option.concurrency"), min=1, max=64)
+    ] = 4,
+    seed: Annotated[
+        int | None, typer.Option("--seed", help=text("option.seed"), show_default=False)
+    ] = None,
+    report: Annotated[str, typer.Option("--report", help=text("option.report"))] = _DEFAULT_REPORTS,
+    unsafe_local: Annotated[
+        bool, typer.Option("--unsafe-local", help=text("option.unsafe_local"))
+    ] = False,
+    strict_env: Annotated[
+        bool, typer.Option("--strict-env", help=text("option.strict_env"))
+    ] = False,
+    lenient_env: Annotated[
+        bool, typer.Option("--lenient-env", help=text("option.lenient_env"))
+    ] = False,
+    no_color: Annotated[bool, typer.Option("--no-color", help=text("option.no_color"))] = False,
+) -> None:
+    formats = parse_formats(report)
+    mode = resolve_mode(strict_env=strict_env, lenient_env=lenient_env)
+    errors = make_console(no_color=no_color, stderr=True)
+    root, result = open_project(project, mode, errors)
+    issues = ValidateReport.from_issues(result.issues, files=len(result.files))
+    if result.project is None:
+        print_issues(issues, root, errors)
+        raise fail(errors, text("run.config_errors"))
+    print_issues(issues, root, errors, summary=False)  # warnings only
+    loaded = result.project
+
+    unsafe = unsafe_local and loaded.manifest.sandbox.profile is SandboxProfile.NONE
+    ci = ci_provider() is not None
+    if unsafe and not ci:
+        errors.print(Text(text("run.summary.warning", message=text("run.unsafe_local")), "yellow"))
+    options = RunOptions(
+        filter=CaseFilter(
+            suites=frozenset(suite or ()),
+            cases=frozenset(case or ()),
+            tags=frozenset(tag or ()),
+            min_severity=min_severity,
+        ),
+        seed=seed,
+        concurrency=concurrency,
+        trigger=RunTrigger.CI if ci else RunTrigger.LOCAL,
+        unsafe_local=unsafe_local,
+    )
+
+    components = _load_components(loaded, errors)
+    try:
+        store = open_local_store(root)
+    except OSError as error:
+        raise _unwritable(errors, error, root) from None
+
+    signals = SignalStop(threading.Event(), errors)
+    progress = _RunLog()
+    with capture_log() as run_log:
+        try:
+            manifest = _execute(loaded, store, components, options, signals, progress, errors)
+        except OSError as error:
+            raise _unwritable(errors, error, root) from None
+        run_id = progress.run_id
+        if run_id is None:  # interrupted before the run was created: nothing to report
+            raise typer.Exit(_exit_code(None, signals))
+        notes = [text("run.unsafe_local.note")] if unsafe else []
+        try:
+            built = build_report(store, run_id, project=loaded, warnings=notes)
+            written = write_reports(store, built, formats)
+            log.info("reports written: %s", ", ".join(written) or "none")
+            store.write_artifact(
+                run_id, RUN_LOG, run_log.getvalue().encode("utf-8"), "text/plain; charset=utf-8"
+            )
+        except OSError as error:
+            raise _unwritable(errors, error, root) from None
+
+    html = None
+    if ReportFormat.HTML in formats:
+        key = artifact_key(run_id, REPORT_FILES[ReportFormat.HTML][0])
+        html = display_path(store_root(root) / key)
+    render_summary(built, make_console(no_color=no_color), report_path=html)
+    raise typer.Exit(_exit_code(manifest, signals))

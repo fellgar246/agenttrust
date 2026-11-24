@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from agenttrust_cli.logs import configure_logging
+from agenttrust_cli.logs import capture_log, configure_logging
 from agenttrust_cli.main import app
 from agenttrust_core.logging import ROOT_LOGGER_NAME
 
@@ -86,3 +86,26 @@ def test_configure_logging_installs_one_handler() -> None:
     assert sum(type(h).__name__ == "_StderrHandler" for h in logger.handlers) == 1
     assert logger.level == logging.INFO
     configure_logging()
+
+
+def test_capture_log_collects_info_without_raising_the_terminal_level(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    logger = logging.getLogger(f"{ROOT_LOGGER_NAME}.test")
+    configure_logging()
+    with capture_log() as buffer:
+        logger.info("trial %s passed", "t1")
+    assert logging.getLogger(ROOT_LOGGER_NAME).level == logging.WARNING  # restored
+    assert buffer.getvalue().endswith("INFO agenttrust.test: trial t1 passed\n")
+    assert capsys.readouterr().err == ""  # stderr still shows warnings only
+
+
+def test_capture_log_keeps_a_lower_level() -> None:
+    configure_logging(logging.DEBUG)
+    try:
+        with capture_log() as buffer:
+            assert logging.getLogger(ROOT_LOGGER_NAME).level == logging.DEBUG
+            logging.getLogger(f"{ROOT_LOGGER_NAME}.test").debug("not for the run log")
+        assert buffer.getvalue() == ""
+    finally:
+        configure_logging()

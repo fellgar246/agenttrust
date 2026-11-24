@@ -94,6 +94,7 @@ pythonpath = [
     "packages/core/tests/config",
     "packages/core/tests/store",
     "packages/core/tests/reporting",
+    "packages/cli/tests",
 ]
 # Integration tests are opt-in: run them with `pytest -m integration`.
 addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib", "-m", "not integration"]
