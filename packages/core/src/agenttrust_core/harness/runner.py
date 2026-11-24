@@ -1,0 +1,226 @@
+"""The run orchestrator: plan, execute trials concurrently, aggregate and close the run.
+
+The orchestrator is ``asyncio``; the ports and the store are synchronous and run in
+worker threads, at most ``concurrency`` trials at a time. A trial that has started
+always finishes (with its sandbox teardown): to stop a run, set the ``stop`` event and
+no new trial starts. The command line sets it on Ctrl-C.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+from collections.abc import Callable, Sequence
+from contextlib import suppress
+from datetime import UTC, datetime
+from typing import Annotated, Final, Protocol
+
+from pydantic import Field
+
+from agenttrust_core.config.project import LoadedProject
+from agenttrust_core.harness.environment import ci_provider, git_info, run_env
+from agenttrust_core.harness.metrics import aggregate, cost_summary, trial_counts
+from agenttrust_core.harness.pipeline import HarnessComponents, TrialRunner
+from agenttrust_core.harness.planning import CaseFilter, PlannedTrial, RunPlan, plan_run
+from agenttrust_core.models.base import ATModel
+from agenttrust_core.models.domain import Run, RunManifest, SuiteVersionRef, TrialRecord
+from agenttrust_core.models.enums import RunStatus, RunTrigger, TrialStatus
+from agenttrust_core.store.base import ResultStore, RunUpdate
+from agenttrust_core.store.snapshot import config_snapshot, write_config_snapshot
+
+__all__ = [
+    "MAX_ERROR_FRACTION",
+    "RunObserver",
+    "RunOptions",
+    "execute_run",
+    "start_run",
+]
+
+MAX_ERROR_FRACTION: Final = 0.2
+"""A run whose trials end in ``error`` more often than this is ``failed``: it did not measure."""
+
+
+class RunOptions(ATModel):
+    filter: CaseFilter = Field(default_factory=CaseFilter)
+    seed: int | None = None
+    concurrency: Annotated[int, Field(ge=1, le=64)] = 4
+    trigger: RunTrigger = RunTrigger.LOCAL
+    unsafe_local: bool = False
+
+
+class RunObserver(Protocol):
+    """Progress callbacks, called from the orchestrator thread one at a time."""
+
+    def run_started(self, plan: RunPlan) -> None: ...
+
+    def trial_finished(self, record: TrialRecord) -> None: ...
+
+    def run_finished(self, manifest: RunManifest) -> None: ...
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def start_run(
+    project: LoadedProject, store: ResultStore, plan: RunPlan, options: RunOptions
+) -> RunManifest:
+    """Store the new run (``running``) with the snapshot of its configuration."""
+    hashes = project.hashes
+    if hashes is None:
+        raise ValueError("the project has no config hashes; load it without errors first")
+    snapshot = config_snapshot(project)
+    started = _now()
+    run = Run(
+        id=plan.run_id,
+        project=project.manifest.project,
+        agent_version_id=plan.agent_version.id,
+        suite_versions=tuple(
+            SuiteVersionRef(name=suite.name, config_hash=suite.config_hash) for suite in plan.suites
+        ),
+        policy_set_versions=dict(hashes.policy_sets),
+        gate_versions=dict(hashes.gates),
+        sandbox_profile=project.manifest.sandbox.profile,
+        seed=plan.seed,
+        status=RunStatus.RUNNING,
+        trigger=options.trigger,
+        started_at=started,
+        heartbeat_at=started,
+        env=run_env(),
+    )
+    manifest = RunManifest(
+        run=run, agent_version=plan.agent_version, suites=plan.suites, config_snapshot=snapshot
+    )
+    store.create_run(manifest)
+    write_config_snapshot(store, plan.run_id, project)
+    return manifest
+
+
+def _count(record: TrialRecord) -> Callable[[RunManifest], RunUpdate]:
+    """A ``update_run`` function that adds one finished trial to the counts and cost."""
+
+    def update(manifest: RunManifest) -> RunUpdate:
+        counts, cost, trial = manifest.run.counts, manifest.run.cost, record.trial
+        field = {
+            TrialStatus.PASSED: "passed",
+            TrialStatus.FAILED: "failed",
+            TrialStatus.ERROR: "error",
+            TrialStatus.TIMEOUT: "timeout",
+        }[trial.status]
+        return RunUpdate(
+            heartbeat_at=_now(),
+            counts=counts.model_copy(
+                update={"total": counts.total + 1, field: getattr(counts, field) + 1}
+            ),
+            cost=cost.model_copy(
+                update={
+                    "usd": cost.usd + trial.cost_usd,
+                    "input_tokens": cost.input_tokens + trial.tokens.input_tokens,
+                    "output_tokens": cost.output_tokens + trial.tokens.output_tokens,
+                }
+            ),
+        )
+
+    return update
+
+
+async def _execute(
+    plan: RunPlan,
+    store: ResultStore,
+    runner: TrialRunner,
+    options: RunOptions,
+    stop: threading.Event,
+    observer: RunObserver | None,
+) -> list[TrialRecord]:
+    slots = asyncio.Semaphore(options.concurrency)
+    records: list[TrialRecord] = []
+
+    def run_and_count(trial: PlannedTrial) -> TrialRecord:
+        record = runner.run(trial)
+        store.update_run(plan.run_id, _count(record))
+        return record
+
+    async def one(trial: PlannedTrial) -> None:
+        async with slots:
+            if stop.is_set():
+                return
+            record = await asyncio.to_thread(run_and_count, trial)
+            records.append(record)
+            if observer is not None:
+                observer.trial_finished(record)
+
+    async with asyncio.TaskGroup() as group:
+        for trial in plan.trials:
+            group.create_task(one(trial))
+    return records
+
+
+def _final_status(records: Sequence[TrialRecord], stopped: bool) -> RunStatus:
+    if stopped:
+        return RunStatus.CANCELLED
+    counts = trial_counts(records)
+    if counts.total and counts.error / counts.total > MAX_ERROR_FRACTION:
+        return RunStatus.FAILED
+    return RunStatus.COMPLETED
+
+
+def execute_run(
+    project: LoadedProject,
+    store: ResultStore,
+    components: HarnessComponents,
+    options: RunOptions | None = None,
+    *,
+    observer: RunObserver | None = None,
+    stop: threading.Event | None = None,
+) -> RunManifest:
+    """Plan and execute a run, then store its metrics and final status.
+
+    Raises:
+        InvalidFilterError, EmptyPlanError: the filters select nothing usable.
+        UnsafeProfileError, SandboxUnavailableError: the sandbox cannot run this project
+            (checked before the run is created).
+        OSError: the result store cannot be written; the run is closed as ``failed``
+            when possible.
+    """
+    options = options or RunOptions()
+    stop = stop or threading.Event()
+    components.sandbox.check(
+        project.manifest.sandbox.profile,
+        ci=ci_provider() is not None,
+        unsafe_local=options.unsafe_local,
+    )
+    plan = plan_run(project, filter=options.filter, seed=options.seed, git=git_info(project.root))
+    start_run(project, store, plan, options)
+    if observer is not None:
+        observer.run_started(plan)
+    runner = TrialRunner(project, store, components, unsafe_local=options.unsafe_local)
+    try:
+        records = asyncio.run(_execute(plan, store, runner, options, stop, observer))
+    except BaseException as failure:
+        stop.set()
+        interrupted = isinstance(failure, KeyboardInterrupt | asyncio.CancelledError)
+        _close(store, plan.run_id, RunStatus.CANCELLED if interrupted else RunStatus.FAILED)
+        if isinstance(failure, BaseExceptionGroup) and len(failure.exceptions) == 1:
+            raise failure.exceptions[0] from None
+        raise
+    ordered = sorted(records, key=lambda record: record.trial.id)
+    manifest = store.update_run(
+        plan.run_id,
+        RunUpdate(
+            status=_final_status(ordered, stop.is_set() and len(ordered) < len(plan.trials)),
+            finished_at=_now(),
+            heartbeat_at=_now(),
+            metrics=aggregate(ordered, components.hooks),
+            counts=trial_counts(ordered),
+            cost=cost_summary(ordered),
+        ),
+    )
+    if observer is not None:
+        observer.run_finished(manifest)
+    return manifest
+
+
+def _close(store: ResultStore, run_id: str, status: RunStatus) -> None:
+    """Best-effort close after an exception; the original exception matters more."""
+    with suppress(Exception):
+        store.update_run(run_id, RunUpdate(status=status, finished_at=_now()))
