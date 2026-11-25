@@ -10,6 +10,7 @@ resolution-markers = [
 members = [
     "agenttrust-cli",
     "agenttrust-core",
+    "agenttrust-sandbox",
     "agenttrust-workspace",
 ]
 
@@ -52,12 +53,24 @@ requires-dist = [
 ]
 
 [[package]]
+name = "agenttrust-sandbox"
+version = "0.0.0"
+source = { editable = "packages/sandbox" }
+dependencies = [
+    { name = "agenttrust-core" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "agenttrust-core", editable = "packages/core" }]
+
+[[package]]
 name = "agenttrust-workspace"
 version = "0.0.0"
 source = { virtual = "." }
 dependencies = [
     { name = "agenttrust-cli" },
     { name = "agenttrust-core" },
+    { name = "agenttrust-sandbox" },
 ]
 
 [package.dev-dependencies]
@@ -77,6 +90,7 @@ dev = [
 requires-dist = [
     { name = "agenttrust-cli", editable = "packages/cli" },
     { name = "agenttrust-core", editable = "packages/core" },
+    { name = "agenttrust-sandbox", editable = "packages/sandbox" },
 ]
 
 [package.metadata.requires-dev]

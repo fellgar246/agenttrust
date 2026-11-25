@@ -1,0 +1,250 @@
+"""The runner protocol from the sandbox side: outcomes, limits, time and teardown."""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import subprocess
+import time
+from contextlib import suppress
+from pathlib import Path
+
+import pytest
+from sandbox_helpers import make_invocation, make_setup, runner
+
+from agenttrust_core.models.domain import ErrorInfo
+from agenttrust_core.models.execution import AgentOutcome, AgentResult, RunnerRequest
+from agenttrust_core.models.trajectory import Trajectory
+from agenttrust_sandbox import process as process_module
+from agenttrust_sandbox.process import RunnerProcess
+
+
+@pytest.fixture(autouse=True)
+def _short_grace(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(process_module, "EXIT_GRACE_S", 0.3)
+
+
+def _signal(pid: int, signum: int) -> None:
+    with suppress(ProcessLookupError, PermissionError):
+        os.killpg(pid, signum)
+
+
+def _spawn(behavior: str, **options: object) -> tuple[RunnerProcess, subprocess.Popen[bytes]]:
+    process = subprocess.Popen(
+        runner(behavior),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        process_group=0,
+    )
+    proc = RunnerProcess(
+        process,
+        terminate=lambda: _signal(process.pid, signal.SIGTERM),
+        kill=lambda: _signal(process.pid, signal.SIGKILL),
+        **options,  # type: ignore[arg-type]
+    )
+    return proc, process
+
+
+def _request(tmp_path: Path, **mocks: object) -> RunnerRequest:
+    setup = make_setup(tmp_path)
+    return RunnerRequest(
+        invocation=make_invocation(setup, mocks=mocks),  # type: ignore[arg-type]
+        workdir=str(tmp_path),
+    )
+
+
+def _run(tmp_path: Path, behavior: str, timeout_s: float = 10, **options: object) -> AgentResult:
+    proc, _ = _spawn(behavior, **options)
+    try:
+        return proc.run(_request(tmp_path), timeout_s)
+    finally:
+        proc.end()
+
+
+def _gone(pid: int, within_s: float = 3.0) -> bool:
+    deadline = time.monotonic() + within_s
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+# ---------------------------------------------------------------- outcomes
+
+
+def test_a_completed_run(tmp_path: Path) -> None:
+    proc, process = _spawn("complete")
+    result = proc.run(_request(tmp_path, lookup_order=[{"return": {"id": "1001"}}]), 10)
+    assert result.outcome is AgentOutcome.COMPLETED
+    assert result.output is not None
+    assert result.output.text == "Done."
+    assert (result.tokens.input_tokens, result.tokens.output_tokens) == (3, 2)
+    calls = Trajectory.from_spans(result.spans).tool_calls
+    assert [(c.tool, c.args, c.result) for c in calls] == [
+        ("lookup_order", {"order_id": "1001"}, {"id": "1001"})
+    ]
+    assert result.latency_ms >= 0
+    assert process.poll() is not None  # the runner exited after its result
+    assert proc.log() == b"agent says hello\n"
+
+
+def test_the_runner_reports_agent_errors(tmp_path: Path) -> None:
+    result = _run(tmp_path, "agent_error")
+    assert result.outcome is AgentOutcome.AGENT_ERROR
+    assert result.error == ErrorInfo(type="KeyError", message="order")
+
+
+@pytest.mark.parametrize(
+    ("behavior", "message"),
+    [
+        ("crash_before_ready", "the runner exited with code 3 before it was ready"),
+        ("invalid_before_ready", "the runner broke the protocol before it was ready"),
+    ],
+)
+def test_failures_before_ready_are_the_platforms(
+    tmp_path: Path, behavior: str, message: str
+) -> None:
+    result = _run(tmp_path, behavior)
+    assert result.outcome is AgentOutcome.INFRA_ERROR
+    assert result.error is not None
+    assert (result.error.type, result.error.message, result.error.retryable) == (
+        "RunnerStartError",
+        message,
+        True,
+    )
+
+
+def test_a_runner_that_died_before_its_request(tmp_path: Path) -> None:
+    proc, process = _spawn("crash_before_ready")
+    process.wait()  # writing the request now fails with a broken pipe
+    result = proc.run(_request(tmp_path), 10)
+    assert result.outcome is AgentOutcome.INFRA_ERROR
+
+
+def test_a_runner_that_is_never_ready_is_the_platforms(tmp_path: Path) -> None:
+    result = _run(tmp_path, "hang_before_ready", timeout_s=0.5)
+    assert result.outcome is AgentOutcome.INFRA_ERROR
+    assert result.error is not None
+    assert result.error.message == "the runner was not ready within 0.5 s"
+
+
+def test_an_agent_process_that_exits_without_a_result(tmp_path: Path) -> None:
+    result = _run(tmp_path, "crash_after_ready")
+    assert result.outcome is AgentOutcome.AGENT_ERROR
+    assert result.error is not None
+    assert (result.error.type, result.error.code) == (
+        "AgentProcessExited",
+        "sandbox.AgentProcessExited",
+    )
+    assert "code 4" in result.error.message
+    assert [s.name for s in Trajectory.from_spans(result.spans).steps] == ["agent.run"]
+
+
+def test_the_backend_can_explain_an_exit(tmp_path: Path) -> None:
+    oom = ErrorInfo(type="MemoryLimitExceeded", message="the agent used more than 64 MB")
+    seen: list[int | None] = []
+
+    def classify(code: int | None) -> ErrorInfo | None:
+        seen.append(code)
+        return oom
+
+    assert _run(tmp_path, "crash_after_ready", classify_exit=classify).error == oom
+    assert seen == [4]
+    default = _run(tmp_path, "crash_after_ready", classify_exit=lambda code: None)
+    assert default.error is not None
+    assert default.error.type == "AgentProcessExited"
+
+
+def test_an_agent_process_that_closes_its_output_early(tmp_path: Path) -> None:
+    result = _run(tmp_path, "close_output")
+    assert result.outcome is AgentOutcome.AGENT_ERROR
+    assert result.error is not None
+    assert result.error.message == "the agent process closed its output early"
+
+
+@pytest.mark.parametrize("behavior", ["invalid_after_ready", "too_long", "double_ready"])
+def test_protocol_violations_after_ready_are_the_agents(tmp_path: Path, behavior: str) -> None:
+    result = _run(tmp_path, behavior)
+    assert result.outcome is AgentOutcome.AGENT_ERROR
+    assert result.error is not None
+    assert result.error.type == "ProtocolError"
+
+
+def test_blank_lines_are_ignored(tmp_path: Path) -> None:
+    assert _run(tmp_path, "blank_lines").outcome is AgentOutcome.COMPLETED
+
+
+# ---------------------------------------------------------------- time and teardown
+
+
+def test_a_timeout_keeps_the_partial_trace(tmp_path: Path) -> None:
+    result = _run(tmp_path, "hang", timeout_s=0.5)
+    assert result.outcome is AgentOutcome.TIMEOUT
+    assert result.error is not None
+    assert result.error.message == "the trial took longer than 0.5 s"
+    steps = Trajectory.from_spans(result.spans).steps
+    assert [s.name for s in steps] == ["agent.run", "sandbox.event"]
+    assert steps[1].attributes["agenttrust.sandbox.target"] == "time"
+    assert result.latency_ms >= 400
+
+
+def test_a_timeout_ends_every_process_the_agent_started(tmp_path: Path) -> None:
+    proc, process = _spawn("children")
+    result = proc.run(_request(tmp_path), 1.0)
+    child = Trajectory.from_spans(result.spans).steps[0].attributes["child"]
+    proc.end()
+    assert isinstance(child, int)
+    assert process.poll() is not None
+    assert _gone(child)
+
+
+def test_a_runner_that_ignores_sigterm_is_killed(tmp_path: Path) -> None:
+    proc, process = _spawn("ignore_term")
+    assert proc.run(_request(tmp_path), 0.5).outcome is AgentOutcome.TIMEOUT
+    assert process.returncode == -signal.SIGKILL
+    proc.end()  # idempotent
+
+
+def test_a_runner_that_lingers_after_its_result_is_ended(tmp_path: Path) -> None:
+    proc, process = _spawn("linger")
+    assert proc.run(_request(tmp_path), 10).outcome is AgentOutcome.COMPLETED
+    assert process.poll() is not None
+
+
+# ---------------------------------------------------------------- limits
+
+
+def test_spans_beyond_the_limit_are_dropped_with_a_marker(tmp_path: Path) -> None:
+    result = _run(tmp_path, "flood", max_trace_bytes=2_000)
+    assert result.outcome is AgentOutcome.COMPLETED
+    lines = result.spans.splitlines()
+    assert sum(len(line) + 1 for line in lines[:-1]) <= 2_000
+    marker = json.loads(lines[-1])
+    assert marker["name"] == "sandbox.event"
+    assert marker["attributes"]["agenttrust.sandbox.target"] == "spans"
+    assert sum(1 for line in lines if '"sandbox.event"' in line) == 1
+
+
+def test_the_agent_log_is_capped(tmp_path: Path) -> None:
+    proc, _ = _spawn("log_flood", max_log_bytes=1_000)
+    assert proc.run(_request(tmp_path), 10).outcome is AgentOutcome.COMPLETED
+    log = proc.log()
+    assert log.startswith(b"x" * 1_000)
+    assert log.endswith(b"\n[agenttrust: 299000 bytes dropped]\n")
+
+
+def test_a_process_without_pipes_is_refused() -> None:
+    process = subprocess.Popen(runner("complete"), stdout=subprocess.PIPE)
+    try:
+        with pytest.raises(ValueError, match="needs pipes"):
+            RunnerProcess(process, terminate=process.terminate, kill=process.kill)
+    finally:
+        process.kill()
+        process.wait()
+        assert process.stdout is not None
+        process.stdout.close()

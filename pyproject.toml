@@ -7,7 +7,7 @@ version = "0.0.0"
 description = "AgentTrust monorepo root (not published)."
 requires-python = ">=3.12"
 license = "Apache-2.0"
-dependencies = ["agenttrust-core", "agenttrust-cli"]
+dependencies = ["agenttrust-core", "agenttrust-cli", "agenttrust-sandbox"]
 
 [dependency-groups]
 dev = [
@@ -32,12 +32,13 @@ members = ["packages/*"]
 [tool.uv.sources]
 agenttrust-core = { workspace = true }
 agenttrust-cli = { workspace = true }
+agenttrust-sandbox = { workspace = true }
 
 # ---------------------------------------------------------------- ruff
 [tool.ruff]
 target-version = "py312"
 line-length = 100
-src = ["packages/core/src", "packages/cli/src"]
+src = ["packages/core/src", "packages/cli/src", "packages/sandbox/src"]
 # Code blocks in Markdown docs are illustrative: ruff leaves them alone.
 extend-exclude = ["*.md"]
 
@@ -68,13 +69,13 @@ select = [
 "**/__main__.py" = ["T201"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["agenttrust_core", "agenttrust_cli"]
+known-first-party = ["agenttrust_core", "agenttrust_cli", "agenttrust_sandbox"]
 
 # ---------------------------------------------------------------- mypy
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["packages/core/src", "packages/cli/src"]
+files = ["packages/core/src", "packages/cli/src", "packages/sandbox/src"]
 warn_unreachable = true
 enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
 plugins = ["pydantic.mypy"]
@@ -87,7 +88,7 @@ warn_required_dynamic_aliases = true
 # ---------------------------------------------------------------- pytest
 [tool.pytest.ini_options]
 minversion = "8.0"
-testpaths = ["packages/core/tests", "packages/cli/tests", "tests"]
+testpaths = ["packages/core/tests", "packages/cli/tests", "packages/sandbox/tests", "tests"]
 # Shared test helpers (hypothesis strategies) are importable as top-level modules.
 pythonpath = [
     "packages/core/tests/models",
@@ -95,6 +96,7 @@ pythonpath = [
     "packages/core/tests/store",
     "packages/core/tests/reporting",
     "packages/cli/tests",
+    "packages/sandbox/tests",
 ]
 # Integration tests are opt-in: run them with `pytest -m integration`.
 addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib", "-m", "not integration"]
@@ -105,7 +107,7 @@ markers = [
 
 # ---------------------------------------------------------------- coverage
 [tool.coverage.run]
-source = ["agenttrust_core", "agenttrust_cli"]
+source = ["agenttrust_core", "agenttrust_cli", "agenttrust_sandbox"]
 branch = true
 
 [tool.coverage.report]

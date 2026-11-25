@@ -2,6 +2,7 @@
 root_packages =
     agenttrust_core
     agenttrust_cli
+    agenttrust_sandbox
 include_external_packages = True
 
 # import-linter only accepts top-level names for external packages, so `google` stands in
@@ -38,3 +39,14 @@ forbidden_modules =
     agenttrust
     agenttrust_sandbox
     agenttrust_adversarial
+
+# The sandbox runs the agent runner as a separate process: it talks to it through the
+# protocol defined in the core, never by importing the SDK, and knows nothing of the CLI.
+[importlinter:contract:sandbox-independent-of-sdk-and-cli]
+name = agenttrust_sandbox does not depend on the SDK or agenttrust_cli
+type = forbidden
+source_modules =
+    agenttrust_sandbox
+forbidden_modules =
+    agenttrust
+    agenttrust_cli

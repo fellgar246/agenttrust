@@ -26,6 +26,7 @@ from cli_runs import (
 from rich.console import Console
 
 from agenttrust_cli.commands.run import RUN_LOG, SignalStop, parse_formats
+from agenttrust_cli.components import Component
 from agenttrust_cli.messages import text
 from agenttrust_core.models.enums import SandboxProfile
 from agenttrust_core.models.execution import AgentInvocation, AgentOutcome
@@ -138,12 +139,16 @@ def test_project_not_found_exits_2(tmp_path: Path) -> None:
     assert "no agenttrust.yaml found" in result.stderr
 
 
-def test_missing_components_exit_2_and_leave_no_store(project: Path) -> None:
-    result = invoke("run", "--project", str(project))  # the real loader: nothing installed
+def test_missing_components_exit_2_and_leave_no_store(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    missing = Component("sandbox backend", "agenttrust_missing_sandbox", "create_backend")
+    monkeypatch.setattr("agenttrust_cli.components.COMPONENTS", (missing,))
+    result = invoke("run", "--project", str(project))  # the real loader
     assert result.exit_code == 2
     assert result.stderr == (
-        "error: sandbox backend not available: module 'agenttrust_sandbox' is not installed\n"
-        f"{text('run.component_missing.hint')}\n"
+        "error: sandbox backend not available: module 'agenttrust_missing_sandbox' is not "
+        f"installed\n{text('run.component_missing.hint')}\n"
     )
     assert not (project / ".agenttrust").exists()
 

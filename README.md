@@ -3,8 +3,9 @@
 > AI Agent Evaluation, Security & Governance Platform — test, attack, evaluate and gate AI agents **before** they reach production.
 
 **Status:** pre-alpha. Projects can be created and validated. The `run` and `report`
-commands are in place, but running an agent needs a sandbox backend, which is not
-available yet: until then `agenttrust run` stops and says so.
+commands and the `none` sandbox profile are in place, but running an agent also needs
+the agent runner, the evaluators and the policy checker, which are not available yet:
+until then `agenttrust run` stops and names the missing piece.
 
 - Example project: [`examples/quickstart/`](examples/quickstart/)
 - Architecture decisions: [`docs/adr/`](docs/adr/)
@@ -92,7 +93,10 @@ Report: .agenttrust/runs/run_.../reports/report.html
   `--concurrency` (default 4) and `--seed` (to repeat a run's trial seeds) control the
   execution; `--report json,junit` writes only those formats.
 - The `none` sandbox profile runs the agent on your machine without isolation: it needs
-  `--unsafe-local` and is refused in CI.
+  `--unsafe-local` and is refused in CI. The agent still gets an environment without your
+  shell variables, a fresh working directory per trial and a read-only copy of the
+  project without `.env` files, version control or the result store; the time limit
+  ends the agent and every process it started.
 - `logs/run.log` in the run directory records the progress of the run, with secrets
   redacted like everywhere else.
 
@@ -121,6 +125,7 @@ uv run agenttrust --help     # CLI
 ```
 packages/core   agenttrust-core  — models, config loading, result store
 packages/cli    agenttrust-cli   — the `agenttrust` command
+packages/sandbox agenttrust-sandbox — sandbox backends that run the agent per trial
 schemas/        JSON Schemas generated from the models (do not edit by hand)
 examples/       example projects (start with examples/quickstart)
 docs/adr/       architecture decision records

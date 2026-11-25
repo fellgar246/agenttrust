@@ -16,7 +16,22 @@ REPO = Path(__file__).resolve().parents[2]
 QUICKSTART = REPO / "examples" / "quickstart"
 JUNIT_XSD = REPO / "packages" / "core" / "tests" / "fixtures" / "junit.xsd"
 _CLEARED = {"CI", "GITHUB_ACTIONS", "NO_COLOR", "FORCE_COLOR", "AGENTTRUST_HOME"}
-HAS_SANDBOX = importlib.util.find_spec("agenttrust_sandbox") is not None
+COMPONENTS = (
+    ("sandbox backend", "agenttrust_sandbox"),
+    ("evaluator", "agenttrust_core.evaluators"),
+    ("policy checker", "agenttrust_core.policy"),
+)
+
+
+def _installed(module: str) -> bool:
+    try:
+        return importlib.util.find_spec(module) is not None
+    except ModuleNotFoundError:
+        return False
+
+
+MISSING = [(name, module) for name, module in COMPONENTS if not _installed(module)]
+CAN_RUN = not MISSING and _installed("agenttrust.runner")
 
 
 def _command() -> list[str]:
@@ -44,12 +59,13 @@ def project(tmp_path: Path) -> Path:
     return root
 
 
-@pytest.mark.skipif(HAS_SANDBOX, reason="a sandbox backend is installed")
-def test_run_without_a_sandbox_backend_explains_what_is_missing(project: Path) -> None:
+@pytest.mark.skipif(not MISSING, reason="every component is installed")
+def test_run_without_a_component_explains_what_is_missing(project: Path) -> None:
     result = _run("run", "--project", str(project))
     assert result.returncode == 2
+    name, module = MISSING[0]
     assert result.stderr.startswith(
-        "error: sandbox backend not available: module 'agenttrust_sandbox' is not installed\n"
+        f"error: {name} not available: module '{module}' is not installed\n"
     )
     assert result.stdout == ""
     assert not (project / ".agenttrust").exists()
@@ -61,7 +77,7 @@ def test_report_without_runs_exits_2(project: Path) -> None:
     assert result.stderr.startswith("error: no runs yet in ")
 
 
-@pytest.mark.skipif(not HAS_SANDBOX, reason="needs the sandbox backend and the agent runner")
+@pytest.mark.skipif(not CAN_RUN, reason="needs every component and the agent runner")
 def test_run_and_junit_report_of_the_example_agent(project: Path) -> None:  # pragma: no cover
     result = _run("run", "--project", str(project), "--unsafe-local")
     assert result.returncode in {0, 1}, result.stderr
