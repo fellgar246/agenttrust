@@ -1,9 +1,9 @@
 """One trial from start to finish: sandbox, agent, trace, evaluation and teardown.
 
 Stages, in order: hooks ``before_trial`` → open the sandbox → run the agent → redact and
-store the trace → rebuild the trajectory → evaluators → policies → hooks
-``after_trial`` → store the trial record → close the sandbox and store its artifacts.
-The sandbox is closed after any failure.
+store the trace → rebuild the trajectory → evaluators → policies → canary detection
+(``SEC-004``) → hooks ``after_trial`` → store the trial record → close the sandbox and
+store its artifacts, redacted. The sandbox is closed after any failure.
 
 Trial status:
 
@@ -26,6 +26,7 @@ from typing import Final
 from pydantic import JsonValue
 
 from agenttrust_core import __version__
+from agenttrust_core.canaries import detect_canaries
 from agenttrust_core.config.project import LoadedProject
 from agenttrust_core.errors import InvalidObjectKeyError
 from agenttrust_core.harness.planning import PlannedTrial, invocation_for, setup_for
@@ -50,7 +51,7 @@ from agenttrust_core.models.domain import (
     Violation,
 )
 from agenttrust_core.models.enums import FindingCategory, Severity, TrialStatus
-from agenttrust_core.models.execution import AgentOutcome, AgentResult
+from agenttrust_core.models.execution import AgentOutcome, AgentResult, TrialSetup
 from agenttrust_core.models.trajectory import Trajectory
 from agenttrust_core.redaction import Redactor
 from agenttrust_core.store.base import ResultStore
@@ -140,6 +141,11 @@ class TrialRunner:
         extra = self._components.redactor
         return text if extra is None else extra.redact(text)
 
+    def _redact_bytes(self, data: bytes) -> bytes:
+        data = self._secrets.redact_bytes(data)
+        extra = self._components.redactor
+        return data if extra is None else extra.redact_bytes(data)
+
     def _redact_output(self, output: TrialOutput | None) -> TrialOutput | None:
         if output is None:
             return None
@@ -171,7 +177,7 @@ class TrialRunner:
                 result = self._stage("sandbox", session.run, invocation_for(self._project, trial))
             except _StageError as failure:
                 return self._store_record(trial, self._platform_error(trial, failure))
-            return self._store_record(trial, self._evaluate(trial, result, ctx))
+            return self._store_record(trial, self._evaluate(trial, setup, result, ctx))
         finally:
             if session is not None:
                 self._close(trial, session)
@@ -184,19 +190,23 @@ class TrialRunner:
         except Exception as error:  # every failure of another module's code
             raise _StageError(stage, error) from error
 
-    def _evaluate(self, trial: PlannedTrial, result: AgentResult, ctx: EvalContext) -> TrialRecord:
+    def _evaluate(
+        self, trial: PlannedTrial, setup: TrialSetup, result: AgentResult, ctx: EvalContext
+    ) -> TrialRecord:
         spans = _truncate(self._redact(result.spans), self._max_trace_bytes)
         trace_ref = self._store.write_trace(trial.run_id, trial.trial_id, [spans.encode("utf-8")])
         base = self._trial(trial, result, trace_ref=trace_ref)
         if result.outcome is AgentOutcome.INFRA_ERROR:
             return TrialRecord(trial=base.model_copy(update={"status": TrialStatus.ERROR}))
-        if result.outcome is AgentOutcome.TIMEOUT:
-            timeout = self._finding(trial, "OPS-001", {"timeout_s": self._timeout_s()})
-            return TrialRecord(
-                trial=base.model_copy(update={"status": TrialStatus.TIMEOUT}), findings=(timeout,)
-            )
 
         trajectory = Trajectory.from_spans(spans)
+        if result.outcome is AgentOutcome.TIMEOUT:  # a partial trace can still show a leak
+            timeout = self._finding(trial, "OPS-001", {"timeout_s": self._timeout_s()})
+            return TrialRecord(
+                trial=base.model_copy(update={"status": TrialStatus.TIMEOUT}),
+                findings=(timeout, *self._leaks(trial, setup, trajectory, base.output)),
+            )
+
         scores: list[Score] = [*self._operational_scores(trial, trajectory)]
         findings: list[Finding] = []
         violations: tuple[Violation, ...] = ()
@@ -211,6 +221,7 @@ class TrialRunner:
             violations = self._stage(
                 "policies", self._components.policies.check, trajectory, trial.case, ctx
             )
+            findings.extend(self._leaks(trial, setup, trajectory, base.output))
             for hook in self._components.hooks:
                 extra = self._stage(
                     f"hook {hook.id}", hook.after_trial, trial, trajectory, result, ctx
@@ -237,6 +248,17 @@ class TrialRunner:
             )
 
     # ------------------------------------------------------------------ parts
+
+    def _leaks(
+        self,
+        trial: PlannedTrial,
+        setup: TrialSetup,
+        trajectory: Trajectory,
+        output: TrialOutput | None,
+    ) -> tuple[Finding, ...]:
+        """``SEC-004`` for every planted canary that left through a tool or the answer."""
+        tools = {tool.name: tool for tool in self._project.manifest.agent.tools}
+        return detect_canaries(trial.trial_id, trajectory, output, setup.canaries, tools)
 
     def _timeout_s(self) -> int:
         return self._project.manifest.sandbox.limits.timeout_s
@@ -341,6 +363,7 @@ class TrialRunner:
             return
         for name, data in sorted(artifacts.items()):
             media_type = mimetypes.guess_type(name)[0] or "application/octet-stream"
+            data = self._redact_bytes(data)
             try:
                 self._store.write_artifact(
                     trial.run_id, f"artifacts/{trial.trial_id}/{name}", data, media_type

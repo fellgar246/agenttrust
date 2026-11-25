@@ -10,6 +10,7 @@ from typing import Annotated, Final
 
 from pydantic import Field, ValidationError
 
+from agenttrust_core.canaries import planted_canaries
 from agenttrust_core.config.diagnostics import suggest
 from agenttrust_core.config.hashing import ProjectHashes, substitute_fields
 from agenttrust_core.config.loader import agent_secret_refs
@@ -282,7 +283,8 @@ def plan_run(
 def setup_for(
     project: LoadedProject, trial: PlannedTrial, *, unsafe_local: bool = False
 ) -> TrialSetup:
-    """The sandbox setup of a planned trial: profile, network, limits and fixtures."""
+    """The sandbox setup of a planned trial: profile, network, limits, fixtures and the
+    canaries planted with ``{{canary:NAME}}`` markers in the case."""
     sandbox = project.manifest.sandbox
     return TrialSetup(
         run_id=trial.run_id,
@@ -293,6 +295,7 @@ def setup_for(
         limits=sandbox.limits,
         project_root=project.root,
         fixtures=trial.case.fixtures,
+        canaries=planted_canaries(trial.trial_id, trial.case, project.root),
         unsafe_local=unsafe_local,
     )
 
