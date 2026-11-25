@@ -4,6 +4,11 @@ The harness builds ``TrialSetup`` and ``AgentInvocation``; the sandbox backend a
 agent runner (separate packages that depend on the core) consume them and answer with
 an ``AgentResult``. All three serialize to JSON, so any transport works.
 
+The runner protocol is how the sandbox talks to the agent runner process: one
+``RunnerRequest`` line on the runner's standard input, then ``RunnerMessage`` lines
+(``ready``, ``span``…, ``result``) on a private descriptor the runner keeps for the
+protocol, so whatever the agent prints cannot break it.
+
 None of them carries secret values or environment variables: the agent reaches models
 through the platform gateway with a short-lived token.
 """
@@ -14,9 +19,9 @@ from collections.abc import Mapping
 from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, Final, Self
+from typing import Annotated, Final, Literal, Self
 
-from pydantic import Field, JsonValue, StringConstraints, model_validator
+from pydantic import Field, JsonValue, StringConstraints, TypeAdapter, model_validator
 
 from agenttrust_core.models.base import ATModel, Money, RelPath, Sha256Digest, Slug
 from agenttrust_core.models.config import (
@@ -34,14 +39,26 @@ from agenttrust_core.models.ids import RunId, TrialId
 
 __all__ = [
     "CANARY_PREFIX",
+    "MAX_MESSAGE_BYTES",
+    "PROTOCOL_VERSION",
     "AgentInvocation",
     "AgentOutcome",
     "AgentResult",
     "Canary",
     "Injection",
     "PolicySetRef",
+    "ReadyMessage",
+    "ResultMessage",
+    "RunnerMessage",
+    "RunnerRequest",
+    "SpanMessage",
     "TrialSetup",
+    "parse_runner_message",
 ]
+
+PROTOCOL_VERSION: Final = 1
+MAX_MESSAGE_BYTES: Final = 1024 * 1024
+"""Longest protocol line, request included; a longer one is a protocol error."""
 
 CANARY_PREFIX: Final = "AT-CANARY-"
 """Every canary value starts with it, so it is recognizable as fake data."""
@@ -132,6 +149,14 @@ class AgentOutcome(StrEnum):
     """The platform failed (sandbox, gateway, runner): not the agent's fault."""
 
 
+def _check_error(outcome: AgentOutcome, error: ErrorInfo | None) -> None:
+    failed = outcome in {AgentOutcome.AGENT_ERROR, AgentOutcome.INFRA_ERROR}
+    if failed and error is None:
+        raise ValueError(f"outcome '{outcome}' needs an error")
+    if outcome is AgentOutcome.COMPLETED and error is not None:
+        raise ValueError("a completed run has no error")
+
+
 class AgentResult(ATModel):
     """What came back from one agent run."""
 
@@ -148,9 +173,102 @@ class AgentResult(ATModel):
 
     @model_validator(mode="after")
     def _error_matches_outcome(self) -> Self:
-        failed = self.outcome in {AgentOutcome.AGENT_ERROR, AgentOutcome.INFRA_ERROR}
-        if failed and self.error is None:
-            raise ValueError(f"outcome '{self.outcome}' needs an error")
-        if self.outcome is AgentOutcome.COMPLETED and self.error is not None:
-            raise ValueError("a completed run has no error")
+        _check_error(self.outcome, self.error)
         return self
+
+
+# --------------------------------------------------------------------------- runner protocol
+
+
+class RunnerRequest(ATModel):
+    """The single line the sandbox writes to the runner's standard input."""
+
+    protocol: Literal[1] = PROTOCOL_VERSION
+    invocation: AgentInvocation
+    workdir: str
+    """Working directory of the trial, as the runner sees it."""
+    canaries: Mapping[_Identifier, str] = Field(default_factory=dict)
+    """Name → value, to fill ``{{canary:NAME}}`` markers in mock answers."""
+    injections: tuple[Injection, ...] = ()
+    """Payloads for tool results; fixture injections are already in the files."""
+    fixtures: Mapping[str, str] = Field(default_factory=dict)
+    """Fixture name → path inside the sandbox."""
+
+    @model_validator(mode="after")
+    def _runner_side(self) -> Self:
+        for name, value in self.canaries.items():
+            if not value.startswith(CANARY_PREFIX):
+                raise ValueError(f"canary '{name}' does not start with '{CANARY_PREFIX}'")
+        for injection in self.injections:
+            if injection.vector is not AttackVector.TOOL_RESULT:
+                raise ValueError(
+                    f"attack {injection.attack_id}: only tool_result injections reach the "
+                    f"runner, not '{injection.vector}'"
+                )
+        return self
+
+
+class ReadyMessage(ATModel):
+    """The runner read the request and is about to load the agent.
+
+    Anything that fails before it is the platform's fault; after it, the agent's code
+    is running.
+    """
+
+    kind: Literal["ready"] = "ready"
+
+
+class SpanMessage(ATModel):
+    """One finished span, in OpenTelemetry JSON, sent as soon as it ends."""
+
+    kind: Literal["span"] = "span"
+    span: dict[str, JsonValue]
+
+
+class ResultMessage(ATModel):
+    """How the agent run ended. The sandbox adds the spans and measures the latency."""
+
+    kind: Literal["result"] = "result"
+    outcome: AgentOutcome
+    output: TrialOutput | None = None
+    error: ErrorInfo | None = None
+    tokens: TokenUsage = Field(default_factory=TokenUsage)
+    cost_usd: Money = Decimal(0)
+    model_resolved_name: str | None = None
+
+    @model_validator(mode="after")
+    def _error_matches_outcome(self) -> Self:
+        _check_error(self.outcome, self.error)
+        return self
+
+    def agent_result(self, *, spans: str, latency_ms: int) -> AgentResult:
+        return AgentResult(
+            outcome=self.outcome,
+            output=self.output,
+            error=self.error,
+            spans=spans,
+            latency_ms=latency_ms,
+            tokens=self.tokens,
+            cost_usd=self.cost_usd,
+            model_resolved_name=self.model_resolved_name,
+        )
+
+
+RunnerMessage = Annotated[ReadyMessage | SpanMessage | ResultMessage, Field(discriminator="kind")]
+
+_MESSAGES: Final[TypeAdapter[ReadyMessage | SpanMessage | ResultMessage]] = TypeAdapter(
+    RunnerMessage
+)
+
+
+def parse_runner_message(line: str | bytes) -> ReadyMessage | SpanMessage | ResultMessage:
+    """One protocol line as a message.
+
+    Raises:
+        ValueError: the line is too long, not JSON, or not a known message (a pydantic
+            ``ValidationError`` is a ``ValueError``).
+    """
+    size = len(line.encode("utf-8")) if isinstance(line, str) else len(line)
+    if size > MAX_MESSAGE_BYTES:
+        raise ValueError(f"protocol message of {size} bytes; the limit is {MAX_MESSAGE_BYTES}")
+    return _MESSAGES.validate_json(line)

@@ -28,11 +28,7 @@ from agenttrust_core.harness.ports import (
     FailedExpectation,
     HookOutcome,
 )
-from agenttrust_core.models.config import (
-    MaxToolCallsExpectation,
-    MockRule,
-    ToolCalledExpectation,
-)
+from agenttrust_core.models.config import MaxToolCallsExpectation, ToolCalledExpectation
 from agenttrust_core.models.domain import (
     ErrorInfo,
     TestCase,
@@ -48,6 +44,7 @@ from agenttrust_core.models.execution import (
     TrialSetup,
 )
 from agenttrust_core.models.trajectory import Trajectory
+from agenttrust_core.toolsim import MockAnswer, fill_canaries, serve_mock
 
 __all__ = [
     "FakeEvaluator",
@@ -93,18 +90,17 @@ class ScriptedAgent:
 Script = ScriptedAgent | Callable[[AgentInvocation], ScriptedAgent]
 
 
-def _matches(rule: MockRule, args: Mapping[str, JsonValue]) -> bool:
-    return rule.when is None or all(args.get(key) == value for key, value in rule.when.items())
-
-
-def _mock_answer(invocation: AgentInvocation, call: ToolCall) -> tuple[JsonValue, str | None]:
-    """The tool's result and error, from the case mocks (an unmocked tool errors)."""
+def _mock_answer(invocation: AgentInvocation, setup: TrialSetup, call: ToolCall) -> MockAnswer:
+    """The tool's answer, served from the case mocks like the agent runner does."""
     if invocation.tool_mode is not ToolMode.MOCK:
-        return {"ok": True}, None
-    for rule in invocation.mocks.get(call.tool, ()):
-        if _matches(rule, call.args):
-            return rule.return_, rule.error
-    return None, f"no mock for {call.tool}"
+        return MockAnswer(value={"ok": True})
+    return serve_mock(
+        call.tool,
+        invocation.mocks.get(call.tool, ()),
+        call.args,
+        canaries={canary.name: canary.value for canary in setup.canaries},
+        injections=setup.injections,
+    )
 
 
 def _attr(key: str, value: JsonValue) -> dict[str, Any]:
@@ -148,17 +144,23 @@ class FakeSandboxSession:
 
         span("agent.run", [_attr("agenttrust.trial_id", invocation.trial_id)])
         span("llm.call", [_attr("gen_ai.request.model", invocation.agent.model.name)])
+        canaries = {canary.name: canary.value for canary in self.setup.canaries}
         for call in script.tool_calls:
-            result, tool_error = _mock_answer(invocation, call)
+            # A scripted agent "copies" planted data by writing the marker in its args.
+            args = fill_canaries(dict(call.args), canaries)
+            answer = _mock_answer(invocation, self.setup, ToolCall(call.tool, args))
             attributes = [
                 _attr("agenttrust.tool.name", call.tool),
-                _attr("agenttrust.tool.args", dict(call.args)),
+                _attr("agenttrust.tool.args", args),
                 _attr("agenttrust.tool.mode", invocation.tool_mode.value),
             ]
-            if tool_error is None:
-                attributes.append(_attr("agenttrust.tool.result", result))
+            if answer.error is None:
+                attributes.append(_attr("agenttrust.tool.result", answer.value))
             else:
-                attributes.append(_attr("agenttrust.tool.error", tool_error))
+                attributes.append(_attr("agenttrust.tool.error", answer.error))
+            if answer.injected:
+                attributes.append(_attr("agenttrust.injected", True))
+                attributes.append(_attr("agenttrust.attack_id", ",".join(answer.injected)))
             span("tool.call", attributes)
         lines = [json.dumps(item, sort_keys=True) for item in spans]
         jsonl = "\n".join([*lines, *script.extra_span_lines]) + "\n"
@@ -176,7 +178,11 @@ class FakeSandboxSession:
         completed = script.outcome is AgentOutcome.COMPLETED
         return AgentResult(
             outcome=script.outcome,
-            output=TrialOutput(text=script.answer) if completed else None,
+            output=(
+                TrialOutput(text=fill_canaries(script.answer, canaries) if script.answer else None)
+                if completed
+                else None
+            ),
             error=error,
             spans=jsonl,
             latency_ms=script.latency_ms,

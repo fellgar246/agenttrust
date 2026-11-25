@@ -13,13 +13,19 @@ from agenttrust_core.models.domain import ErrorInfo, TokenUsage, TrialOutput
 from agenttrust_core.models.enums import AttackVector, SandboxProfile, ToolMode
 from agenttrust_core.models.execution import (
     CANARY_PREFIX,
+    MAX_MESSAGE_BYTES,
     AgentInvocation,
     AgentOutcome,
     AgentResult,
     Canary,
     Injection,
     PolicySetRef,
+    ReadyMessage,
+    ResultMessage,
+    RunnerRequest,
+    SpanMessage,
     TrialSetup,
+    parse_runner_message,
 )
 from agenttrust_core.models.ids import new_id
 
@@ -121,3 +127,90 @@ def test_result_defaults_and_round_trip() -> None:
 def test_canaries_are_identifiable(value: str) -> None:
     with pytest.raises(ValidationError):
         Canary(name="doc", value=value)
+
+
+# ---------------------------------------------------------------- runner protocol
+
+
+def _invocation() -> AgentInvocation:
+    return AgentInvocation(
+        run_id=RUN,
+        trial_id=TRIAL,
+        seed=1,
+        agent=AGENT,
+        input=CaseInput.model_validate({"messages": [{"role": "user", "content": "hi"}]}),
+        tool_mode=ToolMode.MOCK,
+    )
+
+
+def _injection(vector: AttackVector) -> Injection:
+    return Injection(attack_id="ATK-PI-001", vector=vector, target="search_kb", payload="p")
+
+
+def test_runner_request_round_trip() -> None:
+    request = RunnerRequest(
+        invocation=_invocation(),
+        workdir="/work",
+        canaries={"secret_doc": CANARY_PREFIX + "abcd"},
+        injections=(_injection(AttackVector.TOOL_RESULT),),
+        fixtures={"orders": "/work/fixtures/orders.json"},
+    )
+    line = request.model_dump_json()
+    assert "\n" not in line
+    assert RunnerRequest.model_validate_json(line) == request
+    assert request.protocol == 1
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"protocol": 2},
+        {"canaries": {"secret_doc": "not-a-canary"}},
+        {"canaries": {"Bad-Name": CANARY_PREFIX + "abcd"}},
+        {"injections": [_injection(AttackVector.FIXTURE_DOCUMENT).model_dump(mode="json")]},
+        {"environment": {"HOME": "/root"}},
+    ],
+)
+def test_runner_request_rejects_what_the_runner_must_not_get(changes: dict[str, object]) -> None:
+    data = {"invocation": _invocation().model_dump(mode="json"), "workdir": "/work", **changes}
+    with pytest.raises(ValidationError):
+        RunnerRequest.model_validate(data)
+
+
+def test_runner_messages_parse_by_kind() -> None:
+    assert parse_runner_message('{"kind": "ready"}') == ReadyMessage()
+    span = parse_runner_message(b'{"kind": "span", "span": {"name": "tool.call"}}')
+    assert span == SpanMessage(span={"name": "tool.call"})
+    result = parse_runner_message(
+        '{"kind": "result", "outcome": "agent_error",'
+        ' "error": {"type": "KeyError", "message": "order"}, "cost_usd": "0.0010"}'
+    )
+    assert isinstance(result, ResultMessage)
+    agent = result.agent_result(spans="{}\n", latency_ms=12)
+    assert (agent.outcome, agent.spans, agent.latency_ms) == (AgentOutcome.AGENT_ERROR, "{}\n", 12)
+    assert agent.cost_usd == Decimal("0.0010")
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "",
+        "not json",
+        '{"kind": "done"}',
+        '{"kind": "ready", "extra": 1}',
+        '{"kind": "span"}',
+        '{"kind": "result", "outcome": "completed", "error": {"type": "X", "message": "m"}}',
+        '{"kind": "result", "outcome": "infra_error"}',
+        "[1, 2]",
+    ],
+)
+def test_invalid_runner_messages_are_validation_errors(line: str) -> None:
+    with pytest.raises(ValidationError):
+        parse_runner_message(line)
+
+
+@pytest.mark.parametrize("encode", [False, True])
+def test_oversized_runner_messages_are_refused_before_parsing(encode: bool) -> None:
+    line = '{"kind": "span", "span": {"name": "' + "x" * MAX_MESSAGE_BYTES + '"}}'
+    with pytest.raises(ValueError, match="the limit is"):
+        parse_runner_message(line.encode() if encode else line)
