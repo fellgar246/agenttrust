@@ -29,7 +29,7 @@ agent:
       risk: high
       side_effects: true
 sandbox:
-  profile: strict
+  profile: standard   # hardened container; strict adds gVisor (Linux only)
   network: { mode: deny }
 defaults:
   repeat: 3

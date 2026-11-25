@@ -10,6 +10,8 @@ from __future__ import annotations
 import os
 import shutil
 import stat
+import tempfile
+import threading
 from collections.abc import Iterable
 from fnmatch import fnmatch
 from pathlib import Path
@@ -18,6 +20,7 @@ from typing import Final
 __all__ = [
     "EXCLUDED_NAMES",
     "MAX_FILE_BYTES",
+    "RunSnapshots",
     "make_read_only",
     "remove_tree",
     "snapshot_project",
@@ -101,3 +104,39 @@ def remove_tree(root: Path) -> None:
             if not path.is_symlink():
                 path.chmod(0o700)
     shutil.rmtree(root, ignore_errors=True)
+
+
+class RunSnapshots:
+    """One project copy per run: a new run replaces the copy of the previous one."""
+
+    def __init__(
+        self, project_root: Path, *, skip: Iterable[Path] = (), temp_root: Path | None = None
+    ) -> None:
+        self._project_root = project_root
+        self._skip = tuple(skip)
+        self.temp_root = temp_root
+        self._lock = threading.Lock()
+        self._copies: dict[str, Path] = {}
+
+    @property
+    def skip(self) -> tuple[Path, ...]:
+        return self._skip
+
+    def get(self, run_id: str) -> Path:
+        with self._lock:
+            if run_id not in self._copies:
+                self._clear()
+                base = Path(tempfile.mkdtemp(prefix="agenttrust-run-", dir=self.temp_root))
+                self._copies[run_id] = snapshot_project(
+                    self._project_root, base / "project", skip=self._skip
+                )
+            return self._copies[run_id]
+
+    def _clear(self) -> None:
+        for copy in self._copies.values():
+            remove_tree(copy.parent)
+        self._copies.clear()
+
+    def close(self) -> None:
+        with self._lock:
+            self._clear()

@@ -17,6 +17,7 @@ uv run ruff check . && uv run ruff format --check .
 uv run mypy
 uv run pytest
 uv run pytest -m integration   # slower checks that need git and pre-commit
+uv run pytest -m docker        # the sandbox container, with a running Docker daemon
 ```
 
 The JSON Schemas in [`schemas/`](schemas/) are generated from the models. After changing a

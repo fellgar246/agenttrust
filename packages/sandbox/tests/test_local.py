@@ -310,19 +310,6 @@ def test_profile_none_needs_unsafe_local_and_no_ci(project: Path, temp_root: Pat
         backend.open(_setup(project, unsafe_local=False))
 
 
-@pytest.mark.parametrize(
-    "profile", [SandboxProfile.STANDARD, SandboxProfile.STRICT, SandboxProfile.CUSTOM]
-)
-def test_container_profiles_are_not_available_yet(
-    project: Path, temp_root: Path, profile: SandboxProfile
-) -> None:
-    backend = _backend(project, temp_root, "complete")
-    with pytest.raises(SandboxUnavailableError, match="needs the container backend"):
-        backend.check(profile, ci=False, unsafe_local=True)
-    with pytest.raises(SandboxUnavailableError, match="is not available"):
-        backend.open(_setup(project, profile=profile))
-
-
 def test_the_default_runner_must_be_installed(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -344,7 +331,8 @@ def test_create_backend_reads_the_project(tmp_path: Path) -> None:
     loaded = load_project_or_raise(root, LoadOptions(environ={}, dotenv=False))
     backend = create_backend(loaded)
     assert backend.network == loaded.manifest.sandbox.network
-    assert backend.local._skip == (store_root(loaded.root),)
+    assert backend.local.snapshots.skip == (store_root(loaded.root),)
+    assert backend.docker.snapshots is backend.local.snapshots
     backend.close()
 
 

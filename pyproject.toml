@@ -67,6 +67,8 @@ select = [
 "packages/core/src/agenttrust_core/testing/**" = ["S101", "S105"]
 # Command-line entry points write their report to stdout.
 "**/__main__.py" = ["T201"]
+# Stand-ins for the agent runner and the docker CLI: they print and exec on purpose.
+"packages/sandbox/tests/runners/**" = ["S101", "S603", "S606", "T201"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["agenttrust_core", "agenttrust_cli", "agenttrust_sandbox"]
@@ -98,10 +100,11 @@ pythonpath = [
     "packages/cli/tests",
     "packages/sandbox/tests",
 ]
-# Integration tests are opt-in: run them with `pytest -m integration`.
-addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib", "-m", "not integration"]
+# Integration and Docker tests are opt-in: `pytest -m integration`, `pytest -m docker`.
+addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib", "-m", "not integration and not docker"]
 markers = [
     "integration: needs external tools (git, pre-commit, gitleaks)",
+    "docker: needs a running Docker daemon; run them with `pytest -m docker`",
     "perf: performance tests with a time threshold",
 ]
 

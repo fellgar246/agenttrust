@@ -13,6 +13,7 @@ from agenttrust_core.models.execution import AgentInvocation, TrialSetup
 from agenttrust_core.models.ids import new_id
 
 FAKE_RUNNER = Path(__file__).resolve().parent / "runners" / "fake_runner.py"
+FAKE_DOCKER = Path(__file__).resolve().parent / "runners" / "fake_docker.py"
 AGENT = AgentConfig.model_validate(
     {
         "name": "support",
@@ -62,3 +63,13 @@ def make_invocation(
             "mocks": mocks or {},
         }
     )
+
+
+def fake_docker(directory: Path) -> Path:
+    """An executable ``docker`` in ``directory`` that runs the fake docker script."""
+    path = directory / "docker"
+    path.write_text(
+        f'#!/bin/sh\nexec "{sys.executable}" -I "{FAKE_DOCKER}" "$@"\n', encoding="utf-8"
+    )
+    path.chmod(0o755)
+    return path

@@ -45,7 +45,7 @@ def copy_quickstart(tmp_path: Path, *, profile: str | None = None) -> Path:
     root = Path(shutil.copytree(QUICKSTART, tmp_path / "quickstart"))
     (root / ".env").unlink(missing_ok=True)
     if profile is not None:
-        edit(root / "agenttrust.yaml", "profile: strict", f"profile: {profile}")
+        edit(root / "agenttrust.yaml", "profile: standard", f"profile: {profile}")
     return root
 
 

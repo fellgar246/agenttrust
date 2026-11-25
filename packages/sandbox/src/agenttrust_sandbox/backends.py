@@ -2,6 +2,15 @@
 
 ``check`` refuses what cannot be honored, with a message that says how to fix it; no
 profile ever runs with less isolation than it asks for.
+
+=============  =========================================================
+Profile        Backend
+=============  =========================================================
+``none``       local process (``--unsafe-local``, refused in CI)
+``standard``   hardened Docker container
+``strict``     hardened Docker container with gVisor (``runsc``)
+``custom``     not available yet
+=============  =========================================================
 """
 
 from __future__ import annotations
@@ -12,11 +21,16 @@ from pathlib import Path
 
 from agenttrust_core.errors import SandboxUnavailableError, UnsafeProfileError
 from agenttrust_core.models.config import NetworkConfig
-from agenttrust_core.models.enums import SandboxProfile
+from agenttrust_core.models.enums import NetworkMode, SandboxProfile
 from agenttrust_core.models.execution import TrialSetup
-from agenttrust_sandbox.local import DEFAULT_RUNNER, LocalProcessBackend, LocalSession
+from agenttrust_sandbox.container import CONTAINER_RUNNER, RUNNER_IMAGE, DockerBackend
+from agenttrust_sandbox.local import DEFAULT_RUNNER, LocalProcessBackend
+from agenttrust_sandbox.session import TrialSession
+from agenttrust_sandbox.snapshot import RunSnapshots
 
 __all__ = ["ProfileBackend"]
+
+_CONTAINER_PROFILES = frozenset({SandboxProfile.STANDARD, SandboxProfile.STRICT})
 
 
 class ProfileBackend:
@@ -30,12 +44,19 @@ class ProfileBackend:
         network: NetworkConfig,
         *,
         runner_command: Sequence[str] = DEFAULT_RUNNER,
+        docker: str = "docker",
+        image: str = RUNNER_IMAGE,
+        container_runner: Sequence[str] = CONTAINER_RUNNER,
         skip: Sequence[Path] = (),
         temp_root: Path | None = None,
     ) -> None:
         self.network = network
+        snapshots = RunSnapshots(project_root, skip=skip, temp_root=temp_root)
         self.local = LocalProcessBackend(
-            project_root, runner_command=runner_command, skip=skip, temp_root=temp_root
+            project_root, runner_command=runner_command, snapshots=snapshots
+        )
+        self.docker = DockerBackend(
+            project_root, docker=docker, image=image, runner=container_runner, snapshots=snapshots
         )
         atexit.register(self.close)
 
@@ -44,20 +65,27 @@ class ProfileBackend:
             _check_unsafe(ci=ci, unsafe_local=unsafe_local)
             self.local.check()
             return
-        raise SandboxUnavailableError(
-            f"sandbox profile '{profile}' needs the container backend, which is not "
-            "available yet; for local development use profile 'none' with --unsafe-local"
-        )
+        if profile not in _CONTAINER_PROFILES:
+            raise SandboxUnavailableError(f"sandbox profile '{profile}' is not available yet")
+        if self.network.mode is not NetworkMode.DENY:
+            raise SandboxUnavailableError(
+                f"network mode '{self.network.mode}' needs the egress proxy, which is not "
+                "available yet; use 'deny'"
+            )
+        self.docker.check(gvisor=profile is SandboxProfile.STRICT)
 
-    def open(self, setup: TrialSetup) -> LocalSession:
-        if setup.profile is not SandboxProfile.NONE:
-            raise SandboxUnavailableError(f"sandbox profile '{setup.profile}' is not available")
-        _check_unsafe(ci=False, unsafe_local=setup.unsafe_local)  # defense in depth
-        return self.local.open(setup)
+    def open(self, setup: TrialSetup) -> TrialSession:
+        if setup.profile is SandboxProfile.NONE:
+            _check_unsafe(ci=False, unsafe_local=setup.unsafe_local)  # defense in depth
+            return self.local.open(setup)
+        if setup.profile in _CONTAINER_PROFILES:
+            return self.docker.open(setup)
+        raise SandboxUnavailableError(f"sandbox profile '{setup.profile}' is not available yet")
 
     def close(self) -> None:
         """End open sessions and delete temporary copies (also run at interpreter exit)."""
         self.local.close()
+        self.docker.close()
 
 
 def _check_unsafe(*, ci: bool, unsafe_local: bool) -> None:

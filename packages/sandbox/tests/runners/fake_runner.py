@@ -42,7 +42,7 @@ request = json.loads(sys.stdin.readline())
 send({"kind": "ready"})
 
 if behavior == "complete":
-    print("agent says hello")  # noqa: T201 - the agent output under test
+    print("agent says hello")
     mocks = request["invocation"]["mocks"]
     canaries = request["canaries"]
     rules = mocks.get("lookup_order", [{"return": {}}])
@@ -90,6 +90,46 @@ elif behavior == "inspect":
         canaries=request["canaries"],
     )
     result()
+elif behavior == "isolation":
+    import socket
+
+    def writable(path):
+        try:
+            Path(path).write_text("x", encoding="utf-8")
+        except OSError:
+            return False
+        return True
+
+    try:
+        socket.create_connection(("1.1.1.1", 53), timeout=2).close()
+        network = True
+    except OSError:
+        network = False
+    status = Path("/proc/self/status")
+    lines = status.read_text(encoding="utf-8").splitlines() if status.exists() else []
+    fields = dict(line.split(":\t", 1) for line in lines if ":\t" in line)
+    span(
+        "agent.run",
+        "s1",
+        uid=os.getuid(),
+        gid=os.getgid(),
+        root_writable=writable("/agenttrust-probe"),
+        project_writable=writable(os.environ["PYTHONPATH"] + "/probe"),
+        fixtures_writable=writable("/fixtures/probe"),
+        work_writable=writable(os.environ["HOME"] + "/probe"),
+        network=network,
+        cap_eff=fields.get("CapEff", "").strip(),
+        no_new_privs=fields.get("NoNewPrivs", "").strip(),
+        docker_socket=Path("/var/run/docker.sock").exists(),
+        env=dict(os.environ),
+        cwd=str(Path.cwd()),
+    )
+    result()
+elif behavior == "eat_memory":
+    span("agent.run", "s1")
+    blocks = []
+    while True:
+        blocks.append(b"\x01" * (16 * 1024 * 1024))
 elif behavior == "agent_error":
     result(outcome="agent_error", error={"type": "KeyError", "message": "order"})
 elif behavior == "crash_after_ready":

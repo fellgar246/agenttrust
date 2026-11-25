@@ -3,9 +3,10 @@
 > AI Agent Evaluation, Security & Governance Platform — test, attack, evaluate and gate AI agents **before** they reach production.
 
 **Status:** pre-alpha. Projects can be created and validated. The `run` and `report`
-commands and the `none` sandbox profile are in place, but running an agent also needs
-the agent runner, the evaluators and the policy checker, which are not available yet:
-until then `agenttrust run` stops and names the missing piece.
+commands and the sandbox (`none`, `standard` and `strict` profiles) are in place, but
+running an agent also needs the agent runner, the evaluators and the policy checker,
+which are not available yet: until then `agenttrust run` stops and names the missing
+piece.
 
 - Example project: [`examples/quickstart/`](examples/quickstart/)
 - Architecture decisions: [`docs/adr/`](docs/adr/)
@@ -92,6 +93,12 @@ Report: .agenttrust/runs/run_.../reports/report.html
 - `--suite`, `--case`, `--tag` (repeatable) and `--min-severity` select cases;
   `--concurrency` (default 4) and `--seed` (to repeat a run's trial seeds) control the
   execution; `--report json,junit` writes only those formats.
+- Each trial runs in a new hardened Docker container (profile `standard`, the default of
+  new projects): non-root user, no capabilities, read-only root filesystem, no network,
+  memory, CPU and process limits, the project mounted read-only without `.env` files.
+  Profile `strict` adds the gVisor runtime (`runsc`, Linux only) and is refused where it
+  is missing. Docker must be running, and the runner image built once from a clone of
+  this repository with `uv run python -m agenttrust_sandbox.images build`.
 - The `none` sandbox profile runs the agent on your machine without isolation: it needs
   `--unsafe-local` and is refused in CI. The agent still gets an environment without your
   shell variables, a fresh working directory per trial and a read-only copy of the
