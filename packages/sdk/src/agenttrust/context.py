@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Final, Protocol
 from agenttrust.contract import JsonValue
 
 if TYPE_CHECKING:
+    from agenttrust.tools import ToolRouter
     from agenttrust.tracing import Tracer
 
 __all__ = [
@@ -35,6 +36,12 @@ __all__ = [
     "in_runner_process",
     "propagate",
 ]
+
+
+def _local_tools() -> ToolRouter:
+    from agenttrust.tools import ToolRouter  # the tool router imports this module
+
+    return ToolRouter.local()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True, eq=False)
@@ -51,6 +58,11 @@ class AgentContext:
     run_id: str | None = None
     trial_id: str | None = None
     """``None`` outside AgentTrust."""
+    tools: ToolRouter = field(default_factory=_local_tools, repr=False)
+    """Call tools by name: ``ctx.tools.call("lookup_order", {"order_id": "1"})``.
+
+    Outside AgentTrust it runs the decorated tools' real bodies.
+    """
     random: Random = field(init=False, repr=False)
     """A random generator seeded with ``seed``, so randomness is reproducible."""
 

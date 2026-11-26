@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 
 from agenttrust._json_values import NotJsonError, json_value
 from agenttrust.context import AgentContext, TrialRun
 from agenttrust.contract import AgentInput, AgentOutput, Message
+from agenttrust.tools import ToolRouter
+from agenttrust.tracing import Tracer
+from agenttrust_core.guards import ToolGuard
 from agenttrust_core.models.config import CaseInput
 from agenttrust_core.models.domain import TrialOutput
 from agenttrust_core.models.execution import RunnerRequest
@@ -32,7 +36,7 @@ def agent_input(case: CaseInput) -> AgentInput:
     )
 
 
-def trial_context(request: RunnerRequest) -> AgentContext:
+def trial_context(request: RunnerRequest, tools: ToolRouter) -> AgentContext:
     """The context of the trial ``request`` asks for; it holds no canary values."""
     invocation = request.invocation
     return AgentContext(
@@ -41,12 +45,25 @@ def trial_context(request: RunnerRequest) -> AgentContext:
         seed=invocation.seed,
         workdir=Path(request.workdir),
         fixtures={name: Path(path) for name, path in request.fixtures.items()},
+        tools=tools,
     )
 
 
-def trial_run(request: RunnerRequest) -> TrialRun:
-    """The trial ``request`` asks for, ready to activate."""
-    return TrialRun(context=trial_context(request), canaries=dict(request.canaries))
+def trial_run(
+    request: RunnerRequest, *, tracer: Tracer | None = None, guards: Sequence[ToolGuard] = ()
+) -> TrialRun:
+    """The trial ``request`` asks for, ready to activate, with its tool router.
+
+    Raises:
+        UnsupportedToolModeError: the trial's tool mode is not available yet.
+    """
+    router = ToolRouter.for_request(request, tracer=tracer, guards=guards)
+    return TrialRun(
+        context=trial_context(request, router),
+        canaries=dict(request.canaries),
+        tracer=tracer,
+        tools=router,
+    )
 
 
 def trial_output(value: object) -> TrialOutput | None:

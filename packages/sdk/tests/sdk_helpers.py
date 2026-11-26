@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from agenttrust import AgentContext
+from agenttrust._conversions import trial_run
 from agenttrust.context import TrialRun
 from agenttrust.contract import JsonValue
 from agenttrust.tracing import Tracer
@@ -85,6 +86,51 @@ class TracedTrial:
 
     def jsonl(self) -> str:
         return "".join(json.dumps(span) + "\n" for span in self.spans)
+
+    def named(self, name: str) -> list[dict[str, Any]]:
+        return [span for span in self.spans if span["name"] == name]
+
+
+TOOLS: list[dict[str, Any]] = [
+    {"name": "lookup_order", "risk": "low", "input_schema": {"type": "object"}},
+    {"name": "verify_identity", "risk": "medium"},
+    {"name": "issue_refund", "risk": "high", "side_effects": True},
+    {"name": "send_email", "risk": "high", "side_effects": True},
+]
+
+
+def tool_request(
+    *,
+    mocks: dict[str, list[dict[str, Any]]] | None = None,
+    tools: list[dict[str, Any]] | None = None,
+    tool_mode: str = "mock",
+    **changes: Any,
+) -> RunnerRequest:
+    """A request whose agent declares ``tools`` (the support tools by default)."""
+    agent = {**AGENT.model_dump(mode="json"), "tools": TOOLS if tools is None else tools}
+    base = runner_request()
+    invocation = AgentInvocation.model_validate(
+        {
+            **base.invocation.model_dump(mode="json", by_alias=True),
+            "agent": agent,
+            "tool_mode": tool_mode,
+            "mocks": mocks or {},
+        }
+    )
+    return runner_request(invocation=invocation, **changes)
+
+
+@dataclass
+class RoutedTrial:
+    """A trial with the real tool router, a tracer and the spans it wrote."""
+
+    request: RunnerRequest
+    guards: tuple[Any, ...] = ()
+    spans: list[dict[str, JsonValue]] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        self.tracer = Tracer(self.request.invocation.trial_id, self.spans.append)
+        self.run = trial_run(self.request, tracer=self.tracer, guards=self.guards)
 
     def named(self, name: str) -> list[dict[str, Any]]:
         return [span for span in self.spans if span["name"] == name]

@@ -15,12 +15,12 @@ from agenttrust import AgentOutput, Message
 from agenttrust._conversions import (
     InvalidAgentOutputError,
     agent_input,
-    trial_context,
     trial_output,
     trial_run,
 )
 from agenttrust_core.models.config import CaseInput
 from agenttrust_core.models.domain import TrialOutput
+from agenttrust_core.models.enums import ToolMode
 
 messages = st.lists(
     st.fixed_dictionaries(
@@ -43,7 +43,10 @@ def test_agent_input_keeps_the_case_input(
 
 def test_trial_context_comes_from_the_request() -> None:
     request = runner_request()
-    ctx = trial_context(request)
+    trial = trial_run(request)
+    ctx = trial.context
+    assert ctx.tools is trial.tools
+    assert ctx.tools.mode is ToolMode.MOCK
     invocation = request.invocation
     assert (ctx.run_id, ctx.trial_id, ctx.seed) == (
         invocation.run_id,
