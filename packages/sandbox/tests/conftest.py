@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import subprocess
+from pathlib import Path
 
 import pytest
 from sandbox_helpers import FAKE_RUNNER
 
-from agenttrust_sandbox.container import CONTAINER_USER
-from agenttrust_sandbox.images import BASE_IMAGE, docker_build
+from agenttrust_sandbox.container import CONTAINER_USER, RUNNER_IMAGE
+from agenttrust_sandbox.images import (
+    BASE_IMAGE,
+    build_runner_image,
+    docker_build,
+    find_workspace,
+)
 
 TEST_IMAGE = "agenttrust-sandbox-test:local"
 
@@ -42,3 +48,14 @@ def image(tmp_path_factory: pytest.TempPathFactory) -> str:
     )
     docker_build(context, TEST_IMAGE)
     return TEST_IMAGE
+
+
+@pytest.fixture(scope="session")
+def runner_image(tmp_path_factory: pytest.TempPathFactory) -> str:
+    """The real runner image, built from this workspace (core and SDK wheels)."""
+    if not docker_running():
+        pytest.skip("Docker is not running")
+    build_runner_image(
+        tmp_path_factory.mktemp("runner-image"), workspace=find_workspace(Path(__file__))
+    )
+    return RUNNER_IMAGE

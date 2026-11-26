@@ -5,12 +5,30 @@ and issues refunds. All data is synthetic and uses `example.com` addresses.
 
 ```
 agenttrust.yaml           the agent under test, its tools, the sandbox and the files below
+support_agent/            the agent: support_agent.main:run, and its tools
 suites/functional.yaml    test cases with mocked tools and expectations
 policies/default.yaml     runtime policies (refunds need a verified identity, no external email)
 gates/staging.yaml        conditions a run must meet before release
 fixtures/orders.json      data referenced by a test case
 rubrics/refund_quality.md rubric for the LLM judge
 .env.example              variables used by agenttrust.yaml (all have defaults)
+```
+
+## The agent
+
+`support_agent` answers order status questions and refunds orders. It is deterministic
+and calls no model: it reads the order number and the email address from the message,
+looks the order up, verifies the customer's identity before a refund and then issues it.
+Its tools work on `fixtures/orders.json` when you run it yourself (refunds and emails are
+only described, never made or sent); during an AgentTrust trial the test case's mocks
+answer instead. Talk to it from this directory:
+
+```bash
+uv run python -m support_agent "Please refund order 1001. My email is ana@example.com."
+```
+
+```
+Order 1001 is refunded: 40.00 goes back to the original payment method (reference R-1001).
 ```
 
 ## Validate it

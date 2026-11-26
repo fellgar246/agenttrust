@@ -118,7 +118,7 @@ jobs:
           python-version: "3.12"
           enable-cache: true
       - run: uv sync
-      - name: Container tests (base image pinned by digest)
+      - name: Container tests (they build the runner image from this workspace)
         run: uv run pytest -m docker packages/sandbox
 
   coverage:
