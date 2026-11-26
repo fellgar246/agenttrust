@@ -1,0 +1,72 @@
+"""From the platform's models to what the agent sees, and back."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from agenttrust._json_values import NotJsonError, json_value
+from agenttrust.context import AgentContext, TrialRun
+from agenttrust.contract import AgentInput, AgentOutput, Message
+from agenttrust_core.models.config import CaseInput
+from agenttrust_core.models.domain import TrialOutput
+from agenttrust_core.models.execution import RunnerRequest
+
+__all__ = [
+    "InvalidAgentOutputError",
+    "agent_input",
+    "trial_context",
+    "trial_output",
+    "trial_run",
+]
+
+
+class InvalidAgentOutputError(Exception):
+    """The agent returned something that is not an agent output."""
+
+
+def agent_input(case: CaseInput) -> AgentInput:
+    """The case's input as the agent receives it."""
+    return AgentInput(
+        messages=tuple(Message(role=item.role, content=item.content) for item in case.messages),
+        context=dict(case.context),
+    )
+
+
+def trial_context(request: RunnerRequest) -> AgentContext:
+    """The context of the trial ``request`` asks for; it holds no canary values."""
+    invocation = request.invocation
+    return AgentContext(
+        run_id=invocation.run_id,
+        trial_id=invocation.trial_id,
+        seed=invocation.seed,
+        workdir=Path(request.workdir),
+        fixtures={name: Path(path) for name, path in request.fixtures.items()},
+    )
+
+
+def trial_run(request: RunnerRequest) -> TrialRun:
+    """The trial ``request`` asks for, ready to activate."""
+    return TrialRun(context=trial_context(request), canaries=dict(request.canaries))
+
+
+def trial_output(value: object) -> TrialOutput | None:
+    """What the agent returned as the trial's output.
+
+    Raises:
+        InvalidAgentOutputError: ``value`` is not an ``AgentOutput``, a ``str`` or
+            ``None``, or its ``data`` is not JSON.
+    """
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return TrialOutput(text=value)
+    if not isinstance(value, AgentOutput):
+        raise InvalidAgentOutputError(
+            f"the agent returned a {type(value).__name__}; return an AgentOutput, a str "
+            "(the final answer) or None"
+        )
+    try:
+        data = json_value(value.data, what="data")
+    except NotJsonError as error:
+        raise InvalidAgentOutputError(f"the agent output is not valid: {error}") from None
+    return TrialOutput(text=value.final_answer, data=data)

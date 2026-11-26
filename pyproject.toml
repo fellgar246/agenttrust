@@ -7,7 +7,7 @@ version = "0.0.0"
 description = "AgentTrust monorepo root (not published)."
 requires-python = ">=3.12"
 license = "Apache-2.0"
-dependencies = ["agenttrust-core", "agenttrust-cli", "agenttrust-sandbox"]
+dependencies = ["agenttrust-core", "agenttrust-cli", "agenttrust-sandbox", "agenttrust"]
 
 [dependency-groups]
 dev = [
@@ -33,12 +33,13 @@ members = ["packages/*"]
 agenttrust-core = { workspace = true }
 agenttrust-cli = { workspace = true }
 agenttrust-sandbox = { workspace = true }
+agenttrust = { workspace = true }
 
 # ---------------------------------------------------------------- ruff
 [tool.ruff]
 target-version = "py312"
 line-length = 100
-src = ["packages/core/src", "packages/cli/src", "packages/sandbox/src"]
+src = ["packages/core/src", "packages/cli/src", "packages/sandbox/src", "packages/sdk/src"]
 # Code blocks in Markdown docs are illustrative: ruff leaves them alone.
 extend-exclude = ["*.md"]
 
@@ -71,13 +72,13 @@ select = [
 "packages/sandbox/tests/runners/**" = ["S101", "S108", "S603", "S606", "T201"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["agenttrust_core", "agenttrust_cli", "agenttrust_sandbox"]
+known-first-party = ["agenttrust_core", "agenttrust_cli", "agenttrust_sandbox", "agenttrust"]
 
 # ---------------------------------------------------------------- mypy
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["packages/core/src", "packages/cli/src", "packages/sandbox/src"]
+files = ["packages/core/src", "packages/cli/src", "packages/sandbox/src", "packages/sdk/src"]
 warn_unreachable = true
 enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
 plugins = ["pydantic.mypy"]
@@ -90,7 +91,13 @@ warn_required_dynamic_aliases = true
 # ---------------------------------------------------------------- pytest
 [tool.pytest.ini_options]
 minversion = "8.0"
-testpaths = ["packages/core/tests", "packages/cli/tests", "packages/sandbox/tests", "tests"]
+testpaths = [
+    "packages/core/tests",
+    "packages/cli/tests",
+    "packages/sandbox/tests",
+    "packages/sdk/tests",
+    "tests",
+]
 # Shared test helpers (hypothesis strategies) are importable as top-level modules.
 pythonpath = [
     "packages/core/tests/models",
@@ -99,6 +106,7 @@ pythonpath = [
     "packages/core/tests/reporting",
     "packages/cli/tests",
     "packages/sandbox/tests",
+    "packages/sdk/tests",
 ]
 # Integration and Docker tests are opt-in: `pytest -m integration`, `pytest -m docker`.
 addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib", "-m", "not integration and not docker"]
@@ -110,7 +118,7 @@ markers = [
 
 # ---------------------------------------------------------------- coverage
 [tool.coverage.run]
-source = ["agenttrust_core", "agenttrust_cli", "agenttrust_sandbox"]
+source = ["agenttrust_core", "agenttrust_cli", "agenttrust_sandbox", "agenttrust"]
 branch = true
 
 [tool.coverage.report]

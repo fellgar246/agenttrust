@@ -133,6 +133,7 @@ uv run agenttrust --help     # CLI
 packages/core   agenttrust-core  — models, config loading, result store
 packages/cli    agenttrust-cli   — the `agenttrust` command
 packages/sandbox agenttrust-sandbox — sandbox backends that run the agent per trial
+packages/sdk    agenttrust       — the SDK: agent contract and trial context
 schemas/        JSON Schemas generated from the models (do not edit by hand)
 examples/       example projects (start with examples/quickstart)
 docs/adr/       architecture decision records

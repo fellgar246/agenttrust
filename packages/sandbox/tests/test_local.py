@@ -313,11 +313,15 @@ def test_profile_none_needs_unsafe_local_and_no_ci(project: Path, temp_root: Pat
 def test_the_default_runner_must_be_installed(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    def no_sdk(name: str) -> None:
+        raise ModuleNotFoundError(name)  # find_spec of a submodule when its package is missing
+
     backend = LocalProcessBackend(project)
     assert backend.runner_command == DEFAULT_RUNNER
+    monkeypatch.setattr(local.importlib.util, "find_spec", no_sdk)
     with pytest.raises(SandboxUnavailableError, match=r"agenttrust\.runner\) is not installed"):
         backend.check()
-    monkeypatch.setattr(local.importlib.util, "find_spec", lambda name: None)
+    monkeypatch.setattr(local.importlib.util, "find_spec", lambda name: None)  # SDK, no runner
     with pytest.raises(SandboxUnavailableError):
         backend.check()
     monkeypatch.setattr(local.importlib.util, "find_spec", lambda name: object())
