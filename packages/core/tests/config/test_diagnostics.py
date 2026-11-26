@@ -202,6 +202,18 @@ def test_unknown_union_tag_without_close_match_lists_the_options() -> None:
     assert issue.suggestion.startswith("expected one of: 'tool_called'")
 
 
+def test_new_expectation_types_get_suggestions_too() -> None:
+    issue = _single(_check(SuiteFile, _replace(SUITE, "type: tool_called", "type: tool_ordr")))
+    assert issue.suggestion == "did you mean 'tool_order'?"
+    misspelled = _replace(
+        SUITE, "type: tool_called\n        tool:", "type: tool_not_called\n        tol:"
+    )
+    issues = _check(SuiteFile, misspelled)
+    assert {(issue.code, issue.suggestion) for issue in issues} >= {
+        ("CFG-003", "did you mean 'tool'?")
+    }
+
+
 def test_missing_union_tag() -> None:
     issue = _single(
         _check(

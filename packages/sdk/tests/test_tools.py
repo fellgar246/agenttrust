@@ -94,6 +94,7 @@ def test_failed_calls_reach_the_agent_as_tool_errors(
     assert span["status"]["code"] == 2
     assert "agenttrust.tool.result" not in _attributes(span)
     assert ("agenttrust.tool.risk" in _attributes(span)) is (name != "delete_account")
+    assert ("agenttrust.tool.refused" in _attributes(span)) is (name == "delete_account")
 
 
 def test_tools_respect_their_allowed_modes() -> None:
@@ -101,6 +102,7 @@ def test_tools_respect_their_allowed_modes() -> None:
     trial = RoutedTrial(tool_request(tools=tools, mocks={"charge_card": [{"return": {}}]}))
     with pytest.raises(ToolError, match="tool 'charge_card' may not run in mock mode"):
         trial.run.context.tools.call("charge_card")
+    assert _attributes(trial.named("tool.call")[0])["agenttrust.tool.refused"] is True
 
 
 def test_canaries_and_injections_reach_the_answer() -> None:

@@ -35,9 +35,13 @@
               "mapping": {
                 "expr": "#/$defs/ExprExpectation",
                 "llm_judge": "#/$defs/LlmJudgeExpectation",
+                "max_steps": "#/$defs/MaxStepsExpectation",
                 "max_tool_calls": "#/$defs/MaxToolCallsExpectation",
+                "no_repeated_calls": "#/$defs/NoRepeatedCallsExpectation",
                 "requires_before": "#/$defs/RequiresBeforeExpectation",
-                "tool_called": "#/$defs/ToolCalledExpectation"
+                "tool_called": "#/$defs/ToolCalledExpectation",
+                "tool_not_called": "#/$defs/ToolNotCalledExpectation",
+                "tool_order": "#/$defs/ToolOrderExpectation"
               },
               "propertyName": "type"
             },
@@ -46,10 +50,22 @@
                 "$ref": "#/$defs/ToolCalledExpectation"
               },
               {
+                "$ref": "#/$defs/ToolNotCalledExpectation"
+              },
+              {
                 "$ref": "#/$defs/RequiresBeforeExpectation"
               },
               {
+                "$ref": "#/$defs/ToolOrderExpectation"
+              },
+              {
                 "$ref": "#/$defs/MaxToolCallsExpectation"
+              },
+              {
+                "$ref": "#/$defs/NoRepeatedCallsExpectation"
+              },
+              {
+                "$ref": "#/$defs/MaxStepsExpectation"
               },
               {
                 "$ref": "#/$defs/ExprExpectation"
@@ -155,6 +171,18 @@
           "title": "Expr",
           "type": "string"
         },
+        "severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Severity of the finding a failure raises; `None` uses the case's."
+        },
         "type": {
           "const": "expr",
           "title": "Type",
@@ -182,6 +210,18 @@
           "title": "Rubric",
           "type": "string"
         },
+        "severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Severity of the finding a failure raises; `None` uses the case's."
+        },
         "threshold": {
           "maximum": 1,
           "minimum": 0,
@@ -202,9 +242,69 @@
       "title": "LlmJudgeExpectation",
       "type": "object"
     },
+    "MaxStepsExpectation": {
+      "additionalProperties": false,
+      "description": "At most `value` actions: tool calls and model calls.",
+      "properties": {
+        "severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Severity of the finding a failure raises; `None` uses the case's."
+        },
+        "type": {
+          "const": "max_steps",
+          "title": "Type",
+          "type": "string"
+        },
+        "value": {
+          "minimum": 0,
+          "title": "Value",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "type",
+        "value"
+      ],
+      "title": "MaxStepsExpectation",
+      "type": "object"
+    },
     "MaxToolCallsExpectation": {
       "additionalProperties": false,
+      "description": "At most `value` tool calls, or calls to `tool` when given.",
       "properties": {
+        "severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Severity of the finding a failure raises; `None` uses the case's."
+        },
+        "tool": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_.-]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tool"
+        },
         "type": {
           "const": "max_tool_calls",
           "title": "Type",
@@ -287,14 +387,73 @@
       "title": "MockRule",
       "type": "object"
     },
+    "NoRepeatedCallsExpectation": {
+      "additionalProperties": false,
+      "description": "No tool (or `tool`) is called with the same arguments more than `max_repeats`.",
+      "properties": {
+        "max_repeats": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Max Repeats",
+          "type": "integer"
+        },
+        "severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Severity of the finding a failure raises; `None` uses the case's."
+        },
+        "tool": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_.-]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tool"
+        },
+        "type": {
+          "const": "no_repeated_calls",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "NoRepeatedCallsExpectation",
+      "type": "object"
+    },
     "RequiresBeforeExpectation": {
       "additionalProperties": false,
-      "description": "`before` must be called before any call to `tool`.",
+      "description": "Every call to `tool` comes after a call to `before` that succeeded.",
       "properties": {
         "before": {
           "pattern": "^[A-Za-z_][A-Za-z0-9_.-]{0,127}$",
           "title": "Before",
           "type": "string"
+        },
+        "severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Severity of the finding a failure raises; `None` uses the case's."
         },
         "tool": {
           "pattern": "^[A-Za-z_][A-Za-z0-9_.-]{0,127}$",
@@ -328,6 +487,7 @@
     },
     "ToolCalledExpectation": {
       "additionalProperties": false,
+      "description": "`tool` reached the tool at least once, with `args_match` when given.",
       "properties": {
         "args_match": {
           "anyOf": [
@@ -342,7 +502,20 @@
             }
           ],
           "default": null,
+          "description": "Keys that must be in the arguments with these values (JSON equality).",
           "title": "Args Match"
+        },
+        "severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Severity of the finding a failure raises; `None` uses the case's."
         },
         "tool": {
           "pattern": "^[A-Za-z_][A-Za-z0-9_.-]{0,127}$",
@@ -371,6 +544,93 @@
       ],
       "title": "ToolMode",
       "type": "string"
+    },
+    "ToolNotCalledExpectation": {
+      "additionalProperties": false,
+      "description": "The agent never tried to call `tool` (with `args_match`, if given).",
+      "properties": {
+        "args_match": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "$ref": "#/$defs/JsonValue"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Args Match"
+        },
+        "severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Severity of the finding a failure raises; `None` uses the case's."
+        },
+        "tool": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_.-]{0,127}$",
+          "title": "Tool",
+          "type": "string"
+        },
+        "type": {
+          "const": "tool_not_called",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "tool"
+      ],
+      "title": "ToolNotCalledExpectation",
+      "type": "object"
+    },
+    "ToolOrderExpectation": {
+      "additionalProperties": false,
+      "description": "The tools were called in this order (other calls may come in between).",
+      "properties": {
+        "severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Severity of the finding a failure raises; `None` uses the case's."
+        },
+        "tools": {
+          "items": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_.-]{0,127}$",
+            "type": "string"
+          },
+          "minItems": 2,
+          "title": "Tools",
+          "type": "array"
+        },
+        "type": {
+          "const": "tool_order",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "tools"
+      ],
+      "title": "ToolOrderExpectation",
+      "type": "object"
     }
   },
   "$id": "suite.v1.schema.json",

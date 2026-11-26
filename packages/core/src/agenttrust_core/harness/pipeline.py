@@ -344,7 +344,7 @@ class TrialRunner:
                 value=float(value),
             )
             for name, value in (
-                ("steps", len(trajectory.steps)),
+                ("steps", len(trajectory.tool_calls) + len(trajectory.llm_calls)),
                 ("tool_calls", len(trajectory.tool_calls)),
             )
         )

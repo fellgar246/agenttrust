@@ -13,9 +13,10 @@ import pytest
 from cli_runs import clean_environment, copy_quickstart, edit, invoke, only_run
 
 from agenttrust import AgentContext, AgentInput, AgentOutput, Message
+from agenttrust_core.evaluators import create_evaluator
 from agenttrust_core.harness import HarnessComponents
 from agenttrust_core.models.trajectory import Trajectory
-from agenttrust_core.testing.fakes import FakeEvaluator, NoPolicies
+from agenttrust_core.testing.fakes import NoPolicies
 from agenttrust_sandbox import create_backend
 
 QUICKSTART = Path(__file__).resolve().parents[2] / "examples" / "quickstart"
@@ -76,7 +77,9 @@ def test_the_quickstart_passes_with_the_real_runner(
 
     def components(project: Any) -> HarnessComponents:
         return HarnessComponents(
-            sandbox=create_backend(project), evaluator=FakeEvaluator(), policies=NoPolicies()
+            sandbox=create_backend(project),
+            evaluator=create_evaluator(project),
+            policies=NoPolicies(),
         )
 
     monkeypatch.setattr("agenttrust_cli.commands.run.load_components", components)
@@ -87,6 +90,11 @@ def test_the_quickstart_passes_with_the_real_runner(
     result = invoke("run", "--project", str(project), "--unsafe-local")
     assert result.exit_code == 0, result.output
     assert result.stdout.startswith("Run completed: 6 of 6 trials passed")
+    assert "llm_judge expectations were not evaluated in 3 trial(s)" in " ".join(
+        result.stdout.split()
+    )
+    report = json.loads((only_run(project) / "reports" / "report.json").read_text("utf-8"))
+    assert report["findings"] == []
 
     trials = _trials(only_run(project))
     for trajectory in trials["refund-happy-path"]:

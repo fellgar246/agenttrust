@@ -49,11 +49,15 @@ from agenttrust_core.models.config.suite import (
     Expectation,
     ExprExpectation,
     LlmJudgeExpectation,
+    MaxStepsExpectation,
     MaxToolCallsExpectation,
     MockRule,
+    NoRepeatedCallsExpectation,
     RequiresBeforeExpectation,
     SuiteFile,
     ToolCalledExpectation,
+    ToolNotCalledExpectation,
+    ToolOrderExpectation,
 )
 
 __all__ = [
@@ -79,12 +83,14 @@ __all__ = [
     "InconclusivePolicy",
     "JudgeCalibration",
     "LlmJudgeExpectation",
+    "MaxStepsExpectation",
     "MaxToolCallsExpectation",
     "Message",
     "MockRule",
     "ModelConfig",
     "ModelParams",
     "NetworkConfig",
+    "NoRepeatedCallsExpectation",
     "PolicyMatch",
     "PolicySetFile",
     "PolicySpec",
@@ -100,5 +106,7 @@ __all__ = [
     "ToolCalledWithDetector",
     "ToolDeclaration",
     "ToolName",
+    "ToolNotCalledExpectation",
+    "ToolOrderExpectation",
     "ZeroToleranceCondition",
 ]

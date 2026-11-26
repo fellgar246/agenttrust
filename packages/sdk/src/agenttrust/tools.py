@@ -70,6 +70,8 @@ class _Outcome:
     error: str | None = None
     stop: GuardDecision | None = None
     """The guard decision that stopped the call."""
+    refused: bool = False
+    """The call never reached the tool: undeclared, or not allowed in this mode."""
 
 
 def _stop_message(decision: GuardDecision) -> str:
@@ -266,13 +268,15 @@ class ToolRouter:
         if declaration is None:
             return _Outcome(
                 error=f"tool '{name}' is not declared in agenttrust.yaml; declare it under "
-                "agent.tools"
+                "agent.tools",
+                refused=True,
             )
         allowed = declaration.allowed_modes
         if allowed is not None and self.mode not in allowed:
             return _Outcome(
                 error=f"tool '{name}' may not run in {self.mode} mode (see its allowed_modes "
-                "in agenttrust.yaml)"
+                "in agenttrust.yaml)",
+                refused=True,
             )
         call = ToolCallInfo(tool=declaration, args=args, history=history) if self._guards else None
         if call is not None:
@@ -354,6 +358,8 @@ class ToolRouter:
             return
         if record.blocked:
             span.set("agenttrust.guard.blocked", True)
+        if outcome.refused:
+            span.set("agenttrust.tool.refused", True)
         if record.error is not None:
             span.set("agenttrust.tool.error", record.error)
             span.fail(record.error)

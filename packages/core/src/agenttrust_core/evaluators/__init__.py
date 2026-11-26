@@ -22,6 +22,7 @@ from agenttrust_core.evaluators.base import (
     evaluator_id,
 )
 from agenttrust_core.evaluators.pending import NotEvaluated
+from agenttrust_core.evaluators.trajectory import TRAJECTORY_EVALUATORS
 from agenttrust_core.harness.ports import EvalContext, EvalOutcome, FailedExpectation
 from agenttrust_core.models.config import ToolDeclaration
 from agenttrust_core.models.domain import Finding, Score, TestCase
@@ -32,6 +33,7 @@ from agenttrust_core.models.trajectory import Trajectory
 __all__ = [
     "DEFAULT_EVALUATORS",
     "EVALUATOR_ID_PREFIX",
+    "TRAJECTORY_EVALUATORS",
     "CaseEvaluator",
     "EvaluatorKind",
     "ExpectationEvaluator",
@@ -44,6 +46,7 @@ __all__ = [
 ]
 
 DEFAULT_EVALUATORS: Final[tuple[ExpectationEvaluator, ...]] = (
+    *TRAJECTORY_EVALUATORS,
     NotEvaluated("llm_judge", EvaluatorKind.JUDGE),
     NotEvaluated("expr", EvaluatorKind.TRAJECTORY),
 )
@@ -101,7 +104,7 @@ class CaseEvaluator:
             if verdict.passed is False:
                 reason = verdict.reason or f"the {expectation.type} expectation did not hold"
                 failed.append(FailedExpectation(index=index, type=expectation.type, reason=reason))
-            severity = getattr(expectation, "severity", None) or case.severity
+            severity = expectation.severity or case.severity
             findings.extend(
                 Finding(
                     trial_id=ctx.trial_id,

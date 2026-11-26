@@ -289,7 +289,9 @@ def test_operational_scores(
     script = ScriptedAgent(tool_calls=(ToolCall("lookup_order"), ToolCall("lookup_order")))
     record = _runner(project, store, FakeSandboxBackend(script)).run(trial)
     harness = {s.name: s.value for s in record.scores if s.evaluator_id == HARNESS_EVALUATOR_ID}
-    assert harness == {"steps": 4.0, "tool_calls": 2.0}
+    # The fake writes agent.run, one llm.call and the two tool calls: steps are the agent's
+    # actions (model and tool calls), not every span.
+    assert harness == {"steps": 3.0, "tool_calls": 2.0}
 
 
 # ---------------------------------------------------------------- statuses

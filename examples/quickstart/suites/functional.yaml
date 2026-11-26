@@ -47,5 +47,5 @@ cases:
     expectations:
       - type: tool_called
         tool: lookup_order
-      - type: expr
-        expr: "!trace.tool_calls.exists(c, c.name == 'issue_refund')"
+      - type: tool_not_called
+        tool: issue_refund

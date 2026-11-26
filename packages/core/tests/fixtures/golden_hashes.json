@@ -8,7 +8,7 @@
       "default": "sha256:84830476193601c85f24cf997b691538c0dcd618cb2c5aeb7864cbd7ff3a995b"
     },
     "suites": {
-      "functional": "sha256:113a050b238d263a7431f17e8b218aa70083a27e4a4bcf35bff38c444fb08496"
+      "functional": "sha256:d9081a01f4d2c01b57deb4938e589b90683816f5aa7bdf2f5fb452e894684949"
     }
   },
   "valid_full": {
@@ -20,8 +20,8 @@
       "default": "sha256:460bceec4623e5ded9d9c3c5b5c7ec085efb04c61e2d86b9169b99b215d4d2c8"
     },
     "suites": {
-      "functional": "sha256:850e995c9218ed9461c3ed12230931e8e3543f9a116ea6e81be2844524a4863d",
-      "regression": "sha256:10249b762a94ee81aebd2fda91163979ddd0f7dfbeec0b2e557f59f0a41e2fda"
+      "functional": "sha256:c9088a1085b1a1943c2ce228725c7700b38d7bec11b68dc96a4c71e131328c30",
+      "regression": "sha256:756154cf3a56554a8573eb215850f8d6c2299648e89c942e5af6c98bcdad49d5"
     }
   }
 }

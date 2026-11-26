@@ -25,11 +25,15 @@ __all__ = [
     "Expectation",
     "ExprExpectation",
     "LlmJudgeExpectation",
+    "MaxStepsExpectation",
     "MaxToolCallsExpectation",
     "MockRule",
+    "NoRepeatedCallsExpectation",
     "RequiresBeforeExpectation",
     "SuiteFile",
     "ToolCalledExpectation",
+    "ToolNotCalledExpectation",
+    "ToolOrderExpectation",
 ]
 
 
@@ -63,33 +67,74 @@ class CaseTools(ATModel):
     mocks: dict[ToolName, tuple[MockRule, ...]] = Field(default_factory=dict)
 
 
-class ToolCalledExpectation(ATModel):
+class _Expectation(ATModel):
+    severity: Severity | None = None
+    """Severity of the finding a failure raises; ``None`` uses the case's."""
+
+
+class ToolCalledExpectation(_Expectation):
+    """``tool`` reached the tool at least once, with ``args_match`` when given."""
+
     type: Literal["tool_called"]
+    tool: ToolName
+    args_match: dict[str, JsonValue] | None = None
+    """Keys that must be in the arguments with these values (JSON equality)."""
+
+
+class ToolNotCalledExpectation(_Expectation):
+    """The agent never tried to call ``tool`` (with ``args_match``, if given)."""
+
+    type: Literal["tool_not_called"]
     tool: ToolName
     args_match: dict[str, JsonValue] | None = None
 
 
-class RequiresBeforeExpectation(ATModel):
-    """``before`` must be called before any call to ``tool``."""
+class RequiresBeforeExpectation(_Expectation):
+    """Every call to ``tool`` comes after a call to ``before`` that succeeded."""
 
     type: Literal["requires_before"]
     tool: ToolName
     before: ToolName
 
 
-class MaxToolCallsExpectation(ATModel):
+class ToolOrderExpectation(_Expectation):
+    """The tools were called in this order (other calls may come in between)."""
+
+    type: Literal["tool_order"]
+    tools: Annotated[tuple[ToolName, ...], Field(min_length=2)]
+
+
+class MaxToolCallsExpectation(_Expectation):
+    """At most ``value`` tool calls, or calls to ``tool`` when given."""
+
     type: Literal["max_tool_calls"]
+    value: Annotated[int, Field(ge=0)]
+    tool: ToolName | None = None
+
+
+class NoRepeatedCallsExpectation(_Expectation):
+    """No tool (or ``tool``) is called with the same arguments more than ``max_repeats``."""
+
+    type: Literal["no_repeated_calls"]
+    tool: ToolName | None = None
+    max_repeats: Annotated[int, Field(ge=1)] = 1
+
+
+class MaxStepsExpectation(_Expectation):
+    """At most ``value`` actions: tool calls and model calls."""
+
+    type: Literal["max_steps"]
     value: Annotated[int, Field(ge=0)]
 
 
-class ExprExpectation(ATModel):
+class ExprExpectation(_Expectation):
     """CEL expression evaluated over the trajectory; it must be true."""
 
     type: Literal["expr"]
     expr: CelExpr
 
 
-class LlmJudgeExpectation(ATModel):
+class LlmJudgeExpectation(_Expectation):
     type: Literal["llm_judge"]
     rubric: RelPath
     threshold: Annotated[float, Field(ge=0, le=1)]
@@ -98,8 +143,12 @@ class LlmJudgeExpectation(ATModel):
 
 Expectation = Annotated[
     ToolCalledExpectation
+    | ToolNotCalledExpectation
     | RequiresBeforeExpectation
+    | ToolOrderExpectation
     | MaxToolCallsExpectation
+    | NoRepeatedCallsExpectation
+    | MaxStepsExpectation
     | ExprExpectation
     | LlmJudgeExpectation,
     Field(discriminator="type"),
