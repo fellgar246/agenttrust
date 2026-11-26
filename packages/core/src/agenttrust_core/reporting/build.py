@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from agenttrust_core.config.project import LoadedProject
+from agenttrust_core.evaluators.base import EVALUATOR_ID_PREFIX
 from agenttrust_core.harness.metrics import trial_counts
 from agenttrust_core.harness.pipeline import EXPECTATION_SCORE_PREFIX, HARNESS_EVALUATOR_ID
 from agenttrust_core.models.domain import (
@@ -22,7 +23,26 @@ from agenttrust_core.models.domain import (
 from agenttrust_core.models.enums import Severity
 from agenttrust_core.store.base import ResultStore
 
-__all__ = ["build_report", "expectation_failures"]
+__all__ = ["build_report", "expectation_failures", "not_evaluated_notes"]
+
+
+def not_evaluated_notes(records: Sequence[TrialRecord]) -> list[str]:
+    """One note per expectation type the evaluators could not evaluate, with its trials."""
+    trials: dict[str, set[str]] = {}
+    for record in records:
+        for score in record.scores:
+            if (
+                score.passed is None
+                and score.evaluator_id.startswith(EVALUATOR_ID_PREFIX)
+                and score.name.startswith(EXPECTATION_SCORE_PREFIX)
+            ):
+                kind = score.evaluator_id.removeprefix(EVALUATOR_ID_PREFIX)
+                trials.setdefault(kind, set()).add(record.trial.id)
+    return [
+        f"{kind} expectations were not evaluated in {len(ids)} trial(s): this version "
+        "cannot evaluate them yet, so they neither pass nor fail a trial"
+        for kind, ids in sorted(trials.items())
+    ]
 
 
 def expectation_failures(record: TrialRecord) -> tuple[ExpectationFailure, ...]:
@@ -130,6 +150,7 @@ def build_report(
             )
         )
 
+    notes.extend(not_evaluated_notes(records))
     errors = manifest.run.counts.error
     if errors:
         notes.append(

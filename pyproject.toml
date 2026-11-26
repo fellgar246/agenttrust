@@ -104,6 +104,7 @@ pythonpath = [
     "packages/core/tests/config",
     "packages/core/tests/store",
     "packages/core/tests/reporting",
+    "packages/core/tests/evaluators",
     "packages/cli/tests",
     "packages/sandbox/tests",
     "packages/sdk/tests",

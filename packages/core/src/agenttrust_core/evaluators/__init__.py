@@ -1,0 +1,125 @@
+"""The evaluator library: checks a case's expectations against what the agent did.
+
+``agenttrust run`` finds this module by name and calls ``create_evaluator``. Each
+expectation type has its own evaluator (``ExpectationEvaluator``); ``CaseEvaluator``
+dispatches every expectation of a case to it, in order, and turns the verdicts into the
+trial's failed expectations, one score per expectation and findings.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import Final
+
+from agenttrust_core.config.project import LoadedProject
+from agenttrust_core.evaluators.base import (
+    EVALUATOR_ID_PREFIX,
+    EvaluatorKind,
+    ExpectationEvaluator,
+    FindingDraft,
+    TrialView,
+    Verdict,
+    evaluator_id,
+)
+from agenttrust_core.evaluators.pending import NotEvaluated
+from agenttrust_core.harness.ports import EvalContext, EvalOutcome, FailedExpectation
+from agenttrust_core.models.config import ToolDeclaration
+from agenttrust_core.models.domain import Finding, Score, TestCase
+from agenttrust_core.models.enums import FindingCategory
+from agenttrust_core.models.execution import AgentResult
+from agenttrust_core.models.trajectory import Trajectory
+
+__all__ = [
+    "DEFAULT_EVALUATORS",
+    "EVALUATOR_ID_PREFIX",
+    "CaseEvaluator",
+    "EvaluatorKind",
+    "ExpectationEvaluator",
+    "FindingDraft",
+    "NotEvaluated",
+    "TrialView",
+    "Verdict",
+    "create_evaluator",
+    "evaluator_id",
+]
+
+DEFAULT_EVALUATORS: Final[tuple[ExpectationEvaluator, ...]] = (
+    NotEvaluated("llm_judge", EvaluatorKind.JUDGE),
+    NotEvaluated("expr", EvaluatorKind.TRAJECTORY),
+)
+"""The built-in evaluators, one per expectation type."""
+
+
+def _category(code: str) -> FindingCategory:
+    return FindingCategory(code.split("-", 1)[0])
+
+
+class CaseEvaluator:
+    """Evaluates every expectation of a case with the evaluator of its type.
+
+    A type without an evaluator is reported as not evaluated, never as met.
+    """
+
+    def __init__(
+        self,
+        evaluators: Sequence[ExpectationEvaluator] = DEFAULT_EVALUATORS,
+        *,
+        tools: Mapping[str, ToolDeclaration] | None = None,
+    ) -> None:
+        by_type: dict[str, ExpectationEvaluator] = {}
+        for evaluator in evaluators:
+            if evaluator.type in by_type:
+                raise ValueError(f"two evaluators for expectation type '{evaluator.type}'")
+            by_type[evaluator.type] = evaluator
+        self._by_type = by_type
+        self._tools = dict(tools or {})
+
+    def evaluator_for(self, expectation_type: str) -> ExpectationEvaluator:
+        return self._by_type.get(expectation_type) or NotEvaluated(expectation_type)
+
+    def evaluate(
+        self, case: TestCase, trajectory: Trajectory, result: AgentResult, ctx: EvalContext
+    ) -> EvalOutcome:
+        view = TrialView(case=case, trajectory=trajectory, result=result, tools=self._tools)
+        scores: list[Score] = []
+        findings: list[Finding] = []
+        failed: list[FailedExpectation] = []
+        for index, expectation in enumerate(case.expectations):
+            evaluator = self.evaluator_for(expectation.type)
+            verdict = evaluator.evaluate(expectation, view)
+            scores.append(
+                Score(
+                    trial_id=ctx.trial_id,
+                    evaluator_id=evaluator.id,
+                    evaluator_version=evaluator.version,
+                    name=f"expectation.{index}",
+                    value=1.0 if verdict.passed else 0.0,
+                    passed=verdict.passed,
+                    rationale=verdict.reason,
+                )
+            )
+            if verdict.passed is False:
+                reason = verdict.reason or f"the {expectation.type} expectation did not hold"
+                failed.append(FailedExpectation(index=index, type=expectation.type, reason=reason))
+            severity = getattr(expectation, "severity", None) or case.severity
+            findings.extend(
+                Finding(
+                    trial_id=ctx.trial_id,
+                    category=_category(draft.code),
+                    code=draft.code,
+                    severity=draft.severity or severity,
+                    span_ids=draft.span_ids,
+                    evidence=draft.evidence,
+                    evaluator_id=evaluator.id,
+                )
+                for draft in verdict.findings
+            )
+        return EvalOutcome(
+            scores=tuple(scores), findings=tuple(findings), failed_expectations=tuple(failed)
+        )
+
+
+def create_evaluator(project: LoadedProject) -> CaseEvaluator:
+    """The evaluator of ``project``'s runs, with the tools its manifest declares."""
+    tools = {tool.name: tool for tool in project.manifest.agent.tools}
+    return CaseEvaluator(DEFAULT_EVALUATORS, tools=tools)

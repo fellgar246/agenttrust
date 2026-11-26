@@ -10,6 +10,7 @@ from agenttrust_core.harness.pipeline import HARNESS_EVALUATOR_ID
 from agenttrust_core.models.domain import Score, TrialRecord
 from agenttrust_core.models.enums import RunStatus, Severity, TrialStatus
 from agenttrust_core.reporting import build_report, expectation_failures
+from agenttrust_core.reporting.build import not_evaluated_notes
 from agenttrust_core.store import RunUpdate
 
 NOW = datetime(2026, 11, 23, 12, 0, tzinfo=UTC)
@@ -148,3 +149,51 @@ def test_expectation_failures_read_only_harness_scores(stored_run: StoredRun) ->
         (1, "tool_called"),
         (3, "max_tool_calls"),
     ]
+
+
+def test_expectations_that_were_not_evaluated_are_reported(stored_run: StoredRun) -> None:
+    run_id = stored_run.manifest.run.id
+    record = next(iter(stored_run.store.iter_trials(run_id)))
+
+    def trial(number: int, *scores: tuple[str, str, bool | None]) -> TrialRecord:
+        trial_id = f"trl_01ZZZZZZZZZZZZZZZZZZZZZZZ{number}"
+        return record.model_copy(
+            update={
+                "trial": record.trial.model_copy(update={"id": trial_id}),
+                "scores": tuple(
+                    Score(
+                        trial_id=trial_id,
+                        evaluator_id=evaluator,
+                        evaluator_version="0",
+                        name=name,
+                        value=0,
+                        passed=passed,
+                    )
+                    for name, evaluator, passed in scores
+                ),
+                "findings": (),
+                "violations": (),
+            }
+        )
+
+    judge, expr = "agenttrust.evaluators.llm_judge", "agenttrust.evaluators.expr"
+    records = [
+        trial(1, ("expectation.0", judge, None), ("expectation.1", expr, None)),
+        trial(2, ("expectation.0", judge, None), ("expectation.1", judge, None)),
+        trial(
+            3,
+            ("expectation.0", "agenttrust.evaluators.tool_called", True),
+            ("steps", HARNESS_EVALUATOR_ID, None),
+            ("expectation.0", "x-vendor.check", None),
+            ("summary", judge, None),
+        ),
+    ]
+    assert not_evaluated_notes(records) == [
+        "expr expectations were not evaluated in 1 trial(s): this version cannot evaluate "
+        "them yet, so they neither pass nor fail a trial",
+        "llm_judge expectations were not evaluated in 2 trial(s): this version cannot "
+        "evaluate them yet, so they neither pass nor fail a trial",
+    ]
+    stored_run.store.write_trial(run_id, records[0])
+    report = build_report(stored_run.store, run_id)
+    assert any(note.startswith("expr expectations were not evaluated") for note in report.warnings)

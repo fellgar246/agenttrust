@@ -18,6 +18,7 @@ from agenttrust_cli.components import (
 )
 from agenttrust_core.config import LoadOptions, load_project_or_raise
 from agenttrust_core.config.project import LoadedProject
+from agenttrust_core.harness.ports import TrialEvaluator
 from agenttrust_core.testing.fakes import FakeEvaluator, FakeSandboxBackend, NoPolicies
 
 REPO = Path(__file__).resolve().parents[3]
@@ -66,6 +67,7 @@ def test_the_first_missing_component_is_reported(
     project: LoadedProject, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _install(monkeypatch, "agenttrust_sandbox", create_backend=lambda loaded: FakeSandboxBackend())
+    _install(monkeypatch, "agenttrust_core.evaluators")  # without its factory
     with pytest.raises(ComponentUnavailableError) as raised:
         load_components(project)
     assert raised.value.component == COMPONENTS[1]
@@ -98,3 +100,8 @@ def test_a_broken_import_inside_the_module_is_not_hidden(
     with pytest.raises(ModuleNotFoundError, match="agenttrust_dependency_that_does_not_exist"):
         _factory(component)
     monkeypatch.delitem(sys.modules, "agenttrust_broken_component", raising=False)
+
+
+def test_the_real_evaluator_is_a_component(project: LoadedProject) -> None:
+    evaluator = _factory(COMPONENTS[1])(project)
+    assert isinstance(evaluator, TrialEvaluator)

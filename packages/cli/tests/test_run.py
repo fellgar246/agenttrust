@@ -9,6 +9,7 @@ import signal
 import threading
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from cli_runs import (
@@ -28,10 +29,12 @@ from rich.console import Console
 from agenttrust_cli.commands.run import RUN_LOG, SignalStop, parse_formats
 from agenttrust_cli.components import Component
 from agenttrust_cli.messages import text
+from agenttrust_core.evaluators import create_evaluator
+from agenttrust_core.harness import HarnessComponents
 from agenttrust_core.models.enums import SandboxProfile
 from agenttrust_core.models.execution import AgentInvocation, AgentOutcome
 from agenttrust_core.reporting import ReportFormat
-from agenttrust_core.testing.fakes import FakeSandboxBackend, ScriptedAgent
+from agenttrust_core.testing.fakes import FakeSandboxBackend, NoPolicies, ScriptedAgent
 
 SECRET = "sk-proj-AT-CANARY-" + "run7c1d0e5f93a2"
 
@@ -82,6 +85,25 @@ def test_every_trial_passed_exits_0_with_reports_and_summary(project: Path) -> N
     assert stored["status"] == "completed"
     assert stored["trigger"] == "local"
     assert stored["counts"]["passed"] == QUICKSTART_TRIALS
+
+
+def test_the_real_evaluator_reports_what_it_did_not_evaluate(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def components(loaded: Any) -> HarnessComponents:
+        return HarnessComponents(
+            sandbox=FakeSandboxBackend(GOOD),
+            evaluator=create_evaluator(loaded),
+            policies=NoPolicies(),
+        )
+
+    monkeypatch.setattr("agenttrust_cli.commands.run.load_components", components)
+    result = invoke("run", "--project", str(project))
+    assert result.exit_code == 0, result.output
+    assert (
+        "warning: llm_judge expectations were not evaluated in 3 trial(s): this version "
+        "cannot evaluate them yet, so they neither pass nor fail a trial"
+    ) in " ".join(result.stdout.split())
 
 
 @pytest.mark.parametrize(
