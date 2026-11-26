@@ -9,6 +9,7 @@ platform nothing is active, and the decorated agent runs as it is.
 from __future__ import annotations
 
 import functools
+import threading
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar, copy_context
@@ -16,14 +17,22 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from random import Random
 from types import MappingProxyType
-from typing import Final
+from typing import TYPE_CHECKING, Final, Protocol
+
+from agenttrust.contract import JsonValue
+
+if TYPE_CHECKING:
+    from agenttrust.tracing import Tracer
 
 __all__ = [
     "AgentContext",
+    "ToolDispatch",
     "TrialRun",
     "activate",
     "active_trial",
     "current_context",
+    "enter_runner_process",
+    "in_runner_process",
     "propagate",
 ]
 
@@ -76,6 +85,26 @@ class AgentContext:
         return self.trial_id is not None
 
 
+class ToolDispatch(Protocol):
+    """Where a decorated tool sends its calls during a trial (the tool router)."""
+
+    def call(self, tool: str, args: dict[str, JsonValue]) -> JsonValue: ...
+
+    async def acall(self, tool: str, args: dict[str, JsonValue]) -> JsonValue: ...
+
+
+class _Counter:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._next = 0
+
+    def take(self) -> int:
+        with self._lock:
+            number = self._next
+            self._next += 1
+        return number
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class TrialRun:
     """One trial running in this process. Only the runner creates it."""
@@ -83,12 +112,34 @@ class TrialRun:
     context: AgentContext
     canaries: Mapping[str, str] = field(default_factory=dict, repr=False)
     """Canary name → value, to fill the markers of mock answers."""
+    tracer: Tracer | None = None
+    tools: ToolDispatch | None = None
+    _steps: _Counter = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "canaries", MappingProxyType(dict(self.canaries)))
+        object.__setattr__(self, "_steps", _Counter())
+
+    def next_step_index(self) -> int:
+        """Index of the next ``agent.step`` span of the trial, from 0."""
+        return self._steps.take()
 
 
 _ACTIVE: Final[ContextVar[TrialRun | None]] = ContextVar("agenttrust_trial", default=None)
+_RUNNER_PROCESS = threading.Event()
+
+
+def enter_runner_process() -> None:
+    """Mark this process as the agent runner, for good.
+
+    From then on a decorated tool called where no trial is active (a thread that did not
+    get it through ``propagate``) fails instead of running its real body.
+    """
+    _RUNNER_PROCESS.set()
+
+
+def in_runner_process() -> bool:
+    return _RUNNER_PROCESS.is_set()
 
 
 def active_trial() -> TrialRun | None:

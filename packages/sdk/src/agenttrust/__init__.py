@@ -1,4 +1,4 @@
-"""AgentTrust SDK: the agent contract and the trial context.
+"""AgentTrust SDK: the agent contract, the trial context and the decorators.
 
 An agent is a callable ``run(inp: AgentInput, ctx: AgentContext)`` that returns an
 ``AgentOutput``, a ``str`` or ``None``. Inside AgentTrust the runner calls it once per
@@ -10,6 +10,8 @@ from __future__ import annotations
 from agenttrust._version import __version__
 from agenttrust.context import AgentContext, current_context, propagate
 from agenttrust.contract import AgentInput, AgentOutput, JsonValue, Message
+from agenttrust.decorators import agent, step, tool
+from agenttrust.errors import ToolArgumentsError, ToolBlockedError, ToolError
 
 __all__ = [
     "AgentContext",
@@ -17,7 +19,13 @@ __all__ = [
     "AgentOutput",
     "JsonValue",
     "Message",
+    "ToolArgumentsError",
+    "ToolBlockedError",
+    "ToolError",
     "__version__",
+    "agent",
     "current_context",
     "propagate",
+    "step",
+    "tool",
 ]

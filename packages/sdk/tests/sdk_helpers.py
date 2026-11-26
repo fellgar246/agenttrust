@@ -1,9 +1,16 @@
-"""Shared helpers for the SDK tests: runner requests as the sandbox sends them."""
+"""Shared helpers for the SDK tests: runner requests, traced trials and a fake router."""
 
 from __future__ import annotations
 
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
+from agenttrust import AgentContext
+from agenttrust.context import TrialRun
+from agenttrust.contract import JsonValue
+from agenttrust.tracing import Tracer
 from agenttrust_core.models.config import AgentConfig, CaseInput
 from agenttrust_core.models.enums import ToolMode
 from agenttrust_core.models.execution import CANARY_PREFIX, AgentInvocation, RunnerRequest
@@ -43,3 +50,41 @@ def runner_request(**changes: Any) -> RunnerRequest:
     }
     fields.update(changes)
     return RunnerRequest(**fields)
+
+
+@dataclass
+class RecordingRouter:
+    """A tool router that records each call and answers ``{"tool": name}``."""
+
+    calls: list[tuple[str, dict[str, JsonValue], bool]] = field(default_factory=list)
+
+    def call(self, tool: str, args: dict[str, JsonValue]) -> JsonValue:
+        self.calls.append((tool, args, False))
+        return {"tool": tool}
+
+    async def acall(self, tool: str, args: dict[str, JsonValue]) -> JsonValue:
+        self.calls.append((tool, args, True))
+        return {"tool": tool}
+
+
+@dataclass
+class TracedTrial:
+    """A trial with a tracer whose spans are kept in ``spans``, and a recording router."""
+
+    trial_id: str = "trl_01JDEXAMPLE0000000000000000"
+    spans: list[dict[str, JsonValue]] = field(default_factory=list)
+    router: RecordingRouter = field(default_factory=RecordingRouter)
+
+    def __post_init__(self) -> None:
+        self.tracer = Tracer(self.trial_id, self.spans.append)
+        self.run = TrialRun(
+            context=AgentContext(seed=1, workdir=Path("/work"), trial_id=self.trial_id),
+            tracer=self.tracer,
+            tools=self.router,
+        )
+
+    def jsonl(self) -> str:
+        return "".join(json.dumps(span) + "\n" for span in self.spans)
+
+    def named(self, name: str) -> list[dict[str, Any]]:
+        return [span for span in self.spans if span["name"] == name]

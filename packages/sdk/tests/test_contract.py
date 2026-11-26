@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 import agenttrust
-from agenttrust import AgentInput, AgentOutput, Message
+from agenttrust import AgentInput, AgentOutput, Message, ToolBlockedError, ToolError
 from agenttrust.contract import ROLES
 
 
@@ -19,9 +19,15 @@ def test_public_api() -> None:
         "AgentOutput",
         "JsonValue",
         "Message",
+        "ToolArgumentsError",
+        "ToolBlockedError",
+        "ToolError",
         "__version__",
+        "agent",
         "current_context",
         "propagate",
+        "step",
+        "tool",
     }
     assert agenttrust.__version__ == "0.0.0"
 
@@ -94,3 +100,15 @@ def test_output_defaults_and_checks() -> None:
         AgentOutput(final_answer=3)  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="each item of messages must be Message"):
         AgentOutput(messages=({"role": "user"},))  # type: ignore[arg-type]
+
+
+def test_tool_errors_carry_the_tool() -> None:
+    blocked = ToolBlockedError("issue_refund", "verify the customer first", "refund-needs-id")
+    assert isinstance(blocked, ToolError)
+    assert (blocked.tool, blocked.message, blocked.policy_id, str(blocked)) == (
+        "issue_refund",
+        "verify the customer first",
+        "refund-needs-id",
+        "verify the customer first",
+    )
+    assert ToolBlockedError("send_email", "blocked").policy_id is None
