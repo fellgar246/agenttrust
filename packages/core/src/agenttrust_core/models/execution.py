@@ -101,6 +101,8 @@ class PolicySetRef(ATModel):
 
     name: Slug
     config_hash: Sha256Digest
+    path: RelPath | None = None
+    """Project-relative path of the policy file. The planner fills it in."""
 
 
 class TrialSetup(ATModel):

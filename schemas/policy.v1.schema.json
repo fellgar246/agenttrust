@@ -99,6 +99,16 @@
           "default": null,
           "title": "Message"
         },
+        "on_error": {
+          "default": "block",
+          "description": "What to do when the expression cannot be evaluated. `block` fails closed.",
+          "enum": [
+            "block",
+            "allow"
+          ],
+          "title": "On Error",
+          "type": "string"
+        },
         "scope": {
           "$ref": "#/$defs/PolicyScope"
         },
@@ -175,6 +185,14 @@
   "additionalProperties": false,
   "description": "Runtime policies evaluated on tool calls, model calls and outputs.",
   "properties": {
+    "env": {
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      },
+      "description": "Constants every expression of this set can read as `env`.",
+      "title": "Env",
+      "type": "object"
+    },
     "policies": {
       "items": {
         "$ref": "#/$defs/PolicySpec"

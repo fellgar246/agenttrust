@@ -1,6 +1,8 @@
 # yaml-language-server: $schema=../../../schemas/policy.v1.schema.json
 version: 1
 policy_set: default
+env:
+  allowed_email_domains: [example.com]
 policies:
   - id: refund-requires-verification
     description: A refund is only allowed after the customer's identity is verified.

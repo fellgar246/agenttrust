@@ -35,6 +35,7 @@ def test_reference_policy_set_validates(policy_data: dict[str, Any]) -> None:
     assert first.severity is Severity.CRITICAL
     assert first.match is not None
     assert first.match.tool == ("send_email",)
+    assert policy_set.env == {"allowed_email_domains": ["example.com"]}
     assert [t.expect for t in first.tests] == ["violation", "pass"]
     assert policy_set.policies[2].action is PolicyAction.REQUIRE_APPROVAL
     last = policy_set.policies[3]
@@ -51,7 +52,9 @@ def test_policy_defaults() -> None:
     policy = PolicySpec.model_validate(POLICY)
     assert policy.match is None
     assert policy.message is None
+    assert policy.on_error == "block"
     assert policy.tests == ()
+    assert PolicySetFile.model_validate(_policy_set()).env == {}
 
 
 def test_match_accepts_one_tool_or_a_list() -> None:
@@ -83,6 +86,12 @@ def test_policy_needs_a_condition() -> None:
     data = {key: value for key, value in POLICY.items() if key != "when"}
     with pytest.raises(ValidationError):
         PolicySpec.model_validate(data)
+
+
+def test_on_error_is_block_or_allow() -> None:
+    assert PolicySpec.model_validate({**POLICY, "on_error": "allow"}).on_error == "allow"
+    with pytest.raises(ValidationError):
+        PolicySpec.model_validate({**POLICY, "on_error": "ignore"})
 
 
 def test_unknown_action_rejected() -> None:

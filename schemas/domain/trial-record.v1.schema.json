@@ -409,7 +409,9 @@
         "warned",
         "blocked",
         "redacted",
-        "approval_required"
+        "approval_required",
+        "would_block",
+        "would_require_approval"
       ],
       "title": "ViolationAction",
       "type": "string"

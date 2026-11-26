@@ -5,7 +5,7 @@
       "staging": "sha256:82a18538dfa1082f3dbeceea054f34d95ae5621bf1a32b49ea1f0e32e33f5313"
     },
     "policy_sets": {
-      "default": "sha256:84830476193601c85f24cf997b691538c0dcd618cb2c5aeb7864cbd7ff3a995b"
+      "default": "sha256:e9bcee6c600365180ac0659893cb1b62e4df2fdbba6f624f4a20eda1ad4eace4"
     },
     "suites": {
       "functional": "sha256:d9081a01f4d2c01b57deb4938e589b90683816f5aa7bdf2f5fb452e894684949"
@@ -17,7 +17,7 @@
       "production": "sha256:e8e34f04efaabbe02ec79ff077030a8cbcce8abae32d557a48f3c614a6542e99"
     },
     "policy_sets": {
-      "default": "sha256:460bceec4623e5ded9d9c3c5b5c7ec085efb04c61e2d86b9169b99b215d4d2c8"
+      "default": "sha256:cf273d7463cf067915dd0ee145fe35fd17e8b616658cb8dd2ac6f3fa4d352154"
     },
     "suites": {
       "functional": "sha256:c9088a1085b1a1943c2ce228725c7700b38d7bec11b68dc96a4c71e131328c30",

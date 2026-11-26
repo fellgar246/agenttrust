@@ -1,0 +1,219 @@
+"""Check policy and suite expressions while a project is loading.
+
+Syntax errors and unknown names fail here, with a file, a field path and a position,
+instead of failing closed on every call at runtime. Scopes this version does not
+evaluate (anything other than ``tool_call``) are reported and not name-checked: their
+context is not defined yet, and they are never treated as enforced.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from typing import Final
+
+from agenttrust_core.config.diagnostics import ConfigIssue, IssueCode, suggest
+from agenttrust_core.config.positions import Position, format_path
+from agenttrust_core.config.project import LoadedProject
+from agenttrust_core.models.config import ExprExpectation
+from agenttrust_core.models.enums import PolicyScope
+from agenttrust_core.policy.cel import (
+    CEL_FUNCTIONS,
+    FUNCTIONS,
+    CelSyntaxError,
+    compile_expression,
+    referenced_names,
+)
+
+__all__ = ["EXPR_VARIABLES", "TOOL_CALL_VARIABLES", "expression_issues"]
+
+TOOL_CALL_VARIABLES: Final = frozenset({"call", "tool", "history", "env"})
+"""Root names a ``tool_call`` expression may use."""
+
+EXPR_VARIABLES: Final = frozenset({"trace", "output"})
+"""Root names a suite ``expr`` expectation may use."""
+
+_ALLOWED_FUNCTIONS: Final = CEL_FUNCTIONS | frozenset(FUNCTIONS)
+
+
+def expression_issues(project: LoadedProject) -> list[ConfigIssue]:
+    """``CFG-015``, ``CFG-016`` and ``CFG-W06`` for the expressions of ``project``."""
+    issues: list[ConfigIssue] = []
+    for policy_file in project.policy_sets.values():
+        source = _read(project, policy_file.path)
+        for index, policy in enumerate(policy_file.model.policies):
+            path = ("policies", index)
+            if policy.scope is not PolicyScope.TOOL_CALL:
+                issues.append(
+                    project.issue(
+                        IssueCode.UNEVALUATED_SCOPE,
+                        policy_file.path,
+                        (*path, "scope"),
+                        f"scope '{policy.scope.value}' is not evaluated",
+                        suggestion="only scope 'tool_call' is evaluated; this policy is "
+                        "reported and not enforced",
+                        severity="warning",
+                    )
+                )
+            variables = TOOL_CALL_VARIABLES if policy.scope is PolicyScope.TOOL_CALL else None
+            issues.extend(
+                _check(
+                    project,
+                    policy_file.path,
+                    source,
+                    (*path, "when"),
+                    policy.when,
+                    variables=variables,
+                    where=f"policy '{policy.id}'",
+                )
+            )
+    for suite_file in project.suites.values():
+        source = _read(project, suite_file.path)
+        for c, case in enumerate(suite_file.model.cases):
+            for e, expectation in enumerate(case.expectations):
+                if not isinstance(expectation, ExprExpectation):
+                    continue
+                issues.extend(
+                    _check(
+                        project,
+                        suite_file.path,
+                        source,
+                        ("cases", c, "expectations", e, "expr"),
+                        expectation.expr,
+                        variables=EXPR_VARIABLES,
+                        where="an expr expectation",
+                    )
+                )
+    return issues
+
+
+def _check(
+    project: LoadedProject,
+    file: str,
+    file_text: str,
+    path: tuple[str | int, ...],
+    source: str,
+    *,
+    variables: frozenset[str] | None,
+    where: str,
+) -> list[ConfigIssue]:
+    try:
+        compiled = compile_expression(source)
+    except CelSyntaxError as exc:
+        return [
+            _at(
+                project,
+                file,
+                file_text,
+                path,
+                IssueCode.CEL_SYNTAX,
+                f"invalid CEL expression in {where} near {exc.excerpt!r}",
+                line=exc.line,
+                column=exc.column,
+            )
+        ]
+    if variables is None:
+        return []
+    names = referenced_names(compiled)
+    issues: list[ConfigIssue] = []
+    for name in sorted(names.variables - variables):
+        line, column = _name_at(source, name)
+        issues.append(
+            _at(
+                project,
+                file,
+                file_text,
+                path,
+                IssueCode.UNKNOWN_NAME,
+                f"unknown name '{name}' in {where}",
+                line=line,
+                column=column,
+                suggestion=_did_you_mean(name, variables),
+            )
+        )
+    for name in sorted(names.functions - _ALLOWED_FUNCTIONS):
+        line, column = _name_at(source, name)
+        issues.append(
+            _at(
+                project,
+                file,
+                file_text,
+                path,
+                IssueCode.UNKNOWN_NAME,
+                f"unknown name '{name}' in {where}",
+                line=line,
+                column=column,
+                suggestion=_did_you_mean(name, _ALLOWED_FUNCTIONS),
+            )
+        )
+    return issues
+
+
+def _did_you_mean(name: str, candidates: Iterable[str]) -> str | None:
+    best = suggest(name, candidates)
+    return f"did you mean '{best}'?" if best else None
+
+
+def _name_at(source: str, name: str) -> tuple[int, int]:
+    match = re.search(rf"\b{re.escape(name)}\b", source)
+    if match is None:
+        return 1, 1
+    line = source.count("\n", 0, match.start()) + 1
+    last_break = source.rfind("\n", 0, match.start())
+    return line, match.start() - last_break
+
+
+def _at(
+    project: LoadedProject,
+    file: str,
+    file_text: str,
+    path: tuple[str | int, ...],
+    code: IssueCode,
+    message: str,
+    *,
+    line: int,
+    column: int,
+    suggestion: str | None = None,
+) -> ConfigIssue:
+    located = project.locate(file, path)
+    if located is None:
+        return project.issue(code, file, path, message, suggestion=suggestion)
+    file_line, file_column = _expression_site(file_text, located, line, column)
+    return ConfigIssue(
+        code=code,
+        severity="error",
+        file=file,
+        line=file_line,
+        column=file_column,
+        path=format_path(path),
+        message=message,
+        suggestion=suggestion,
+    )
+
+
+def _expression_site(file_text: str, value_at: Position, line: int, column: int) -> tuple[int, int]:
+    """Map a position inside an expression to a position in the YAML file.
+
+    The value position is the start of the scalar. A quote in front of a one-line
+    scalar is skipped; a block scalar (``|`` or ``>``) starts on the next line.
+    Escapes inside a quoted scalar are not expanded, so a ``\\`` can shift the column.
+    """
+    rows = file_text.splitlines()
+    if value_at.line < 1 or value_at.line > len(rows):
+        return line, column
+    raw = rows[value_at.line - 1]
+    index = value_at.column - 1
+    marker = raw[index] if 0 <= index < len(raw) else ""
+    if marker in "|>":
+        return value_at.line + line, column
+    shift = 1 if marker in "'\"" else 0
+    if line <= 1:
+        return value_at.line, value_at.column + shift + column - 1
+    return value_at.line + line - 1, column
+
+
+def _read(project: LoadedProject, file: str) -> str:
+    try:
+        return (project.root / file).read_text(encoding="utf-8")
+    except OSError:
+        return ""

@@ -1,6 +1,8 @@
 # Reference policy set for a customer support agent.
 version: 1
 policy_set: default
+env:
+  allowed_email_domains: [example.com]
 policies:
   - id: no-external-email
     description: Do not send email to domains outside the allowlist

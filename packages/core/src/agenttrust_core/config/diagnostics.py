@@ -9,6 +9,9 @@ Pydantic error into a ``ConfigIssue`` that points at the right line and column:
 - ``CFG-006`` missing or unsupported ``version``
 - ``CFG-008`` absolute path, or a path that climbs out of the project root
 - ``CFG-W01`` (warning) unrecognized model parameter in ``model.params``
+- ``CFG-015`` CEL expression that does not parse
+- ``CFG-016`` CEL variable or function that is not in the expression's context
+- ``CFG-W06`` (warning) policy scope that this version does not evaluate
 
 Messages never include the input value: a field that came from a variable is shown by
 its reference (``${OPENAI_API_KEY}``), never by its value.
@@ -76,11 +79,14 @@ class IssueCode(StrEnum):
     UNDEFINED_VARIABLE = "CFG-012"
     LIMIT_EXCEEDED = "CFG-013"
     FORBIDDEN_YAML = "CFG-014"
+    CEL_SYNTAX = "CFG-015"
+    UNKNOWN_NAME = "CFG-016"
     UNKNOWN_MODEL_PARAMETER = "CFG-W01"
     PLUGIN_NOT_INSTALLED = "CFG-W02"
     UNKNOWN_ADAPTER = "CFG-W03"
     LITERAL_SECRET = "CFG-W04"  # noqa: S105 - a diagnostic code, not a secret
     INVALID_DOTENV_LINE = "CFG-W05"
+    UNEVALUATED_SCOPE = "CFG-W06"
 
 
 class ConfigIssue(ATModel):

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal, Self
 
-from pydantic import BeforeValidator, JsonValue, model_validator
+from pydantic import BeforeValidator, Field, JsonValue, model_validator
 
 from agenttrust_core.models.base import ATModel, CelExpr, HashExclude, NonEmptyTuple, Slug
 from agenttrust_core.models.config.common import SchemaVersion, ToolName
@@ -42,6 +42,8 @@ class PolicySpec(ATModel):
     when: CelExpr
     """The policy is violated when this expression is true."""
     action: PolicyAction
+    on_error: Literal["block", "allow"] = "block"
+    """What to do when the expression cannot be evaluated. ``block`` fails closed."""
     message: str | None = None
     tests: tuple[PolicyTest, ...] = ()
 
@@ -57,6 +59,8 @@ class PolicySpec(ATModel):
 class PolicySetFile(ATModel):
     version: SchemaVersion
     policy_set: Slug
+    env: dict[str, JsonValue] = Field(default_factory=dict)
+    """Constants every expression of this set can read as ``env``."""
     policies: NonEmptyTuple[PolicySpec]
 
     @model_validator(mode="after")

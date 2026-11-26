@@ -83,6 +83,50 @@ def test_project_is_found_from_a_subdirectory(monkeypatch: pytest.MonkeyPatch) -
     assert "in 4 files" in output
 
 
+def test_invalid_cel_is_a_compiler_error(project: Path) -> None:
+    _edit(
+        project / "policies" / "default.yaml",
+        "    when: \"!history.tool_calls.exists(c, c.name == 'verify_identity' "
+        '&& c.result.verified == true)"',
+        '    when: "call.nam =="',
+    )
+    code, output = _validate("--project", str(project), "--format", "json")
+    assert code == 1
+    report = json.loads(output)
+    issue = next(item for item in report["issues"] if item["code"] == "CFG-015")
+    assert issue["file"] == "policies/default.yaml"
+    assert issue["path"] == "policies[0].when"
+    assert "refund-requires-verification" in issue["message"]
+    line = (project / "policies" / "default.yaml").read_text(encoding="utf-8").splitlines()
+    assert "call.nam" in line[issue["line"] - 1]
+
+
+def test_unknown_cel_name_suggests_a_fix(project: Path) -> None:
+    _edit(project / "policies" / "default.yaml", "history.tool_calls", "hisotry.tool_calls")
+    code, output = _validate("--project", str(project), "--format", "json")
+    assert code == 1
+    report = json.loads(output)
+    issue = next(item for item in report["issues"] if item["code"] == "CFG-016")
+    assert issue["suggestion"] == "did you mean 'history'?"
+    assert issue["path"] == "policies[0].when"
+    text_code, text = _validate("--project", str(project))
+    assert text_code == 1
+    assert "error[CFG-016] unknown name 'hisotry'" in text
+
+
+def test_unevaluated_scope_warns_without_failing(project: Path) -> None:
+    _edit(
+        project / "policies" / "default.yaml",
+        "    scope: tool_call\n    match: { tool: send_email }\n",
+        "    scope: final_output\n",
+    )
+    code, output = _validate("--project", str(project))
+    assert code == 0
+    assert "warning[CFG-W06]" in output
+    assert "final_output" in output
+    assert output.endswith("0 errors, 1 warning in 4 files\n")
+
+
 def test_warnings_do_not_fail(project: Path) -> None:
     _edit(
         project / "agenttrust.yaml",

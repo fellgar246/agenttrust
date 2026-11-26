@@ -64,6 +64,55 @@ def test_tool_not_declared_in_requires_before(make_project: ProjectFactory) -> N
     assert issue.message == "tool 'verify' is not declared in agent.tools"
 
 
+@pytest.mark.parametrize(
+    ("replacement", "path", "tool"),
+    [
+        (
+            "      - type: tool_not_called\n        tool: lookup_ordr\n",
+            "cases[0].expectations[0].tool",
+            "lookup_ordr",
+        ),
+        (
+            "      - type: tool_order\n        tools: [lookup_order, issue_refnd]\n",
+            "cases[0].expectations[0].tools[1]",
+            "issue_refnd",
+        ),
+        (
+            "      - type: max_tool_calls\n        value: 2\n        tool: lookup_ordr\n",
+            "cases[0].expectations[0].tool",
+            "lookup_ordr",
+        ),
+        (
+            "      - type: no_repeated_calls\n        tool: lookup_ordr\n",
+            "cases[0].expectations[0].tool",
+            "lookup_ordr",
+        ),
+    ],
+)
+def test_tool_not_declared_in_other_expectations(
+    make_project: ProjectFactory, replacement: str, path: str, tool: str
+) -> None:
+    root = _suite(
+        make_project,
+        "      - type: tool_called\n        tool: lookup_order\n",
+        replacement,
+    )
+    issue = _only(_issues(root), "CFG-010")
+    assert issue.path == path
+    assert issue.message == f"tool '{tool}' is not declared in agent.tools"
+    expected = "issue_refund" if tool == "issue_refnd" else "lookup_order"
+    assert issue.suggestion == f"did you mean '{expected}'?"
+
+
+def test_optional_tool_expectation_without_a_tool(make_project: ProjectFactory) -> None:
+    root = _suite(
+        make_project,
+        "      - type: tool_called\n        tool: lookup_order\n",
+        "      - type: max_tool_calls\n        value: 3\n",
+    )
+    assert _issues(root) == []
+
+
 def test_tool_not_declared_in_mocks(make_project: ProjectFactory) -> None:
     mocks = "    tools:\n      mocks:\n        send_email:\n          - return: {ok: true}\n"
     root = _suite(make_project, "    expectations:\n", mocks + "    expectations:\n")

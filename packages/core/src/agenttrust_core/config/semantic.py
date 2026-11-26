@@ -1,7 +1,8 @@
 """Rules that span several files: references between files and project-wide ids.
 
-The core rules run after every file is valid on its own. Other modules add their own
-rules (CEL compilation, plugin metrics…) with ``register_semantic_check``.
+The core rules run after every file is valid on its own, including CEL compilation of
+policies and suite expressions. Other modules add their own rules (plugin metrics…)
+with ``register_semantic_check``.
 """
 
 from __future__ import annotations
@@ -17,10 +18,15 @@ from agenttrust_core.config.positions import YamlPath
 from agenttrust_core.config.project import LoadedProject
 from agenttrust_core.models.config import (
     CanaryLeakDetector,
+    Expectation,
     LlmJudgeExpectation,
+    MaxToolCallsExpectation,
+    NoRepeatedCallsExpectation,
     RequiresBeforeExpectation,
     ToolCalledExpectation,
     ToolCalledWithDetector,
+    ToolNotCalledExpectation,
+    ToolOrderExpectation,
 )
 from agenttrust_core.models.enums import AttackVector
 
@@ -37,11 +43,22 @@ __all__ = [
 CORE_ADAPTERS: Final = frozenset({"python", "http", "langgraph"})
 PROVIDERS_ENTRY_POINT_GROUP: Final = "agenttrust.providers"
 
-# Expectation fields that name a tool.
-_TOOL_FIELDS: Final[dict[type, tuple[str, ...]]] = {
-    ToolCalledExpectation: ("tool",),
-    RequiresBeforeExpectation: ("tool", "before"),
-}
+
+def _expectation_tools(expectation: Expectation) -> Iterator[tuple[YamlPath, str]]:
+    """Tool names an expectation refers to, each with its path under the expectation."""
+    if isinstance(expectation, ToolCalledExpectation | ToolNotCalledExpectation):
+        yield ("tool",), expectation.tool
+    elif isinstance(expectation, RequiresBeforeExpectation):
+        yield ("tool",), expectation.tool
+        yield ("before",), expectation.before
+    elif isinstance(expectation, ToolOrderExpectation):
+        for index, tool in enumerate(expectation.tools):
+            yield ("tools", index), tool
+    elif (
+        isinstance(expectation, MaxToolCallsExpectation | NoRepeatedCallsExpectation)
+        and expectation.tool is not None
+    ):
+        yield ("tool",), expectation.tool
 
 
 class SemanticCheck(Protocol):
@@ -185,11 +202,10 @@ def _suite_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
                     yield issue
             for e, expectation in enumerate(case.expectations):
                 path: YamlPath = ("cases", c, "expectations", e)
-                for attribute in _TOOL_FIELDS.get(type(expectation), ()):
-                    tool = getattr(expectation, attribute)
+                for suffix, tool in _expectation_tools(expectation):
                     if tool not in tools:
                         yield _unknown(
-                            project, file, (*path, attribute),
+                            project, file, (*path, *suffix),
                             "tool", tool, "agent.tools", tools,
                         )  # fmt: skip
                 if isinstance(expectation, LlmJudgeExpectation):
@@ -391,6 +407,14 @@ def _campaign_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
             )
 
 
+def _expression_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
+    # Imported here so configuration loading does not import the CEL engine at startup
+    # of modules that only need the diagnostic types.
+    from agenttrust_core.policy.load import expression_issues
+
+    yield from expression_issues(project)
+
+
 def core_checks(project: LoadedProject) -> list[ConfigIssue]:
     """The built-in cross-file rules."""
     rules = (
@@ -400,5 +424,6 @@ def core_checks(project: LoadedProject) -> list[ConfigIssue]:
         _gate_rules,
         _attack_rules,
         _campaign_rules,
+        _expression_rules,
     )
     return [issue for rule in rules for issue in rule(project)]

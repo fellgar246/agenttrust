@@ -100,6 +100,10 @@ class ViolationAction(StrEnum):
     BLOCKED = "blocked"
     REDACTED = "redacted"
     APPROVAL_REQUIRED = "approval_required"
+    WOULD_BLOCK = "would_block"
+    """The policy would have blocked the call; nothing enforced it (an imported trace)."""
+    WOULD_REQUIRE_APPROVAL = "would_require_approval"
+    """The policy would have required approval; nothing enforced it."""
 
 
 class PolicyAction(StrEnum):

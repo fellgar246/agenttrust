@@ -32,7 +32,9 @@ def _codes(root: Path, options: LoadOptions = NO_ENV) -> list[tuple[str, str, st
 def test_valid_full_project() -> None:
     result = load_project(PROJECTS / "valid_full", NO_ENV)
     assert result.ok
-    assert result.issues == ()
+    assert [(issue.code, issue.severity, issue.path) for issue in result.issues] == [
+        ("CFG-W06", "warning", "policies[3].scope"),
+    ]
     project = result.project
     assert project is not None
     assert project.root == (PROJECTS / "valid_full").resolve()
