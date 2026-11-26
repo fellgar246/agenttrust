@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import textwrap
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -104,17 +105,29 @@ def tool_request(
     mocks: dict[str, list[dict[str, Any]]] | None = None,
     tools: list[dict[str, Any]] | None = None,
     tool_mode: str = "mock",
+    agent: dict[str, Any] | None = None,
+    policies: list[dict[str, Any]] | None = None,
+    content: str = "Where is order 1002?",
     **changes: Any,
 ) -> RunnerRequest:
-    """A request whose agent declares ``tools`` (the support tools by default)."""
-    agent = {**AGENT.model_dump(mode="json"), "tools": TOOLS if tools is None else tools}
+    """A request whose agent declares ``tools`` (the support tools by default).
+
+    ``agent`` replaces fields of the agent (``entrypoint``, ``adapter``…).
+    """
+    agent_fields = {
+        **AGENT.model_dump(mode="json"),
+        "tools": TOOLS if tools is None else tools,
+        **(agent or {}),
+    }
     base = runner_request()
     invocation = AgentInvocation.model_validate(
         {
             **base.invocation.model_dump(mode="json", by_alias=True),
-            "agent": agent,
+            "agent": agent_fields,
             "tool_mode": tool_mode,
             "mocks": mocks or {},
+            "policies": policies or [],
+            "input": case_input(content).model_dump(mode="json"),
         }
     )
     return runner_request(invocation=invocation, **changes)
@@ -134,3 +147,12 @@ class RoutedTrial:
 
     def named(self, name: str) -> list[dict[str, Any]]:
         return [span for span in self.spans if span["name"] == name]
+
+
+def write_agent(root: Path, code: str, *, package: str = "trial_agent") -> str:
+    """Write ``code`` as ``<package>/main.py`` under ``root``; return its entrypoint."""
+    directory = root / package
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "__init__.py").write_text("", encoding="utf-8")
+    (directory / "main.py").write_text(textwrap.dedent(code), encoding="utf-8")
+    return f"{package}.main:run"
