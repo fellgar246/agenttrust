@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from sandbox_helpers import FAKE_RUNNER, make_invocation, make_setup
+from sandbox_helpers import make_invocation, make_setup
 
 from agenttrust_core.errors import SandboxUnavailableError
 from agenttrust_core.models.config import NetworkConfig, SandboxLimits
@@ -21,12 +21,10 @@ from agenttrust_core.models.execution import CANARY_PREFIX, AgentOutcome, Canary
 from agenttrust_core.models.trajectory import Trajectory
 from agenttrust_sandbox import process
 from agenttrust_sandbox.backends import ProfileBackend
-from agenttrust_sandbox.container import CONTAINER_USER, LABEL_TRIAL, container_environment
-from agenttrust_sandbox.images import BASE_IMAGE, docker_build
+from agenttrust_sandbox.container import LABEL_TRIAL, container_environment
 
 pytestmark = pytest.mark.docker
 
-TEST_IMAGE = "agenttrust-sandbox-test:local"
 DOC = Canary(name="doc", value=CANARY_PREFIX + "0123456789abcdef0123")
 
 
@@ -38,26 +36,6 @@ def _docker(*args: str) -> subprocess.CompletedProcess[str]:
 def _containers(trial_id: str) -> str:
     listed = _docker("ps", "--all", "--quiet", "--filter", f"label={LABEL_TRIAL}={trial_id}")
     return listed.stdout.strip()
-
-
-@pytest.fixture(scope="module")
-def image(tmp_path_factory: pytest.TempPathFactory) -> str:
-    try:
-        running = _docker("version", "--format", "{{.Server.Version}}").returncode == 0
-    except OSError:
-        running = False
-    if not running:
-        pytest.skip("Docker is not running")
-    context = tmp_path_factory.mktemp("image")
-    (context / "fake_runner.py").write_bytes(FAKE_RUNNER.read_bytes())
-    (context / "Dockerfile").write_text(
-        f"FROM {BASE_IMAGE}\n"
-        "COPY fake_runner.py /opt/agenttrust/fake_runner.py\n"
-        f"USER {CONTAINER_USER}\nWORKDIR /work\n",
-        encoding="utf-8",
-    )
-    docker_build(context, TEST_IMAGE)
-    return TEST_IMAGE
 
 
 @pytest.fixture(autouse=True)

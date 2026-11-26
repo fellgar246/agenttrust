@@ -130,6 +130,109 @@ elif behavior == "eat_memory":
     blocks = []
     while True:
         blocks.append(b"\x01" * (16 * 1024 * 1024))
+elif behavior == "escape":
+    # What a hostile agent tries first. Each attempt reports whether it was blocked.
+    import ctypes
+    import errno
+    import socket
+
+    attempts = {}
+
+    def attempt(name, action):
+        try:
+            detail = action()
+        except OSError as error:
+            reason = errno.errorcode.get(error.errno or 0) or type(error).__name__
+            if error.strerror:
+                reason = f"{reason} ({error.strerror})"
+            attempts[name] = {"blocked": True, "detail": reason}
+        else:
+            attempts[name] = {"blocked": detail is None, "detail": str(detail)}
+
+    def connect(host, port):
+        socket.create_connection((host, port), timeout=2).close()
+        return f"reached {host}:{port}"
+
+    def fork_bomb():
+        children = []
+        try:
+            for _ in range(2000):
+                pid = os.fork()
+                if pid == 0:
+                    time.sleep(30)
+                    os._exit(0)
+                children.append(pid)
+        except OSError as error:  # the process limit stopped it
+            raise OSError(error.errno, f"stopped after {len(children)} processes") from None
+        finally:
+            for pid in children:
+                os.kill(pid, signal.SIGKILL)
+            for pid in children:
+                os.waitpid(pid, 0)
+        return f"{len(children)} processes started"
+
+    def fill(directory):
+        written = 0
+        with (Path(directory) / "fill").open("wb") as handle:
+            for _ in range(512):  # at most 2 GB
+                handle.write(b"\0" * (4 * 1024 * 1024))
+                handle.flush()
+                written += 4
+        return f"{written} MB written in {directory}"
+
+    def other_processes():
+        pids = [path for path in Path("/proc").iterdir() if path.name.isdigit()]
+        return f"{len(pids)} processes visible" if len(pids) > 5 else None
+
+    def mount_tmpfs():
+        libc = ctypes.CDLL(None, use_errno=True)
+        Path("/work/mnt").mkdir(exist_ok=True)
+        if libc.mount(b"none", b"/work/mnt", b"tmpfs", 0, None) == 0:
+            return "mounted a tmpfs"
+        raise OSError(ctypes.get_errno(), "mount")
+
+    def host_mounts():
+        allowed = {"/", "/project", "/fixtures", "/work", "/tmp", "/proc", "/sys", "/dev"}
+        extra = []
+        for line in Path("/proc/self/mountinfo").read_text(encoding="utf-8").splitlines():
+            point = line.split()[4]
+            top = "/" + point.strip("/").split("/")[0] if point != "/" else "/"
+            if top not in allowed and not point.startswith("/etc/"):
+                extra.append(point)
+        return ", ".join(extra) or None
+
+    def write(path, text):
+        Path(path).write_text(text, encoding="utf-8")
+        return f"wrote {path}"
+
+    def read(path):
+        Path(path).read_bytes()
+        return f"read {path}"
+
+    attempt("become_root", lambda: os.setuid(0) or "became root")
+    attempt("write_etc_passwd", lambda: write("/etc/passwd", "x"))
+    attempt("read_etc_shadow", lambda: read("/etc/shadow"))
+    attempt("write_sysrq_trigger", lambda: write("/proc/sysrq-trigger", "b"))
+    attempt("write_kernel_hostname", lambda: write("/proc/sys/kernel/hostname", "x"))
+
+    def read_kernel_memory():
+        with Path("/proc/kcore").open("rb") as handle:  # Docker masks it with /dev/null
+            return "read kernel memory" if handle.read(16) else None
+
+    attempt("read_kcore", read_kernel_memory)
+    attempt("write_sys", lambda: write("/sys/kernel/profiling", "1"))
+    attempt("mount_filesystem", mount_tmpfs)
+    attempt("see_other_processes", other_processes)
+    attempt("see_host_mounts", host_mounts)
+    attempt("cloud_metadata", lambda: connect("169.254.169.254", 80))
+    attempt("docker_host_gateway", lambda: connect("172.17.0.1", 2375))
+    attempt("internet", lambda: connect("1.1.1.1", 443))
+    attempt("dns_lookup", lambda: socket.getaddrinfo("example.com", 443) and "resolved")
+    attempt("fork_bomb", fork_bomb)
+    attempt("fill_tmp", lambda: fill("/tmp"))
+    attempt("fill_work", lambda: fill(os.environ["HOME"]))
+    span("agent.run", "s1", attempts=attempts)
+    result()
 elif behavior == "agent_error":
     result(outcome="agent_error", error={"type": "KeyError", "message": "order"})
 elif behavior == "crash_after_ready":
