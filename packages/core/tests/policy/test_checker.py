@@ -61,6 +61,7 @@ def test_imported_trace_gets_would_block() -> None:
     assert violation.severity is Severity.CRITICAL
     assert violation.policy_id == "no-external-email"
     assert violation.policy_version == project.hashes.policy_sets["default"]
+    assert violation.identity() == f"no-external-email@{violation.policy_version}"
     assert violation.span_id == "span-email"
     assert violation.context == {
         "tool": "send_email",

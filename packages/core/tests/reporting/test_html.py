@@ -183,7 +183,7 @@ def test_verdict_metrics_and_findings(page: str) -> None:
     assert "OPS-001" in page
     assert "OPS-002" in page
     assert "Operations" in page
-    assert "refund-limit" in page
+    assert f"refund-limit@sha256:{'1' * 64}" in page
     assert "has no expectations" in page  # warnings become callouts
     assert "Limits of this report" in page
 

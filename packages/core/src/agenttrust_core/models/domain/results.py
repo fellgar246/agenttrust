@@ -115,3 +115,7 @@ class Violation(ATModel):
     action_taken: ViolationAction
     span_id: str | None = None
     context: JsonValue = None
+
+    def identity(self) -> str:
+        """``policy_id@version``, the version being the policy set hash."""
+        return f"{self.policy_id}@{self.policy_version}"

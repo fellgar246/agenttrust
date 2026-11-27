@@ -368,7 +368,7 @@ def _view(report: RunReport, trajectories: Mapping[str, Trajectory]) -> _View:
         ),
         violations=tuple(
             (
-                entry.violation.policy_id,
+                entry.violation.identity(),
                 entry.violation.severity.value,
                 entry.violation.action_taken.value,
                 f"{entry.suite} / {entry.case_id} [{entry.attempt}]",
