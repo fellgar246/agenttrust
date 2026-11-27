@@ -33,6 +33,18 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "option.lenient_env": "Treat unset variables as warnings (default outside CI).",
         "option.no_color": "Do not use colors or other terminal styles.",
         "validate.env_conflict": "use either --strict-env or --lenient-env, not both",
+        # policy
+        "policy.help": "Check the policies of the project.",
+        "policy.test.help": (
+            "Run the examples declared on each policy. An example passes when the "
+            "expression is true and it expects a violation, or false and it expects a "
+            "pass. Exit code 0 when every example behaves as declared, 1 when one does "
+            "not or the configuration has errors, 2 when the project cannot be read."
+        ),
+        "policy.test.passed": "{file}: {policy} example {number}: passed",
+        "policy.test.failed": "{file}: {policy} example {number}: expected {expect}, got {result}",
+        "policy.test.error": "{file}: {policy} example {number}: could not be evaluated: {reason}",
+        "policy.test.summary": "{passed} passed, {failed} failed",
         "issue.location": "{file}:{line}:{column}: ",
         "issue.file": "{file}: ",
         "issue.hint": "  hint: {suggestion}",
