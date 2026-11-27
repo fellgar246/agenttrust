@@ -11,6 +11,8 @@ from pydantic import Field
 from agenttrust_core.errors import CompareError
 from agenttrust_core.experiments.alignment import align, comparison_seed
 from agenttrust_core.experiments.cases import case_diffs, suite_severities
+from agenttrust_core.experiments.drift import DriftReport, drift_from, resolve_scheduled_pair
+from agenttrust_core.experiments.frontier import cost_quality_frontier
 from agenttrust_core.experiments.metrics import metric_diffs
 from agenttrust_core.experiments.refs import resolve_run_ref
 from agenttrust_core.experiments.trajectories import diff_case_trajectories, diff_trajectories
@@ -30,6 +32,8 @@ from agenttrust_core.store.base import ResultStore
 __all__ = [
     "CompareOptions",
     "compare_runs",
+    "cost_quality_frontier",
+    "detect_drift",
     "diff_case_trajectories",
     "diff_trajectories",
     "resolve_run_ref",
@@ -122,9 +126,38 @@ def compare_runs(
             seed=comparisons[0].seed,
         ),
         comparisons=tuple(comparisons),
+        frontier=cost_quality_frontier(baseline_manifest.run.id, comparisons),
     )
     store.write_experiment(experiment)
     return experiment
+
+
+def detect_drift(
+    store: ResultStore,
+    *,
+    project: str | None = None,
+    earlier: str | None = None,
+    later: str | None = None,
+    options: CompareOptions | None = None,
+) -> DriftReport:
+    """Compare a scheduled run with the one before it and store the experiment.
+
+    With both run ids omitted, the two most recently started completed runs whose
+    trigger is ``schedule`` are used. Naming both runs compares those instead.
+    A metric drifted when its adjusted test says the change is significant.
+
+    Raises:
+        CompareError: fewer than two scheduled runs, only one run is named, or the
+            runs cannot be compared.
+    """
+    if earlier is None and later is None:
+        if not project:
+            raise CompareError("a project is required to find scheduled runs")
+        earlier, later = resolve_scheduled_pair(store, project)
+    elif earlier is None or later is None:
+        raise CompareError("name both runs, or neither to use the latest scheduled runs")
+    experiment = compare_runs(store, earlier, (later,), options)
+    return drift_from(experiment)
 
 
 def _load(store: ResultStore, run_id: str) -> tuple[RunManifest, tuple[TrialRecord, ...]]:

@@ -172,12 +172,25 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "compare.flaky": "flaky: {cases}",
         "compare.suggested": "suggested cases: {cases}",
         "compare.repeats": "suggested repeats: {repeats}",
-        "compare.case": "One case, as suite/id or a case id, whose trajectories are shown side by side.",
+        "compare.frontier": "frontier: {runs}",
+        "compare.dominated": "dominated: {runs}",
+        "compare.case": (
+            "One case, as suite/id or a case id, whose trajectories are shown side by side."
+        ),
         "compare.trajectory": "{suite}/{case_id} attempt {attempt}",
         "compare.trajectory.empty": "  (no trace)",
         "compare.trajectory.step": "  {mark} {baseline}  |  {candidate}",
         "compare.case.ambiguous": "case {case_id!r} is in more than one suite: {suites}",
         "compare.case.missing": "case {case_id!r} is not in this comparison",
+        # drift
+        "drift.help": "See whether the latest scheduled run moved away from the one before it.",
+        "drift.earlier": "Earlier run. Omit both runs to use the two latest scheduled runs.",
+        "drift.later": "Later run. Name it only together with the earlier run.",
+        "drift.format": "Output format: 'text' for people, 'json' for the drift report.",
+        "drift.heading": "drift: {state}",
+        "drift.change": "{metric} {direction} {delta}",
+        "drift.run": "{role} {run_id}",
+        "drift.no_project": "the project did not load, so its scheduled runs cannot be found",
         # tag
         "tag.help": "Name a run so a later comparison can refer to it.",
         "tag.set.help": (

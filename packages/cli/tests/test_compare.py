@@ -70,6 +70,7 @@ def test_text_and_json_list_case_changes_without_trial_contents(tmp_path: Path) 
     assert "improvements: fixed" in output
     assert "flaky: shaky" in output
     assert "task_success_rate" in output
+    assert "frontier:" in output
     assert SENTINEL not in output
 
     code, raw = _invoke(

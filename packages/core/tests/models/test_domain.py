@@ -55,8 +55,8 @@ def test_every_public_entity_has_a_roundtrip_strategy() -> None:
         "SuiteResult", "TrialResult", "ViolationEntry",
     }  # fmt: skip
     nested_only |= {  # parts of Experiment
-        "Alignment", "CaseDiff", "CaseOutcome", "CaseRef",
-        "Comparison", "MetricDiff", "StatMethod",
+        "Alignment", "CaseDiff", "CaseOutcome", "CaseRef", "Comparison",
+        "CostQualityFrontier", "FrontierPoint", "MetricDiff", "StatMethod",
     }  # fmt: skip
     assert models - nested_only == set(factories.ALL_ENTITIES)
 

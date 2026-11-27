@@ -227,6 +227,90 @@
       "title": "Comparison",
       "type": "object"
     },
+    "CostQualityFrontier": {
+      "additionalProperties": false,
+      "description": "The baseline and every candidate, and which of them are not dominated.",
+      "properties": {
+        "notes": {
+          "default": [],
+          "description": "Runs that are missing a success rate or a cost, named by run id.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Notes",
+          "type": "array"
+        },
+        "points": {
+          "description": "Baseline first, then each candidate.",
+          "items": {
+            "$ref": "#/$defs/FrontierPoint"
+          },
+          "title": "Points",
+          "type": "array"
+        }
+      },
+      "required": [
+        "points"
+      ],
+      "title": "CostQualityFrontier",
+      "type": "object"
+    },
+    "FrontierPoint": {
+      "additionalProperties": false,
+      "description": "One run on the cost-quality plane. Higher success is better and lower cost is better.",
+      "properties": {
+        "cost_usd": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cost Usd"
+        },
+        "dominated_by": {
+          "default": [],
+          "description": "Runs that are at least as good on both axes and strictly better on one.",
+          "items": {
+            "pattern": "^run_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "title": "Dominated By",
+          "type": "array"
+        },
+        "on_frontier": {
+          "description": "True when both numbers are present and no other run dominates this one.",
+          "title": "On Frontier",
+          "type": "boolean"
+        },
+        "run_id": {
+          "pattern": "^run_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "title": "Run Id",
+          "type": "string"
+        },
+        "success_rate": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Success Rate"
+        }
+      },
+      "required": [
+        "run_id",
+        "on_frontier"
+      ],
+      "title": "FrontierPoint",
+      "type": "object"
+    },
     "MetricDiff": {
       "additionalProperties": false,
       "description": "Candidate minus baseline for one metric, with its interval and tests.",
@@ -544,6 +628,18 @@
       "format": "date-time",
       "title": "Created At",
       "type": "string"
+    },
+    "frontier": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CostQualityFrontier"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Cost-quality frontier. Empty when the comparison did not compute one."
     },
     "id": {
       "pattern": "^exp_[0-7][0-9A-HJKMNP-TV-Z]{25}$",

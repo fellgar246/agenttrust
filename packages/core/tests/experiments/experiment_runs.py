@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -24,6 +25,7 @@ from agenttrust_core.models.domain import (
 )
 from agenttrust_core.models.enums import (
     RunStatus,
+    RunTrigger,
     SandboxProfile,
     Severity,
     TrialStatus,
@@ -67,6 +69,8 @@ def make_run(
     profile: SandboxProfile = SandboxProfile.STANDARD,
     resolved_name: str | None = None,
     suite_hashes: Mapping[str, str] | None = None,
+    trigger: RunTrigger = RunTrigger.LOCAL,
+    started_at: datetime | None = None,
 ) -> tuple[RunManifest, tuple[TrialRecord, ...]]:
     manifest = make_manifest(status=status)
     suites = tuple(
@@ -85,6 +89,8 @@ def make_run(
             "seed": seed,
             "status": status,
             "sandbox_profile": profile,
+            "trigger": trigger,
+            "started_at": started_at or manifest.run.started_at,
             "suite_versions": tuple(
                 SuiteVersionRef(name=suite.name, config_hash=suite.config_hash) for suite in suites
             ),

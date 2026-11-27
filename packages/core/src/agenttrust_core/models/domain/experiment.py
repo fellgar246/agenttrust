@@ -120,6 +120,27 @@ class Comparison(ATModel):
     """Why a metric was left out. Names the metric, never a trial's contents."""
 
 
+class FrontierPoint(ATModel):
+    """One run on the cost-quality plane. Higher success is better and lower cost is better."""
+
+    run_id: RunId
+    success_rate: FiniteFloat | None = None
+    cost_usd: FiniteFloat | None = None
+    on_frontier: bool
+    """True when both numbers are present and no other run dominates this one."""
+    dominated_by: tuple[RunId, ...] = ()
+    """Runs that are at least as good on both axes and strictly better on one."""
+
+
+class CostQualityFrontier(ATModel):
+    """The baseline and every candidate, and which of them are not dominated."""
+
+    points: tuple[FrontierPoint, ...]
+    """Baseline first, then each candidate."""
+    notes: tuple[str, ...] = ()
+    """Runs that are missing a success rate or a cost, named by run id."""
+
+
 class Experiment(ATModel):
     """One baseline run compared with one or more candidates."""
 
@@ -133,6 +154,8 @@ class Experiment(ATModel):
     method: StatMethod
     comparisons: tuple[Comparison, ...]
     """One comparison per candidate, in the same order as ``run_ids``."""
+    frontier: CostQualityFrontier | None = None
+    """Cost-quality frontier. Empty when the comparison did not compute one."""
 
     @model_validator(mode="after")
     def _runs_are_consistent(self) -> Self:
@@ -146,4 +169,8 @@ class Experiment(ATModel):
         got = tuple(item.candidate_run_id for item in self.comparisons)
         if got != candidates:
             raise ValueError("comparisons must follow the candidate run ids")
+        if self.frontier is not None:
+            points = tuple(point.run_id for point in self.frontier.points)
+            if points != self.run_ids:
+                raise ValueError("frontier points must follow run_ids")
         return self

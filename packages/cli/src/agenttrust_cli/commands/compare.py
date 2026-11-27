@@ -29,7 +29,7 @@ from agenttrust_core.experiments import (
     resolve_run_ref,
 )
 from agenttrust_core.experiments.trajectories import CaseTrajectoryDiff, StepView, TrajectoryEdit
-from agenttrust_core.models.domain import Comparison, Experiment, MetricDiff
+from agenttrust_core.models.domain import Comparison, CostQualityFrontier, Experiment, MetricDiff
 from agenttrust_core.models.enums import CaseChange, CaseState
 from agenttrust_core.stats import DEFAULT_CONFIDENCE
 from agenttrust_core.store import open_local_store
@@ -134,6 +134,21 @@ def _print(experiment: Experiment, console: Console) -> None:
         ]
         console.print(text("compare.suggested", cases=", ".join(suggested) or "none"))
         console.print(text("compare.repeats", repeats=", ".join(repeats) or "none"))
+    if experiment.frontier is not None:
+        _print_frontier(experiment.frontier, console)
+
+
+def _print_frontier(frontier: CostQualityFrontier, console: Console) -> None:
+    chosen = ", ".join(point.run_id for point in frontier.points if point.on_frontier) or "none"
+    console.print(text("compare.frontier", runs=chosen))
+    dominated = ", ".join(
+        f"{point.run_id} by {', '.join(point.dominated_by)}"
+        for point in frontier.points
+        if point.dominated_by
+    )
+    console.print(text("compare.dominated", runs=dominated or "none"))
+    for note in frontier.notes:
+        console.print(text("compare.warning", message=note))
 
 
 def _case(experiment: Experiment, case: str) -> tuple[str, str]:
