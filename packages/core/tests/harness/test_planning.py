@@ -284,3 +284,11 @@ def test_filter_description() -> None:
     selection = CaseFilter(suites=frozenset({"b", "a"}), cases=frozenset({"x"}))
     assert not selection.is_empty
     assert selection.describe() == "--suite a --suite b --case x"
+
+
+def test_chosen_attempts_skip_unlisted_cases_and_must_start_at_one(project: LoadedProject) -> None:
+    plan = plan_run(project, seed=1, now=NOW, attempts={("smoke", "lookup"): (2, 1, 2)})
+    assert _keys(plan.trials) == [("smoke", "lookup", 1), ("smoke", "lookup", 2)]
+    for bad in ((0,), (True,)):
+        with pytest.raises(ValueError, match="attempt numbers start at 1"):
+            plan_run(project, seed=1, now=NOW, attempts={("smoke", "lookup"): bad})

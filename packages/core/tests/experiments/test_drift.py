@@ -9,7 +9,8 @@ import pytest
 from experiment_runs import TrialSpec, make_run, persist
 
 from agenttrust_core.errors import CompareError
-from agenttrust_core.experiments import detect_drift
+from agenttrust_core.experiments import compare_runs, detect_drift
+from agenttrust_core.experiments.drift import drift_from
 from agenttrust_core.models.enums import RunTrigger, TrialStatus
 
 
@@ -69,3 +70,11 @@ def test_one_scheduled_run_is_rejected(tmp_path: Path) -> None:
 
 def _trials(status: TrialStatus) -> tuple[TrialSpec, ...]:
     return tuple(TrialSpec(f"c{index}", status=status) for index in range(10))
+
+
+def test_drift_reads_an_experiment_with_one_candidate(tmp_path: Path) -> None:
+    runs = [make_run(_trials(TrialStatus.PASSED)) for _ in range(3)]
+    store = persist(tmp_path, *runs)
+    experiment = compare_runs(store, runs[0][0].run.id, [runs[1][0].run.id, runs[2][0].run.id])
+    with pytest.raises(CompareError, match="one later run"):
+        drift_from(experiment)

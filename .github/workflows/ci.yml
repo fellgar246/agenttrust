@@ -105,6 +105,22 @@ jobs:
       - name: End-to-end tests
         run: uv run pytest tests/e2e
 
+  calibration: # null simulations for the comparison statistics, with a fixed seed
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.12"
+          enable-cache: true
+      - run: uv sync
+      - name: False positives and interval coverage under the null
+        run: uv run pytest -m stats packages/core/tests/stats
+
   sandbox: # the hardened container for real (Docker on a Linux runner)
     runs-on: ubuntu-latest
     timeout-minutes: 15

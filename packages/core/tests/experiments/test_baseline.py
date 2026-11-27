@@ -16,6 +16,7 @@ from project_files import MANIFEST, SUITE, ProjectFactory
 from agenttrust_core.config import LoadOptions, load_project_or_raise
 from agenttrust_core.errors import CompareError
 from agenttrust_core.experiments import CompareOptions, compare_runs
+from agenttrust_core.experiments import baseline as baseline_module
 from agenttrust_core.experiments.baseline import fresh_baseline, stored_baseline_warnings
 from agenttrust_core.harness.pipeline import HarnessComponents
 from agenttrust_core.harness.planning import derive_seed
@@ -106,6 +107,75 @@ def test_a_fresh_baseline_is_refused_before_checkout(tmp_path: Path) -> None:
             components,
             budget_usd=Decimal("1"),
         )
+
+
+def test_a_case_missing_at_the_baseline_commit_is_a_compare_error(
+    make_project: ProjectFactory,
+) -> None:
+    if GIT is None:
+        pytest.skip("git is not installed")
+    root = _committed_project(make_project)
+    baseline = _with_commit(make_run((_trial(1),)), _sha(root))
+    candidate = make_run((TrialSpec("added-later", suite="smoke"),))
+    store = persist(root, baseline, candidate)
+    with pytest.raises(CompareError, match="added-later"):
+        fresh_baseline(store, root, baseline[0].run.id, candidate[0].run.id, _components())
+    assert "agenttrust-baseline-" not in _worktrees(root)
+
+
+def test_a_fresh_run_that_does_not_complete_is_an_error(
+    make_project: ProjectFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if GIT is None:
+        pytest.skip("git is not installed")
+    root = _committed_project(make_project)
+    baseline = _with_commit(make_run((_trial(1),)), _sha(root))
+    candidate = make_run((_trial(1),))
+    store = persist(root, baseline, candidate)
+    failed = make_run((), status=RunStatus.FAILED)[0]
+    monkeypatch.setattr(baseline_module, "execute_run", lambda *_args, **_kwargs: failed)
+    with pytest.raises(CompareError, match=f"{failed.run.id} is failed"):
+        fresh_baseline(store, root, baseline[0].run.id, candidate[0].run.id, _components())
+
+
+def test_a_project_that_does_not_load_at_the_commit_is_named(
+    make_project: ProjectFactory,
+) -> None:
+    if GIT is None:
+        pytest.skip("git is not installed")
+    root = make_project({"agenttrust.yaml": "version: 1\n"})
+    _git(root, "init", "--quiet")
+    _git(root, "add", "-A")
+    _git(root, "commit", "--quiet", "-m", "broken")
+    baseline = _with_commit(make_run((_trial(1),)), _sha(root))
+    candidate = make_run((_trial(1),))
+    store = persist(root, baseline, candidate)
+    with pytest.raises(CompareError, match="the project does not load at"):
+        fresh_baseline(store, root, baseline[0].run.id, candidate[0].run.id, _components())
+
+
+def test_only_completed_runs_and_an_available_git_get_a_fresh_baseline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    running = make_run((_trial(1),), status=RunStatus.RUNNING)
+    recorded = _with_commit(make_run((_trial(1),)), "a" * 40)
+    candidate = make_run((_trial(1),))
+    store = persist(tmp_path, running, recorded, candidate)
+    components = _components()
+    with pytest.raises(CompareError, match="only completed runs"):
+        fresh_baseline(store, tmp_path, running[0].run.id, candidate[0].run.id, components)
+
+    monkeypatch.setattr(baseline_module.shutil, "which", lambda _name: None)
+    with pytest.raises(CompareError, match="git is required"):
+        fresh_baseline(store, tmp_path, recorded[0].run.id, candidate[0].run.id, components)
+
+    def unavailable(*_args: object, **_kwargs: object) -> None:
+        raise OSError(2, "No such file or directory")
+
+    monkeypatch.setattr(baseline_module.shutil, "which", lambda _name: "/usr/bin/git")
+    monkeypatch.setattr(baseline_module.subprocess, "run", unavailable)
+    with pytest.raises(CompareError, match=r"cannot check out .*: No such file or directory"):
+        fresh_baseline(store, tmp_path, recorded[0].run.id, candidate[0].run.id, components)
 
 
 def test_compare_stores_the_age_warning(tmp_path: Path) -> None:

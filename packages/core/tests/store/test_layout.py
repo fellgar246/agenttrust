@@ -142,3 +142,7 @@ def test_malformed_trial_ids_are_rejected() -> None:
 def test_artifacts_stay_in_their_sections(name: str) -> None:
     with pytest.raises(InvalidObjectKeyError):
         layout.artifact_key(new_id("run"), name)
+
+
+def test_an_experiment_key_with_a_bad_id_is_not_an_experiment() -> None:
+    assert layout.experiment_id_from_key("experiments/not-an-id.json") is None

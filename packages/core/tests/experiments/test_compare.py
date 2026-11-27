@@ -10,7 +10,8 @@ import pytest
 from experiment_runs import TrialSpec, make_run, persist
 from jsonschema import Draft202012Validator
 
-from agenttrust_core.experiments import compare_runs
+from agenttrust_core.errors import CompareError
+from agenttrust_core.experiments import compare_runs, metrics
 from agenttrust_core.harness.metrics import aggregate, metric_key
 from agenttrust_core.models.domain import Experiment, MetricDiff, MetricValue
 from agenttrust_core.models.enums import Severity, TrialStatus
@@ -305,3 +306,9 @@ def test_each_candidate_keeps_its_own_seed(tmp_path: Path) -> None:
     assert experiment.method.seed == experiment.comparisons[0].seed
     assert experiment.comparisons[0].seed != experiment.comparisons[1].seed
     assert experiment.comparisons[1].seed == _seed(baseline[0].run.id, second[0].run.id)
+
+
+def test_a_metric_the_paired_cases_lack_is_named() -> None:
+    # Defensive: the run metrics of paired trials always include the main metrics.
+    with pytest.raises(CompareError, match="paired cases have no latency_p50_ms"):
+        metrics._required_point({}, "latency_p50_ms")

@@ -63,15 +63,13 @@ def test_rejects_a_missing_run(tmp_path: Path) -> None:
         compare_runs(store, baseline[0].run.id, [new_id("run")])
 
 
-def test_rejects_a_fresh_baseline(tmp_path: Path) -> None:
+def test_a_fresh_baseline_needs_the_project_and_one_candidate(tmp_path: Path) -> None:
     store = persist(tmp_path)
-    with pytest.raises(CompareError, match="fresh baseline is not available yet"):
-        compare_runs(
-            store,
-            new_id("run"),
-            [new_id("run")],
-            CompareOptions(baseline_mode="fresh"),
-        )
+    fresh = CompareOptions(baseline_mode="fresh")
+    with pytest.raises(CompareError, match="needs the project and its harness"):
+        compare_runs(store, new_id("run"), [new_id("run")], fresh)
+    with pytest.raises(CompareError, match="compares one candidate"):
+        compare_runs(store, new_id("run"), [new_id("run"), new_id("run")], fresh)
 
 
 def test_no_paired_cases_is_an_error(tmp_path: Path) -> None:

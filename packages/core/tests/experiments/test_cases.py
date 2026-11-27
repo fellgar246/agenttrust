@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from experiment_runs import TrialSpec, digest, make_run, persist
 
 from agenttrust_core.experiments import CompareOptions, compare_runs
@@ -207,3 +208,29 @@ def test_compare_runs_records_the_case_changes(tmp_path: Path) -> None:
     )
     changes = {diff.case_id: diff.change for diff in experiment.comparisons[0].cases}
     assert changes == {"lost": CaseChange.REGRESSION, "kept": CaseChange.UNCHANGED}
+
+
+@pytest.mark.parametrize(
+    "suite",
+    [
+        b"- kept\n",  # not a mapping
+        b"cases: 3\n",  # cases is not a list
+        b"cases:\n  - 3\n",  # a case is not a mapping
+        b"cases:\n  - id: 7\n    severity: critical\n",  # the id is not text
+        b"cases:\n  - id: kept\n    severity: urgent\n",  # an unknown severity
+    ],
+)
+def test_an_unreadable_severity_falls_back_to_medium(tmp_path: Path, suite: bytes) -> None:
+    shared = {"smoke": digest("a")}
+    baseline = make_run((TrialSpec("kept"),), suite_hashes=shared)
+    candidate = make_run((TrialSpec("kept", status=FAIL),), suite_hashes=shared)
+    store = persist(tmp_path, baseline, candidate)
+    for run in (baseline, candidate):
+        store.write_artifact(run[0].run.id, "config/suites/smoke.yaml", suite, "application/yaml")
+    experiment = compare_runs(
+        store,
+        baseline[0].run.id,
+        [candidate[0].run.id],
+        CompareOptions(resamples=32, permutations=32),
+    )
+    assert [item.severity for item in experiment.comparisons[0].cases] == [Severity.MEDIUM]

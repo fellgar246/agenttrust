@@ -296,3 +296,52 @@ def test_agent_version_id_is_content_addressed_format() -> None:
             model=d.ModelRef(provider="openai", name="gpt-4o"),
             created_at=NOW,
         )
+
+
+def _metric_diff(**overrides: Any) -> d.MetricDiff:
+    fields: dict[str, Any] = {
+        "metric": "task_success_rate",
+        "baseline": {"value": 0.8, "n": 10},
+        "candidate": {"value": 0.7, "n": 10},
+        "delta": -0.1,
+        "n_cases": 10,
+    }
+    fields.update(overrides)
+    return d.MetricDiff.model_validate(fields)
+
+
+def test_a_metric_interval_contains_delta_and_significance_follows_the_adjusted_p() -> None:
+    assert _metric_diff(ci_low=-0.2, ci_high=0.0).delta == -0.1
+    with pytest.raises(ValidationError, match="must contain delta"):
+        _metric_diff(ci_low=0.0, ci_high=0.1)
+    with pytest.raises(ValidationError, match="exactly when p_adjusted"):
+        _metric_diff(p_adjusted=0.2)
+
+
+def test_comparisons_and_frontier_points_follow_the_run_ids() -> None:
+    a, b, c = (new_id("run") for _ in range(3))
+
+    def comparison(candidate: str) -> d.Comparison:
+        return d.Comparison(
+            candidate_run_id=candidate,
+            seed=0,
+            alignment=d.Alignment(paired_cases=(), baseline_only=(), candidate_only=()),
+        )
+
+    def point(run_id: str) -> d.FrontierPoint:
+        return d.FrontierPoint(run_id=run_id, on_frontier=False)
+
+    fields: dict[str, Any] = {
+        "id": new_id("exp"),
+        "created_at": NOW,
+        "run_ids": (a, b, c),
+        "baseline_run_id": a,
+        "baseline_mode": "stored",
+        "confidence": 0.95,
+        "method": d.StatMethod(resamples=1, permutations=1, seed=0),
+    }
+    with pytest.raises(ValidationError, match="follow the candidate run ids"):
+        d.Experiment(**fields, comparisons=(comparison(c), comparison(b)))
+    frontier = d.CostQualityFrontier(points=(point(a), point(c), point(b)))
+    with pytest.raises(ValidationError, match="frontier points must follow"):
+        d.Experiment(**fields, comparisons=(comparison(b), comparison(c)), frontier=frontier)

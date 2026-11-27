@@ -90,7 +90,9 @@ def suggested_cases(
         return None
     z_alpha = normal_quantile(1.0 - alpha / 2.0)
     z_power = normal_quantile(power)
-    needed = ((z_alpha + z_power) * deviation / abs(effect)) ** 2
+    # Products, not ``**``: a float power raises OverflowError instead of giving inf.
+    scaled = (z_alpha + z_power) * deviation / abs(effect)
+    needed = scaled * scaled
     if not math.isfinite(needed):
         return None
     return math.ceil(needed)
@@ -133,13 +135,13 @@ def repeats_for_effect(
     alpha = _open_unit("alpha", alpha)
     power = _open_unit("power", power)
     z_value = normal_quantile(1.0 - alpha / 2.0) + normal_quantile(power)
-    budget = (effect**2) * count / z_value**2
-    floor = between**2
+    budget = effect * effect * count / (z_value * z_value)
+    floor = between * between
     if floor > budget:
         return None
     if within == 0.0 or budget == floor:
         return 1
-    needed = 2.0 * within**2 / (budget - floor)
+    needed = 2.0 * within * within / (budget - floor)
     if not math.isfinite(needed):
         return None
     return max(1, math.ceil(needed - 1e-9))

@@ -2,16 +2,29 @@
 
 from __future__ import annotations
 
+import io
 import json
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
 from experiment_runs import TrialSpec, make_run, persist
+from rich.console import Console
 from typer.testing import CliRunner
 
+from agenttrust_cli.commands import compare as compare_command
+from agenttrust_cli.components import Component
 from agenttrust_cli.main import app
-from agenttrust_core.models.domain import RunManifest, TrialRecord
+from agenttrust_cli.messages import text
+from agenttrust_core.experiments import compare_runs
+from agenttrust_core.models.domain import (
+    CostQualityFrontier,
+    MetricDiff,
+    MetricValue,
+    RunManifest,
+    TrialRecord,
+)
 from agenttrust_core.models.enums import TrialStatus
 from agenttrust_core.store import BlobResultStore, open_local_store
 
@@ -217,3 +230,104 @@ def test_a_case_trajectory_is_shown_without_its_payload(tmp_path: Path) -> None:
     assert "tool lookup_order" in output
     assert "tool issue_refund" in output
     assert SENTINEL not in output
+
+
+def _compare(project: Path, *args: str) -> tuple[int, str]:
+    return _invoke("compare", "--project", str(project), "--no-color", *args)
+
+
+def test_compare_needs_stored_runs_and_a_valid_confidence(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    code, output = _compare(project, "latest", "latest")
+    assert code == 2
+    assert ".agenttrust" in output
+    baseline_id, candidate_id = _runs(project)
+    code, output = _compare(project, "--confidence", "1.5", baseline_id, candidate_id)
+    assert code == 2
+    assert text("compare.bad_confidence") in output
+
+
+def test_an_unreadable_store_exits_2(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = _project(tmp_path)
+    baseline_id, candidate_id = _runs(project)
+
+    def denied(*_args: object, **_kwargs: object) -> None:
+        raise PermissionError(13, "Permission denied", "experiments")
+
+    monkeypatch.setattr("agenttrust_cli.commands.compare.compare_runs", denied)
+    code, output = _compare(project, baseline_id, candidate_id)
+    assert code == 2
+    assert "Permission denied" in output
+
+
+def test_fresh_needs_a_valid_project_and_its_components(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _project(tmp_path)
+    baseline_id, candidate_id = _runs(project)
+    manifest = project / "agenttrust.yaml"
+    valid = manifest.read_text(encoding="utf-8")
+    manifest.write_text("version: 1\n", encoding="utf-8")
+    code, output = _compare(project, "--fresh", baseline_id, candidate_id)
+    assert code == 2
+    assert text("compare.no_project") in output
+
+    manifest.write_text(valid, encoding="utf-8")
+    missing = Component("sandbox backend", "agenttrust_missing_sandbox", "create_backend")
+    monkeypatch.setattr("agenttrust_cli.components.COMPONENTS", (missing,))
+    code, output = _compare(project, "--fresh", baseline_id, candidate_id)
+    assert code == 2
+    assert "agenttrust_missing_sandbox" in output
+
+
+def test_a_case_named_without_its_suite_is_found_missing_or_ambiguous(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    baseline_id, candidate_id = _runs(project)
+    code, output = _compare(project, "--case", "lost", baseline_id, candidate_id)
+    assert code == 0, output
+    assert text("compare.trajectory.empty") in output
+
+    code, output = _compare(project, "--case", "nowhere", baseline_id, candidate_id)
+    assert code == 2
+    assert "nowhere" in output
+
+    twice = (TrialSpec("dup", suite="smoke"), TrialSpec("dup", suite="regression"))
+    left, right = make_run(twice), make_run(twice)
+    persist(project, left, right)
+    code, output = _compare(project, "--case", "dup", left[0].run.id, right[0].run.id)
+    assert code == 2
+    assert "regression, smoke" in output
+
+
+def test_metric_lines_show_dashes_for_what_is_missing() -> None:
+    plain = MetricDiff(
+        metric="policy_violations",
+        labels={"severity": "high"},
+        baseline=MetricValue(value=0.0),
+        candidate=MetricValue(value=0.5),
+        delta=0.5,
+        n_cases=3,
+    )
+    line = compare_command._metric(plain)
+    assert "policy_violations{severity=high}" in line
+    assert " - " in line
+    flagged = plain.model_copy(update={"p_value": 0.01, "p_adjusted": 0.02, "significant": True})
+    assert "yes" in compare_command._metric(flagged)
+    assert compare_command._trials(plain) == "-"
+    assert compare_command._step(None) == "-"
+
+
+def test_an_experiment_without_a_frontier_prints_none_and_notes_are_listed(
+    tmp_path: Path,
+) -> None:
+    project = _project(tmp_path)
+    baseline_id, candidate_id = _runs(project)
+    experiment = compare_runs(open_local_store(project), baseline_id, [candidate_id])
+    output = io.StringIO()
+    console = Console(file=output, no_color=True, width=200)
+    compare_command._print(experiment.model_copy(update={"frontier": None}), console)
+    assert text("compare.frontier", runs="") not in output.getvalue()
+    compare_command._print_frontier(
+        CostQualityFrontier(points=(), notes=("run x has no cost_per_task_usd",)), console
+    )
+    assert "run x has no cost_per_task_usd" in output.getvalue()

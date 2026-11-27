@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from experiment_runs import TrialSpec, make_run, persist
 
 from agenttrust_core.experiments import compare_runs, cost_quality_frontier
@@ -98,3 +99,16 @@ def _comparison(run_id: str, *, success: float, cost: float | None) -> Compariso
         alignment=Alignment(paired_cases=(), baseline_only=(), candidate_only=()),
         metrics=tuple(metrics),
     )
+
+
+def test_a_frontier_needs_a_comparison_and_names_a_missing_success_rate() -> None:
+    with pytest.raises(ValueError, match="at least one candidate"):
+        cost_quality_frontier(new_id("run"), ())
+    baseline, unscored = new_id("run"), new_id("run")
+    priced = _comparison(unscored, success=0.5, cost=0.02)
+    only_cost = priced.model_copy(
+        update={"metrics": tuple(m for m in priced.metrics if m.metric != "task_success_rate")}
+    )
+    frontier = cost_quality_frontier(baseline, (only_cost,))
+    assert [point.on_frontier for point in frontier.points] == [False, False]
+    assert f"run {unscored} has no task_success_rate" in frontier.notes

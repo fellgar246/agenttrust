@@ -108,3 +108,12 @@ def _with_traces(run: _Run, lines: dict[int, str]) -> tuple[_Run, dict[str, str]
 def _store_spans(store: BlobResultStore, run: _Run, payloads: dict[str, str]) -> None:
     for trial_id, line in payloads.items():
         store.write_trace(run[0].run.id, trial_id, [line.encode()])
+
+
+def test_a_trace_that_was_never_stored_is_an_empty_trajectory(tmp_path: Path) -> None:
+    run, _payloads = _with_traces(make_run((TrialSpec("alpha"),)), {1: _line("1", "llm.call")})
+    store = persist(tmp_path, run)
+    found = diff_case_trajectories(
+        store, run[0].run.id, run[0].run.id, suite="smoke", case_id="alpha"
+    )
+    assert [attempt.edits for attempt in found.attempts] == [()]

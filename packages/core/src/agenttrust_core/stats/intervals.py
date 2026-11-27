@@ -229,32 +229,24 @@ def _beta_continued_fraction(a: float, b: float, x: float) -> float:
     qap = a + 1.0
     qam = a - 1.0
     c = 1.0
-    d = 1.0 - qab * x / qap
-    if abs(d) < _BETA_TINY:
-        d = _BETA_TINY
-    d = 1.0 / d
+    d = 1.0 / _away_from_zero(1.0 - qab * x / qap)
     result = d
     for m in range(1, _BETA_ITERATIONS + 1):
         m2 = 2 * m
         numerator = m * (b - m) * x / ((qam + m2) * (a + m2))
-        d = 1.0 + numerator * d
-        if abs(d) < _BETA_TINY:
-            d = _BETA_TINY
-        c = 1.0 + numerator / c
-        if abs(c) < _BETA_TINY:
-            c = _BETA_TINY
-        d = 1.0 / d
+        d = 1.0 / _away_from_zero(1.0 + numerator * d)
+        c = _away_from_zero(1.0 + numerator / c)
         result *= d * c
         numerator = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
-        d = 1.0 + numerator * d
-        if abs(d) < _BETA_TINY:
-            d = _BETA_TINY
-        c = 1.0 + numerator / c
-        if abs(c) < _BETA_TINY:
-            c = _BETA_TINY
-        d = 1.0 / d
+        d = 1.0 / _away_from_zero(1.0 + numerator * d)
+        c = _away_from_zero(1.0 + numerator / c)
         delta = d * c
         result *= delta
         if abs(delta - 1.0) < _BETA_EPSILON:
             return result
     raise ValueError("incomplete beta did not converge")
+
+
+def _away_from_zero(value: float) -> float:
+    """Lentz's guard: a term that vanishes is replaced by a tiny one."""
+    return _BETA_TINY if abs(value) < _BETA_TINY else value

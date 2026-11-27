@@ -535,3 +535,28 @@ def test_snapshot_rejects_files_changed_after_loading(project_root: Path) -> Non
     (project_root / "suites" / "functional.yaml").write_text("changed\n", encoding="utf-8")
     with pytest.raises(ConfigError, match="changed after the project was loaded"):
         write_config_snapshot(store, manifest.run.id, project)
+
+
+def test_list_experiments_stops_at_the_limit_and_skips_a_vanished_record(
+    store: BlobResultStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, second, third = _experiment(), _experiment(), _experiment()
+    for experiment in (first, second, third):
+        store.write_experiment(experiment)
+    assert [item.id for item in store.list_experiments(limit=2)] == [third.id, second.id]
+
+    read = store.get_experiment
+
+    def vanished(experiment_id: str) -> Experiment:
+        if experiment_id == third.id:  # deleted between the listing and the read
+            raise ExperimentNotFoundError(experiment_id)
+        return read(experiment_id)
+
+    monkeypatch.setattr(store, "get_experiment", vanished)
+    assert [item.id for item in store.list_experiments()] == [second.id, first.id]
+
+
+def test_tag_listing_ignores_nested_keys(store: BlobResultStore, run: RunManifest) -> None:
+    store.set_tag("prod-current", run.run.id)
+    store.objects.put("tags/old/prod-current", run.run.id.encode())
+    assert store.list_tags() == [("prod-current", run.run.id)]

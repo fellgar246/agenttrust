@@ -70,20 +70,22 @@ def _placed(row: _Reading) -> bool:
 
 
 def _dominated_by(row: _Reading, rows: Sequence[_Reading]) -> tuple[str, ...]:
-    if not _placed(row):
+    if row.success is None or row.cost is None:
         return ()
+    success, cost = row.success, row.cost
     return tuple(
-        other.run_id for other in rows if other.run_id != row.run_id and _dominates(other, row)
+        other.run_id
+        for other in rows
+        if other.run_id != row.run_id and _dominates(other, success, cost)
     )
 
 
-def _dominates(winner: _Reading, loser: _Reading) -> bool:
+def _dominates(winner: _Reading, success: float, cost: float) -> bool:
+    """Whether ``winner`` dominates a placed run with this success and cost."""
     if winner.success is None or winner.cost is None:
         return False
-    if loser.success is None or loser.cost is None:
-        return False
-    as_good = winner.success >= loser.success and winner.cost <= loser.cost
-    strictly_better = winner.success > loser.success or winner.cost < loser.cost
+    as_good = winner.success >= success and winner.cost <= cost
+    strictly_better = winner.success > success or winner.cost < cost
     return as_good and strictly_better
 
 
