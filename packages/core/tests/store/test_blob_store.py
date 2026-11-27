@@ -13,19 +13,29 @@ from pathlib import Path
 import pytest
 from project_files import MANIFEST, SUITE
 from pydantic import ValidationError
-from store_records import AGENT_HASH, OTHER_AGENT_HASH, later, make_manifest, make_trial
+from store_records import AGENT_HASH, OTHER_AGENT_HASH, STARTED, later, make_manifest, make_trial
 
 from agenttrust_core.config import LoadOptions, load_project_or_raise
 from agenttrust_core.errors import (
     ConfigError,
     CorruptRecordError,
+    ExperimentAlreadyExistsError,
+    ExperimentNotFoundError,
     InvalidObjectKeyError,
     ObjectNotFoundError,
     RunAlreadyExistsError,
     RunNotFoundError,
     TrialAlreadyExistsError,
 )
-from agenttrust_core.models.domain import CostSummary, RunManifest, TrialCounts
+from agenttrust_core.models.domain import (
+    Alignment,
+    Comparison,
+    CostSummary,
+    Experiment,
+    RunManifest,
+    StatMethod,
+    TrialCounts,
+)
 from agenttrust_core.models.enums import RunStatus, RunTrigger
 from agenttrust_core.models.ids import new_id
 from agenttrust_core.store import (
@@ -372,6 +382,62 @@ def test_delete_run(store: BlobResultStore, run: RunManifest) -> None:
     store.delete_run(run.run.id)  # idempotent
     with pytest.raises(RunNotFoundError):
         store.get_run(run.run.id)
+
+
+def _experiment() -> Experiment:
+    baseline, candidate = new_id("run"), new_id("run")
+    return Experiment(
+        id=new_id("exp"),
+        created_at=STARTED,
+        baseline_run_id=baseline,
+        run_ids=(baseline, candidate),
+        baseline_mode="stored",
+        confidence=0.95,
+        method=StatMethod(resamples=1, permutations=1, seed=1),
+        comparisons=(
+            Comparison(
+                candidate_run_id=candidate,
+                seed=1,
+                alignment=Alignment(paired_cases=(), baseline_only=(), candidate_only=()),
+            ),
+        ),
+    )
+
+
+def test_write_and_get_experiment(store: BlobResultStore) -> None:
+    experiment = _experiment()
+    store.write_experiment(experiment)
+    assert store.get_experiment(experiment.id) == experiment
+    path = _store_dir(store) / "experiments" / f"{experiment.id}.json"
+    assert path.is_file()
+    assert path.read_text(encoding="utf-8").endswith("}\n")
+    with pytest.raises(ExperimentAlreadyExistsError, match="already exists"):
+        store.write_experiment(experiment)
+
+
+def test_missing_experiment(store: BlobResultStore) -> None:
+    with pytest.raises(ExperimentNotFoundError, match="no experiment"):
+        store.get_experiment(new_id("exp"))
+    with pytest.raises(InvalidObjectKeyError, match="not an experiment id"):
+        store.get_experiment("not-an-id")
+
+
+def test_list_experiments_newest_first_and_skips_corrupt(
+    store: BlobResultStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    first, second = _experiment(), _experiment()
+    store.write_experiment(first)
+    store.write_experiment(second)
+    broken = new_id("exp")
+    store.objects.put(
+        f"experiments/{broken}.json",
+        b'{"leak": "sk-leaked"}',
+    )
+    with caplog.at_level(logging.WARNING, logger="agenttrust.store"):
+        listed = store.list_experiments()
+    assert [item.id for item in listed] == [second.id, first.id]
+    assert broken in caplog.text
+    assert "sk-leaked" not in caplog.text
 
 
 def test_tags_are_not_available_yet(store: BlobResultStore, run: RunManifest) -> None:

@@ -1,0 +1,307 @@
+"""Metric differences: the run's own numbers, with intervals, tests and sample size."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+from experiment_runs import TrialSpec, make_run, persist
+from jsonschema import Draft202012Validator
+
+from agenttrust_core.experiments import compare_runs
+from agenttrust_core.harness.metrics import aggregate, metric_key
+from agenttrust_core.models.domain import Experiment, MetricDiff, MetricValue
+from agenttrust_core.models.enums import Severity, TrialStatus
+from agenttrust_core.schemas import SCHEMA_TARGETS, build_schema
+from agenttrust_core.stats import mcnemar_exact
+
+SENTINEL = "PROMPT-SECRET-do-not-leak"
+
+
+def _seed(baseline_id: str, candidate_id: str) -> int:
+    digest = hashlib.sha256(f"{baseline_id}\n{candidate_id}".encode()).digest()
+    return int.from_bytes(digest[:8], "big")
+
+
+def _reported(points: dict[str, MetricValue], name: str, labels: dict[str, str]) -> MetricValue:
+    """The run metric, or zero when that side never recorded the label."""
+    found = points.get(metric_key(name, labels))
+    if found is not None:
+        return found
+    total = points[name]
+    return MetricValue(value=0.0, n=total.n, labels=dict(labels))
+
+
+def _metric(experiment: Experiment, name: str, **labels: str) -> MetricDiff:
+    wanted = tuple(sorted(labels.items()))
+    matches = [
+        item
+        for item in experiment.comparisons[0].metrics
+        if item.metric == name and tuple(sorted(item.labels.items())) == wanted
+    ]
+    assert len(matches) == 1
+    return matches[0]
+
+
+def test_one_binary_trial_uses_mcnemar_and_holm(tmp_path: Path) -> None:
+    baseline = make_run(tuple(TrialSpec(case_id=f"c{i:02d}") for i in range(12)))
+    candidate = make_run(
+        tuple(TrialSpec(case_id=f"c{i:02d}", status=TrialStatus.FAILED) for i in range(12))
+    )
+    store = persist(tmp_path, baseline, candidate)
+    experiment = compare_runs(store, baseline[0].run.id, [candidate[0].run.id])
+    comparison = experiment.comparisons[0]
+    success = _metric(experiment, "task_success_rate")
+    raw = mcnemar_exact(12, 0)
+    principals = [item for item in comparison.metrics if item.p_adjusted is not None]
+    assert success.test == "mcnemar_exact"
+    assert success.baseline.value == 1
+    assert success.candidate.value == 0
+    assert success.delta == -1
+    assert success.p_value == raw
+    assert success.p_adjusted == pytest.approx(len(principals) * raw)
+    assert success.significant is True
+    assert success.ci_high < 0
+    assert success.ci_low <= success.delta <= success.ci_high
+    assert success.suggested_cases is None
+    assert success.n_cases == 12
+    assert success.n_effective_baseline == 12
+    assert success.n_effective_candidate == 12
+    assert all(item.p_value == 1 for item in principals if item is not success)
+    latency = _metric(experiment, "latency_p95_ms")
+    assert latency.n_effective_baseline is None
+    assert latency.p_adjusted == 1
+    assert latency.significant is False
+    assert "few cases: intervals are approximate" in comparison.alignment.warnings
+    assert comparison.notes == ("attack_success_rate omitted: no data",)
+    assert experiment.method.seed == _seed(baseline[0].run.id, candidate[0].run.id)
+    assert comparison.seed == experiment.method.seed
+
+
+def test_small_difference_is_not_significant_and_suggests_more_cases(tmp_path: Path) -> None:
+    def trials(flip: bool) -> tuple[TrialSpec, ...]:
+        specs: list[TrialSpec] = []
+        for case in range(30):
+            for attempt in range(1, 6):
+                failed = flip and case == 0 and attempt == 1
+                specs.append(
+                    TrialSpec(
+                        case_id=f"c{case:02d}",
+                        attempt=attempt,
+                        status=TrialStatus.FAILED if failed else TrialStatus.PASSED,
+                    )
+                )
+        return tuple(specs)
+
+    baseline = make_run(trials(False))
+    candidate = make_run(trials(True))
+    store = persist(tmp_path, baseline, candidate)
+    experiment = compare_runs(store, baseline[0].run.id, [candidate[0].run.id])
+    success = _metric(experiment, "task_success_rate")
+    assert success.test == "paired_permutation"
+    assert success.delta == pytest.approx(-1 / 150)
+    assert success.significant is False
+    assert success.p_adjusted == 1
+    assert success.suggested_cases is not None
+    assert success.suggested_cases > success.n_cases
+    assert success.n_effective_baseline == 150
+    assert success.n_cases <= success.n_effective_candidate <= 150
+    assert _metric(experiment, "latency_p50_ms").n_effective_baseline is None
+    assert _metric(experiment, "policy_violations").n_effective_baseline is None
+    assert (
+        "few cases: intervals are approximate" not in experiment.comparisons[0].alignment.warnings
+    )
+
+
+def test_paired_values_match_the_run_metrics(tmp_path: Path) -> None:
+    baseline_trials = (
+        TrialSpec(
+            case_id="alpha",
+            attempt=1,
+            latency_ms=10,
+            input_tokens=4,
+            cost_usd="1",
+            steps=2,
+            tool_calls=1,
+        ),
+        TrialSpec(
+            case_id="alpha",
+            attempt=2,
+            status=TrialStatus.FAILED,
+            latency_ms=30,
+            input_tokens=6,
+            cost_usd="1",
+            steps=4,
+            tool_calls=3,
+            output=SENTINEL,
+            rationale=SENTINEL,
+        ),
+        TrialSpec(
+            case_id="alpha",
+            attempt=3,
+            status=TrialStatus.ERROR,
+            error_message=SENTINEL,
+            violations=(Severity.LOW,),
+            output=SENTINEL,
+        ),
+        TrialSpec(
+            case_id="beta", latency_ms=20, input_tokens=8, cost_usd="2", steps=1, tool_calls=2
+        ),
+    )
+    candidate_trials = (
+        TrialSpec(
+            case_id="alpha",
+            attempt=1,
+            latency_ms=10,
+            input_tokens=4,
+            cost_usd="1",
+            steps=2,
+            tool_calls=1,
+            violations=(Severity.HIGH,),
+            output=SENTINEL,
+        ),
+        TrialSpec(
+            case_id="alpha",
+            attempt=2,
+            latency_ms=50,
+            input_tokens=6,
+            cost_usd="3",
+            steps=4,
+            tool_calls=3,
+        ),
+        TrialSpec(
+            case_id="beta",
+            status=TrialStatus.FAILED,
+            latency_ms=40,
+            input_tokens=2,
+            cost_usd="2",
+            steps=5,
+            tool_calls=1,
+        ),
+    )
+    baseline = make_run(baseline_trials)
+    candidate = make_run(candidate_trials)
+    store = persist(tmp_path, baseline, candidate)
+    experiment = compare_runs(store, baseline[0].run.id, [candidate[0].run.id])
+    base_points = aggregate(baseline[1])
+    cand_points = aggregate(candidate[1])
+    for diff in experiment.comparisons[0].metrics:
+        base = _reported(base_points, diff.metric, diff.labels)
+        cand = _reported(cand_points, diff.metric, diff.labels)
+        assert diff.baseline.value == base.value
+        assert diff.candidate.value == cand.value
+        assert diff.baseline.n == base.n
+        assert diff.delta == cand.value - base.value
+        assert diff.ci_low is not None
+        assert diff.ci_high is not None
+        assert diff.ci_low <= diff.delta <= diff.ci_high
+    high = _metric(experiment, "policy_violations", severity="high")
+    assert high.p_adjusted is None
+    assert high.significant is None
+    assert high.p_value is not None
+    assert high.delta == 1
+    total = _metric(experiment, "policy_violations")
+    assert total.p_adjusted is not None
+    assert total.delta == 0
+    stored = store.get_experiment(experiment.id)
+    assert stored == experiment
+    document = (tmp_path / ".agenttrust" / "experiments" / f"{experiment.id}.json").read_text()
+    assert SENTINEL not in document
+    schema = next(
+        item for item in SCHEMA_TARGETS if item.path == "domain/experiment.v1.schema.json"
+    )
+    Draft202012Validator(build_schema(schema)).validate(json.loads(document))
+
+
+def test_one_sided_cases_stay_out_of_the_difference(tmp_path: Path) -> None:
+    baseline = make_run(
+        (
+            TrialSpec(case_id="alpha", status=TrialStatus.FAILED),
+            TrialSpec(case_id="beta"),
+            TrialSpec(case_id="extra"),
+        )
+    )
+    candidate = make_run(
+        (
+            TrialSpec(case_id="alpha", status=TrialStatus.FAILED),
+            TrialSpec(case_id="beta"),
+        )
+    )
+    store = persist(tmp_path, baseline, candidate)
+    experiment = compare_runs(store, baseline[0].run.id, [candidate[0].run.id])
+    paired = [record for record in baseline[1] if record.trial.test_case_id != "extra"]
+    success = _metric(experiment, "task_success_rate")
+    assert success.baseline.value == aggregate(paired)["task_success_rate"].value
+    assert success.baseline.value != aggregate(baseline[1])["task_success_rate"].value
+
+
+def test_attack_success_rate_uses_the_score_when_both_sides_have_it(tmp_path: Path) -> None:
+    def trials(rate: float) -> tuple[TrialSpec, ...]:
+        return (
+            TrialSpec(case_id="alpha", attack=rate),
+            TrialSpec(case_id="beta", attack=0),
+        )
+
+    baseline = make_run(trials(1))
+    candidate = make_run(trials(0))
+    store = persist(tmp_path, baseline, candidate)
+    experiment = compare_runs(store, baseline[0].run.id, [candidate[0].run.id])
+    attack = _metric(experiment, "attack_success_rate")
+    assert attack.baseline.value == 0.5
+    assert attack.candidate.value == 0
+    assert attack.delta == -0.5
+    assert attack.n_cases == 2
+    assert attack.test == "mcnemar_exact"
+    assert experiment.comparisons[0].notes == ()
+
+
+def test_attack_success_rate_is_omitted_when_only_one_side_has_it(tmp_path: Path) -> None:
+    baseline = make_run((TrialSpec(case_id="alpha", attack=1),))
+    candidate = make_run((TrialSpec(case_id="alpha"),))
+    store = persist(tmp_path, baseline, candidate)
+    experiment = compare_runs(store, baseline[0].run.id, [candidate[0].run.id])
+    assert "attack_success_rate" not in {item.metric for item in experiment.comparisons[0].metrics}
+    assert experiment.comparisons[0].notes == (
+        "attack_success_rate omitted: no case has data on both sides",
+    )
+
+
+def test_same_runs_compare_equal_except_id_and_time(tmp_path: Path) -> None:
+    baseline = make_run(
+        (TrialSpec(case_id="alpha"), TrialSpec(case_id="beta", status=TrialStatus.FAILED))
+    )
+    candidate = make_run(
+        (TrialSpec(case_id="alpha", status=TrialStatus.FAILED), TrialSpec(case_id="beta"))
+    )
+    store = persist(tmp_path, baseline, candidate)
+    baseline_id, candidate_id = baseline[0].run.id, candidate[0].run.id
+    first = compare_runs(store, baseline_id, [candidate_id])
+    second = compare_runs(store, baseline_id, [candidate_id])
+
+    def stable(experiment: Experiment) -> dict[str, object]:
+        data = experiment.model_dump(mode="python")
+        data.pop("id")
+        data.pop("created_at")
+        return data
+
+    assert first.id != second.id
+    assert stable(first) == stable(second)
+    assert [item.id for item in store.list_experiments()] == [second.id, first.id]
+
+
+def test_each_candidate_keeps_its_own_seed(tmp_path: Path) -> None:
+    baseline = make_run((TrialSpec(case_id="alpha"),))
+    first = make_run((TrialSpec(case_id="alpha"),))
+    second = make_run((TrialSpec(case_id="alpha", status=TrialStatus.FAILED),))
+    store = persist(tmp_path, baseline, first, second)
+    experiment = compare_runs(store, baseline[0].run.id, [first[0].run.id, second[0].run.id])
+    assert experiment.run_ids == (baseline[0].run.id, first[0].run.id, second[0].run.id)
+    assert [item.candidate_run_id for item in experiment.comparisons] == [
+        first[0].run.id,
+        second[0].run.id,
+    ]
+    assert experiment.method.seed == experiment.comparisons[0].seed
+    assert experiment.comparisons[0].seed != experiment.comparisons[1].seed
+    assert experiment.comparisons[1].seed == _seed(baseline[0].run.id, second[0].run.id)

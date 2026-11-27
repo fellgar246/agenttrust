@@ -14,11 +14,14 @@ from typing import Any, ClassVar
 
 __all__ = [
     "AgentTrustError",
+    "CompareError",
     "ConfigError",
     "ConfigValidationError",
     "CorruptRecordError",
     "DuplicatePluginError",
     "EmptyPlanError",
+    "ExperimentAlreadyExistsError",
+    "ExperimentNotFoundError",
     "HarnessError",
     "InvalidFilterError",
     "InvalidObjectKeyError",
@@ -114,6 +117,14 @@ class TrialAlreadyExistsError(StoreError):
     code = "store.trial_exists"
 
 
+class ExperimentNotFoundError(StoreError):
+    code = "store.experiment_not_found"
+
+
+class ExperimentAlreadyExistsError(StoreError):
+    code = "store.experiment_exists"
+
+
 class CorruptRecordError(StoreError):
     """A stored record is not valid JSON or does not match its model."""
 
@@ -190,6 +201,15 @@ class SandboxUnavailableError(HarnessError):
     """The sandbox backend cannot create environments (for example, Docker is down)."""
 
     code = "harness.sandbox_unavailable"
+
+
+# --------------------------------------------------------------------------- experiments
+
+
+class CompareError(AgentTrustError):
+    """A comparison cannot be computed from the stored runs."""
+
+    code = "compare.invalid"
 
 
 # --------------------------------------------------------------------------- plugins

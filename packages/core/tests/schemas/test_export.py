@@ -62,6 +62,7 @@ def test_expected_schema_files() -> None:
     assert sorted(TARGETS) == [
         "attack.v1.schema.json",
         "campaign.v1.schema.json",
+        "domain/experiment.v1.schema.json",
         "domain/run-manifest.v1.schema.json",
         "domain/run-report.v1.schema.json",
         "domain/trial-record.v1.schema.json",

@@ -18,7 +18,7 @@ from agenttrust_core.models.config import (
     ProjectManifest,
     SuiteFile,
 )
-from agenttrust_core.models.domain import RunManifest, RunReport, TrialRecord
+from agenttrust_core.models.domain import Experiment, RunManifest, RunReport, TrialRecord
 
 __all__ = [
     "JSON_SCHEMA_DIALECT",
@@ -104,6 +104,13 @@ SCHEMA_TARGETS: Final[tuple[SchemaTarget, ...]] = (
         TrialRecord,
         "AgentTrust trial record",
         "trials/<trial_id>.json of a stored run: a trial with its scores, findings and violations.",
+        "serialization",
+    ),
+    SchemaTarget(
+        "domain/experiment.v1.schema.json",
+        Experiment,
+        "AgentTrust experiment",
+        "experiments/<exp_id>.json: a baseline run compared with one or more candidates.",
         "serialization",
     ),
     SchemaTarget(

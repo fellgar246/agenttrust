@@ -6,6 +6,8 @@ from enum import StrEnum
 
 __all__ = [
     "AttackVector",
+    "CaseChange",
+    "CaseState",
     "ConditionOutcome",
     "FindingCategory",
     "GateResult",
@@ -54,6 +56,27 @@ class TrialStatus(StrEnum):
     ERROR = "error"
     """The platform failed, not the agent."""
     TIMEOUT = "timeout"
+
+
+class CaseState(StrEnum):
+    """How a case turned out in one run, over its counted trials."""
+
+    PASS = "pass"  # noqa: S105 - case state, not a password
+    FAIL = "fail"
+    FLAKY = "flaky"
+    NO_DATA = "no_data"
+
+
+class CaseChange(StrEnum):
+    """How a case changed from the baseline to the candidate."""
+
+    REGRESSION = "regression"
+    NEW_FLAKY = "new_flaky"
+    IMPROVEMENT = "improvement"
+    STABILIZED = "stabilized"
+    DEGRADED = "degraded"
+    UNCHANGED = "unchanged"
+    UNMATCHED = "unmatched"
 
 
 class RunStatus(StrEnum):

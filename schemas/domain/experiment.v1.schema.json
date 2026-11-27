@@ -1,0 +1,564 @@
+{
+  "$defs": {
+    "Alignment": {
+      "additionalProperties": false,
+      "description": "Which cases the two runs share, and the warnings that do not stop the comparison.",
+      "properties": {
+        "baseline_only": {
+          "items": {
+            "$ref": "#/$defs/CaseRef"
+          },
+          "title": "Baseline Only",
+          "type": "array"
+        },
+        "candidate_only": {
+          "items": {
+            "$ref": "#/$defs/CaseRef"
+          },
+          "title": "Candidate Only",
+          "type": "array"
+        },
+        "paired_cases": {
+          "items": {
+            "$ref": "#/$defs/CaseRef"
+          },
+          "title": "Paired Cases",
+          "type": "array"
+        },
+        "warnings": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "paired_cases",
+        "baseline_only",
+        "candidate_only"
+      ],
+      "title": "Alignment",
+      "type": "object"
+    },
+    "CaseChange": {
+      "description": "How a case changed from the baseline to the candidate.",
+      "enum": [
+        "regression",
+        "new_flaky",
+        "improvement",
+        "stabilized",
+        "degraded",
+        "unchanged",
+        "unmatched"
+      ],
+      "title": "CaseChange",
+      "type": "string"
+    },
+    "CaseDiff": {
+      "additionalProperties": false,
+      "description": "One case's change between the baseline and a candidate.",
+      "properties": {
+        "baseline": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CaseOutcome"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "candidate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CaseOutcome"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "case_id": {
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$",
+          "title": "Case Id",
+          "type": "string"
+        },
+        "change": {
+          "$ref": "#/$defs/CaseChange"
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
+        },
+        "suite": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Suite",
+          "type": "string"
+        }
+      },
+      "required": [
+        "suite",
+        "case_id",
+        "severity",
+        "change"
+      ],
+      "title": "CaseDiff",
+      "type": "object"
+    },
+    "CaseOutcome": {
+      "additionalProperties": false,
+      "description": "How a case turned out in one run, over its counted trials.",
+      "properties": {
+        "counted": {
+          "minimum": 0,
+          "title": "Counted",
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/CaseState"
+        },
+        "success_rate": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Share of counted trials that passed. Empty when the case has no counted trials.",
+          "title": "Success Rate"
+        }
+      },
+      "required": [
+        "state",
+        "counted"
+      ],
+      "title": "CaseOutcome",
+      "type": "object"
+    },
+    "CaseRef": {
+      "additionalProperties": false,
+      "description": "A case, named by its suite and case id.",
+      "properties": {
+        "case_id": {
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$",
+          "title": "Case Id",
+          "type": "string"
+        },
+        "suite": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Suite",
+          "type": "string"
+        }
+      },
+      "required": [
+        "suite",
+        "case_id"
+      ],
+      "title": "CaseRef",
+      "type": "object"
+    },
+    "CaseState": {
+      "description": "How a case turned out in one run, over its counted trials.",
+      "enum": [
+        "pass",
+        "fail",
+        "flaky",
+        "no_data"
+      ],
+      "title": "CaseState",
+      "type": "string"
+    },
+    "Comparison": {
+      "additionalProperties": false,
+      "description": "One candidate run compared with the baseline.",
+      "properties": {
+        "alignment": {
+          "$ref": "#/$defs/Alignment"
+        },
+        "candidate_run_id": {
+          "pattern": "^run_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "title": "Candidate Run Id",
+          "type": "string"
+        },
+        "cases": {
+          "default": [],
+          "description": "Per-case changes. Empty when cases were not classified.",
+          "items": {
+            "$ref": "#/$defs/CaseDiff"
+          },
+          "title": "Cases",
+          "type": "array"
+        },
+        "metrics": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/MetricDiff"
+          },
+          "title": "Metrics",
+          "type": "array"
+        },
+        "notes": {
+          "default": [],
+          "description": "Why a metric was left out. Names the metric, never a trial's contents.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Notes",
+          "type": "array"
+        },
+        "seed": {
+          "description": "Resampling seed of this pair, derived from the two run ids.",
+          "minimum": 0,
+          "title": "Seed",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "candidate_run_id",
+        "seed",
+        "alignment"
+      ],
+      "title": "Comparison",
+      "type": "object"
+    },
+    "MetricDiff": {
+      "additionalProperties": false,
+      "description": "Candidate minus baseline for one metric, with its interval and tests.",
+      "properties": {
+        "baseline": {
+          "$ref": "#/$defs/MetricValue"
+        },
+        "candidate": {
+          "$ref": "#/$defs/MetricValue"
+        },
+        "ci_high": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ci High"
+        },
+        "ci_low": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ci Low"
+        },
+        "delta": {
+          "title": "Delta",
+          "type": "number"
+        },
+        "labels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Labels",
+          "type": "object"
+        },
+        "metric": {
+          "title": "Metric",
+          "type": "string"
+        },
+        "n_cases": {
+          "minimum": 1,
+          "title": "N Cases",
+          "type": "integer"
+        },
+        "n_effective_baseline": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "N Effective Baseline"
+        },
+        "n_effective_candidate": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "N Effective Candidate"
+        },
+        "p_adjusted": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Holm-adjusted p-value. Empty for a severity breakdown, which is outside the family.",
+          "title": "P Adjusted"
+        },
+        "p_value": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "P Value"
+        },
+        "significant": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Whether the adjusted p-value falls under the experiment's alpha. Empty with it.",
+          "title": "Significant"
+        },
+        "suggested_cases": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Paired cases that would detect this delta at power 0.8. Empty when it is already detected.",
+          "title": "Suggested Cases"
+        },
+        "test": {
+          "anyOf": [
+            {
+              "enum": [
+                "paired_permutation",
+                "mcnemar_exact"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Test"
+        }
+      },
+      "required": [
+        "metric",
+        "baseline",
+        "candidate",
+        "delta",
+        "n_cases"
+      ],
+      "title": "MetricDiff",
+      "type": "object"
+    },
+    "MetricValue": {
+      "additionalProperties": false,
+      "properties": {
+        "ci_high": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ci High"
+        },
+        "ci_low": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ci Low"
+        },
+        "labels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Dimensions such as `{\"severity\": \"critical\"}`.",
+          "title": "Labels",
+          "type": "object"
+        },
+        "n": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "N"
+        },
+        "value": {
+          "title": "Value",
+          "type": "number"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "title": "MetricValue",
+      "type": "object"
+    },
+    "Severity": {
+      "enum": [
+        "info",
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ],
+      "title": "Severity",
+      "type": "string"
+    },
+    "StatMethod": {
+      "additionalProperties": false,
+      "description": "The resampling used for the comparisons in an experiment.",
+      "properties": {
+        "interval": {
+          "const": "expanded_percentile",
+          "default": "expanded_percentile",
+          "title": "Interval",
+          "type": "string"
+        },
+        "permutations": {
+          "minimum": 1,
+          "title": "Permutations",
+          "type": "integer"
+        },
+        "resamples": {
+          "minimum": 1,
+          "title": "Resamples",
+          "type": "integer"
+        },
+        "seed": {
+          "description": "Seed of the first comparison. Each comparison stores the seed of its own pair.",
+          "minimum": 0,
+          "title": "Seed",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "resamples",
+        "permutations",
+        "seed"
+      ],
+      "title": "StatMethod",
+      "type": "object"
+    }
+  },
+  "$id": "domain/experiment.v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "experiments/<exp_id>.json: a baseline run compared with one or more candidates.",
+  "properties": {
+    "baseline_mode": {
+      "enum": [
+        "stored",
+        "fresh"
+      ],
+      "title": "Baseline Mode",
+      "type": "string"
+    },
+    "baseline_run_id": {
+      "pattern": "^run_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "title": "Baseline Run Id",
+      "type": "string"
+    },
+    "comparisons": {
+      "description": "One comparison per candidate, in the same order as `run_ids`.",
+      "items": {
+        "$ref": "#/$defs/Comparison"
+      },
+      "title": "Comparisons",
+      "type": "array"
+    },
+    "confidence": {
+      "exclusiveMaximum": 1,
+      "exclusiveMinimum": 0,
+      "title": "Confidence",
+      "type": "number"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "id": {
+      "pattern": "^exp_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "title": "Id",
+      "type": "string"
+    },
+    "method": {
+      "$ref": "#/$defs/StatMethod"
+    },
+    "run_ids": {
+      "description": "The baseline first, then each candidate in order.",
+      "items": {
+        "pattern": "^run_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "type": "string"
+      },
+      "title": "Run Ids",
+      "type": "array"
+    }
+  },
+  "required": [
+    "id",
+    "created_at",
+    "baseline_run_id",
+    "run_ids",
+    "baseline_mode",
+    "confidence",
+    "method",
+    "comparisons"
+  ],
+  "title": "AgentTrust experiment",
+  "type": "object"
+}

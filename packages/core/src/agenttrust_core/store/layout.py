@@ -5,6 +5,7 @@
     .agenttrust/                      0700
     ├── LAYOUT                        "1"
     ├── .gitignore                    "*"
+    ├── experiments/<exp_id>.json     Experiment, written once
     ├── runs/<run_id>/
     │   ├── manifest.json             RunManifest, rewritten atomically
     │   ├── config/…                  raw, uninterpolated configuration files
@@ -33,6 +34,7 @@ from agenttrust_core.providers.base import validate_object_key
 
 __all__ = [
     "ARTIFACT_SECTIONS",
+    "EXPERIMENTS_PREFIX",
     "GITIGNORE_FILE",
     "HOME_ENV",
     "LAYOUT_FILE",
@@ -42,6 +44,8 @@ __all__ = [
     "STORE_DIR",
     "TEMP_DIR",
     "artifact_key",
+    "experiment_id_from_key",
+    "experiment_key",
     "manifest_key",
     "run_id_from_manifest_key",
     "run_prefix",
@@ -60,6 +64,7 @@ HOME_ENV: Final = "AGENTTRUST_HOME"
 """Environment variable that moves the store out of ``<project root>/.agenttrust``."""
 TEMP_DIR: Final = "tmp"
 RUNS_PREFIX: Final = "runs/"
+EXPERIMENTS_PREFIX: Final = "experiments/"
 MANIFEST_NAME: Final = "manifest.json"
 ARTIFACT_SECTIONS: Final = frozenset({"config", "artifacts", "reports", "logs"})
 """Run subdirectories that ``write_artifact`` may write to."""
@@ -120,6 +125,26 @@ def artifact_key(run_id: str, name: str) -> str:
         allowed = ", ".join(f"{s}/" for s in sorted(ARTIFACT_SECTIONS))
         raise InvalidObjectKeyError(f"artifact {name[:120]!r} must be under one of {allowed}")
     return run_prefix(run_id) + name
+
+
+def _experiment_id(experiment_id: str) -> str:
+    if not is_valid_id(experiment_id, "exp"):
+        raise InvalidObjectKeyError(f"{experiment_id[:60]!r} is not an experiment id")
+    return experiment_id
+
+
+def experiment_key(experiment_id: str) -> str:
+    return f"{EXPERIMENTS_PREFIX}{_experiment_id(experiment_id)}.json"
+
+
+def experiment_id_from_key(key: str) -> str | None:
+    """The experiment id if ``key`` is an experiment record, else ``None``."""
+    if key.count("/") != 1 or not key.startswith(EXPERIMENTS_PREFIX) or not key.endswith(".json"):
+        return None
+    experiment_id = key[len(EXPERIMENTS_PREFIX) : -len(".json")]
+    if is_valid_id(experiment_id, "exp"):
+        return experiment_id
+    return None
 
 
 def run_id_from_manifest_key(key: str) -> str | None:

@@ -8,6 +8,7 @@ from typing import BinaryIO, Literal, Protocol, runtime_checkable
 from agenttrust_core.models.base import ATModel, Sha256Digest, UtcDatetime
 from agenttrust_core.models.domain import (
     CostSummary,
+    Experiment,
     MetricValue,
     RunManifest,
     TrialCounts,
@@ -105,7 +106,7 @@ class RunSummary(ATModel):
 
 @runtime_checkable
 class ResultStore(Protocol):
-    """Persistent record of runs, trials, traces and artifacts.
+    """Persistent record of runs, trials, traces, artifacts and experiments.
 
     Each run has a single writer (the process that executes it). Records are
     immutable except the run manifest, which ``update_run`` rewrites atomically.
@@ -181,4 +182,21 @@ class ResultStore(Protocol):
 
     def resolve_tag(self, tag: str) -> str:
         """The run id a tag points at; ``TagNotFoundError`` if it is not set."""
+        ...
+
+    # ------------------------------------------------------------------ experiments
+
+    def write_experiment(self, experiment: Experiment) -> None:
+        """Store an experiment once; ``ExperimentAlreadyExistsError`` if the id is taken."""
+        ...
+
+    def get_experiment(self, experiment_id: str) -> Experiment:
+        """``ExperimentNotFoundError`` if missing, ``CorruptRecordError`` if unreadable."""
+        ...
+
+    def list_experiments(self, limit: int = 50) -> list[Experiment]:
+        """Stored experiments, newest first, at most ``limit`` of them.
+
+        A corrupt experiment is skipped.
+        """
         ...

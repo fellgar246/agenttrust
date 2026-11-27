@@ -14,7 +14,17 @@ from agenttrust_core.models.domain.agent import (
     ToolSpec,
 )
 from agenttrust_core.models.domain.case import TestCase
-from agenttrust_core.models.domain.gate import ConditionResult, Experiment, GateDecision
+from agenttrust_core.models.domain.experiment import (
+    Alignment,
+    CaseDiff,
+    CaseOutcome,
+    CaseRef,
+    Comparison,
+    Experiment,
+    MetricDiff,
+    StatMethod,
+)
+from agenttrust_core.models.domain.gate import ConditionResult, GateDecision
 from agenttrust_core.models.domain.persistence import (
     ConfigSnapshot,
     RunManifest,
@@ -48,7 +58,12 @@ __all__ = [
     "FINDING_CODE_PATTERN",
     "AgentVersion",
     "AgentVersionId",
+    "Alignment",
+    "CaseDiff",
+    "CaseOutcome",
+    "CaseRef",
     "CaseResult",
+    "Comparison",
     "ConditionResult",
     "ConfigSnapshot",
     "CostSummary",
@@ -58,6 +73,7 @@ __all__ = [
     "Finding",
     "FindingEntry",
     "GateDecision",
+    "MetricDiff",
     "MetricValue",
     "ModelRef",
     "ReportLimits",
@@ -67,6 +83,7 @@ __all__ = [
     "RunReport",
     "Score",
     "SnapshotFile",
+    "StatMethod",
     "SuiteResult",
     "SuiteVersion",
     "SuiteVersionRef",

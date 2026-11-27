@@ -271,13 +271,29 @@ def violations(trial_id: st.SearchStrategy[str]) -> st.SearchStrategy[d.Violatio
 @st.composite
 def experiments(draw: st.DrawFn) -> d.Experiment:
     run_ids = draw(st.lists(ids("run"), min_size=2, max_size=4, unique=True))
+    comparisons = tuple(
+        d.Comparison(
+            candidate_run_id=candidate,
+            seed=draw(st.integers(min_value=0, max_value=10_000)),
+            alignment=d.Alignment(paired_cases=(), baseline_only=(), candidate_only=()),
+        )
+        for candidate in run_ids[1:]
+    )
     return d.Experiment(
         id=draw(ids("exp")),
+        created_at=draw(utc_datetimes),
+        baseline_run_id=run_ids[0],
         run_ids=tuple(run_ids),
-        baseline_run_id=draw(st.sampled_from(run_ids)),
-        metrics_diff=draw(st.dictionaries(st.text(max_size=8), json_values, max_size=3)),
-        per_case_diff=tuple(draw(st.lists(json_values, max_size=3))),
-        stat_tests=draw(st.dictionaries(st.text(max_size=8), json_values, max_size=3)),
+        baseline_mode=draw(st.sampled_from(("stored", "fresh"))),
+        confidence=draw(
+            st.floats(min_value=0.5, max_value=0.99, allow_nan=False, allow_infinity=False)
+        ),
+        method=d.StatMethod(
+            resamples=draw(st.integers(min_value=1, max_value=30)),
+            permutations=draw(st.integers(min_value=1, max_value=30)),
+            seed=comparisons[0].seed,
+        ),
+        comparisons=comparisons,
     )
 
 

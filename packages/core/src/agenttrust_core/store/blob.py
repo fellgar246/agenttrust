@@ -13,6 +13,8 @@ from pydantic import ValidationError
 
 from agenttrust_core.errors import (
     CorruptRecordError,
+    ExperimentAlreadyExistsError,
+    ExperimentNotFoundError,
     LayoutVersionError,
     ObjectExistsError,
     ObjectNotFoundError,
@@ -22,7 +24,7 @@ from agenttrust_core.errors import (
 )
 from agenttrust_core.logging import get_logger
 from agenttrust_core.models.base import ATModel
-from agenttrust_core.models.domain import Run, RunManifest, TrialRecord
+from agenttrust_core.models.domain import Experiment, Run, RunManifest, TrialRecord
 from agenttrust_core.models.ids import is_valid_id
 from agenttrust_core.providers.base import ObjectStore
 from agenttrust_core.providers.local.object_store import LocalFSObjectStore
@@ -246,6 +248,45 @@ class BlobResultStore:
 
     def resolve_tag(self, tag: str) -> str:
         raise NotImplementedError("run tags are not available yet in the result store")
+
+    # ------------------------------------------------------------------ experiments
+
+    def write_experiment(self, experiment: Experiment) -> None:
+        key = layout.experiment_key(experiment.id)
+        try:
+            self._objects.put(key, _encode(experiment), content_type=_JSON, if_absent=True)
+        except ObjectExistsError:
+            raise ExperimentAlreadyExistsError(
+                f"experiment {experiment.id!r} already exists"
+            ) from None
+
+    def get_experiment(self, experiment_id: str) -> Experiment:
+        key = layout.experiment_key(experiment_id)
+        try:
+            data = self._objects.get(key)
+        except ObjectNotFoundError:
+            raise ExperimentNotFoundError(
+                f"no experiment {experiment_id!r} in the result store"
+            ) from None
+        return _decode(Experiment, data, key)
+
+    def list_experiments(self, limit: int = 50) -> list[Experiment]:
+        experiment_ids = [
+            experiment_id
+            for info in self._objects.list(layout.EXPERIMENTS_PREFIX)
+            if (experiment_id := layout.experiment_id_from_key(info.key)) is not None
+        ]
+        found: list[Experiment] = []
+        for experiment_id in sorted(experiment_ids, reverse=True):
+            if len(found) >= limit:
+                break
+            try:
+                found.append(self.get_experiment(experiment_id))
+            except ExperimentNotFoundError:
+                continue
+            except CorruptRecordError as error:
+                _log.warning("skipping experiment %s: %s", experiment_id, error)
+        return found
 
 
 def open_local_store(

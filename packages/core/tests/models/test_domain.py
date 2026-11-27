@@ -54,6 +54,10 @@ def test_every_public_entity_has_a_roundtrip_strategy() -> None:
         "CaseResult", "ExpectationFailure", "FindingEntry", "ReportLimits",
         "SuiteResult", "TrialResult", "ViolationEntry",
     }  # fmt: skip
+    nested_only |= {  # parts of Experiment
+        "Alignment", "CaseDiff", "CaseOutcome", "CaseRef",
+        "Comparison", "MetricDiff", "StatMethod",
+    }  # fmt: skip
     assert models - nested_only == set(factories.ALL_ENTITIES)
 
 
@@ -178,10 +182,31 @@ def test_trial_record_children_must_reference_the_trial(
 def test_experiment_needs_two_runs_with_baseline_among_them() -> None:
     a, b, c = (new_id("run") for _ in range(3))
     exp_id = new_id("exp")
-    assert d.Experiment(id=exp_id, run_ids=(a, b), baseline_run_id=a).baseline_run_id == a
-    for run_ids, baseline in [((a,), a), ((a, b), c), ((a, a), a)]:
+    method = d.StatMethod(resamples=1, permutations=1, seed=0)
+
+    def build(run_ids: tuple[str, ...], baseline: str) -> d.Experiment:
+        return d.Experiment(
+            id=exp_id,
+            created_at=NOW,
+            run_ids=run_ids,
+            baseline_run_id=baseline,
+            baseline_mode="stored",
+            confidence=0.95,
+            method=method,
+            comparisons=tuple(
+                d.Comparison(
+                    candidate_run_id=candidate,
+                    seed=0,
+                    alignment=d.Alignment(paired_cases=(), baseline_only=(), candidate_only=()),
+                )
+                for candidate in run_ids[1:]
+            ),
+        )
+
+    assert build((a, b), a).baseline_run_id == a
+    for run_ids, baseline in [((a,), a), ((a, b), c), ((a, a), a), ((b, a), a)]:
         with pytest.raises(ValidationError):
-            d.Experiment(id=exp_id, run_ids=run_ids, baseline_run_id=baseline)
+            build(run_ids, baseline)
 
 
 def _run(**overrides: Any) -> d.Run:
