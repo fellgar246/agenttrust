@@ -3,8 +3,9 @@
 Before each call it evaluates every policy whose scope is ``tool_call`` and whose
 ``match`` covers the tool (or that has no ``match``). It records a check for each of
 them and stops the call at the first violation of a ``block`` or ``require_approval``
-policy. ``log`` and ``warn`` never stop the call. Scopes other than ``tool_call`` are
-not evaluated.
+policy. There is no approval hook, so ``require_approval`` stops the call.
+``log`` and ``warn`` never stop it. ``redact`` is not applied: the call continues and
+the tool result is left as it is. Scopes other than ``tool_call`` are not evaluated.
 """
 
 from __future__ import annotations

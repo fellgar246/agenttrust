@@ -20,13 +20,14 @@ from agenttrust_core.models.domain import (
     TrialResult,
     ViolationEntry,
 )
-from agenttrust_core.models.enums import PolicyScope, Severity
+from agenttrust_core.models.enums import PolicyAction, PolicyScope, Severity
 from agenttrust_core.store.base import ResultStore
 
 __all__ = [
     "build_report",
     "expectation_failures",
     "not_evaluated_notes",
+    "unapplied_action_notes",
     "unevaluated_scope_notes",
 ]
 
@@ -67,6 +68,28 @@ def unevaluated_scope_notes(project: LoadedProject | None) -> list[str]:
         f"scope '{scope}' is not evaluated ({', '.join(ids)}): this version reports "
         "it and does not enforce it"
         for scope, ids in sorted(by_scope.items())
+    ]
+
+
+def unapplied_action_notes(project: LoadedProject | None) -> list[str]:
+    """One note when a policy asks for ``redact``, which this version does not apply.
+
+    The expression may still be checked. The tool result is not rewritten, and the
+    report does not record the action as done.
+    """
+    if project is None:
+        return []
+    ids = [
+        policy.id
+        for loaded in project.policy_sets.values()
+        for policy in loaded.model.policies
+        if policy.action is PolicyAction.REDACT
+    ]
+    if not ids:
+        return []
+    return [
+        f"action 'redact' is not applied ({', '.join(ids)}): this version does not rewrite "
+        "tool results or the final answer"
     ]
 
 
@@ -177,6 +200,7 @@ def build_report(
 
     notes.extend(not_evaluated_notes(records))
     notes.extend(unevaluated_scope_notes(project))
+    notes.extend(unapplied_action_notes(project))
     errors = manifest.run.counts.error
     if errors:
         notes.append(

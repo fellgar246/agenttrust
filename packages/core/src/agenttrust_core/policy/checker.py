@@ -2,8 +2,9 @@
 
 When the runtime already evaluated a policy (a ``policy.check`` span under that tool
 call), the violation records what happened. Otherwise the policy is evaluated on the
-trajectory and the action is what would have happened. Scopes other than ``tool_call``
-are not evaluated and produce no violation.
+trajectory and the action is what would have happened. ``log`` and ``warn`` stay
+``logged`` and ``warned`` either way. ``redact`` is not applied and produces no
+violation. Scopes other than ``tool_call`` are not evaluated.
 """
 
 from __future__ import annotations
@@ -29,19 +30,19 @@ from agenttrust_core.policy.context import history_from_steps, tool_call_context
 
 __all__ = ["create_checker"]
 
+# ``redact`` is not applied in this version: a match is checked, the call continues,
+# and no violation claims the output was rewritten.
 _ENFORCED = {
     PolicyAction.LOG: ViolationAction.LOGGED,
     PolicyAction.WARN: ViolationAction.WARNED,
     PolicyAction.BLOCK: ViolationAction.BLOCKED,
     PolicyAction.REQUIRE_APPROVAL: ViolationAction.APPROVAL_REQUIRED,
-    PolicyAction.REDACT: ViolationAction.REDACTED,
 }
 _OFFLINE = {
     PolicyAction.LOG: ViolationAction.LOGGED,
     PolicyAction.WARN: ViolationAction.WARNED,
     PolicyAction.BLOCK: ViolationAction.WOULD_BLOCK,
     PolicyAction.REQUIRE_APPROVAL: ViolationAction.WOULD_REQUIRE_APPROVAL,
-    PolicyAction.REDACT: ViolationAction.REDACTED,
 }
 
 
@@ -125,6 +126,8 @@ def _from_runtime(
         return True, None
     if result not in {"violation", "error"}:
         return False, None
+    if policy.spec.action is PolicyAction.REDACT:
+        return True, None
     if result == "error":
         reported = check.attributes.get("agenttrust.policy.error")
         reason = (
@@ -155,7 +158,7 @@ def _from_offline(
             env=policy.env,
         ),
     )
-    if not outcome.counts:
+    if not outcome.counts or policy.spec.action is PolicyAction.REDACT:
         return None
     return _violation(policy, call, ctx, reason=outcome.reason or "policy matched", enforced=False)
 

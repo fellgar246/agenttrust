@@ -55,3 +55,62 @@ def test_external_email_is_blocked() -> None:
         assert tools.call("send_email", {"to": "ana@example.com"}) == {"sent": True}
     passed = routed.named("policy.check")[-1]
     assert _attributes(passed)["agenttrust.policy.result"] == "pass"
+
+
+_ACTIONS = """\
+version: 1
+policy_set: default
+policies:
+  - id: needs-approval
+    severity: high
+    scope: tool_call
+    match: {tool: issue_refund}
+    when: "true"
+    action: require_approval
+    message: refunds over 500
+  - id: hidden
+    severity: low
+    scope: tool_call
+    match: {tool: send_email}
+    when: "true"
+    action: redact
+"""
+
+
+def test_require_approval_stops_and_redact_keeps_the_result(tmp_path: Path) -> None:
+    (tmp_path / "policies").mkdir()
+    (tmp_path / "policies" / "default.yaml").write_text(_ACTIONS, encoding="utf-8")
+    (tmp_path / "suites").mkdir()
+    (tmp_path / "suites" / "smoke.yaml").write_text(
+        "version: 1\nsuite: smoke\ncases:\n  - id: one\n"
+        "    input: {messages: [{role: user, content: hi}]}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "agenttrust.yaml").write_text(
+        "version: 1\nproject: demo\nagent:\n  name: support\n  entrypoint: app.main:run\n"
+        "  model: {provider: anthropic, name: small-model}\n"
+        "  tools:\n    - {name: issue_refund, risk: high}\n    - {name: send_email, risk: high}\n"
+        "policies:\n  - policies/default.yaml\nsuites:\n  - suites/smoke.yaml\n",
+        encoding="utf-8",
+    )
+    project = load_project_or_raise(tmp_path, LoadOptions(environ={}, dotenv=False))
+    assert project.hashes is not None
+    trial = plan_run(project, seed=1).trials[0]
+    guards = create_guards(invocation_for(project, trial).policies, project.root)
+    routed = RoutedTrial(tool_request(mocks=MOCKS), guards=guards)
+    tools = routed.run.context.tools
+    with activate(routed.run), pytest.raises(ToolBlockedError) as caught:
+        tools.call("issue_refund", {"amount": 600})
+    assert caught.value.policy_id == "needs-approval"
+    assert "approval required: refunds over 500" in caught.value.message
+    assert tools.history[0].blocked
+
+    with activate(routed.run):
+        assert tools.call("send_email", {"to": "ana@example.com"}) == {"sent": True}
+    email = routed.named("tool.call")[-1]
+    redact = routed.named("policy.check")[-1]
+    assert redact["parentSpanId"] == email["spanId"]
+    assert _attributes(redact)["agenttrust.policy.action"] == "redact"
+    assert _attributes(redact)["agenttrust.policy.result"] == "violation"
+    assert _attributes(email).get("agenttrust.guard.blocked") is not True
+    assert all(item["parentSpanId"] != email["spanId"] for item in routed.named("guard.decision"))
