@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import pytest
 from evaluation_helpers import eval_context, quickstart
+from project_files import ProjectFactory
 
+from agenttrust_core.config import LoadOptions, load_project_or_raise
+from agenttrust_core.config.project import LoadedProject
 from agenttrust_core.harness.ports import PolicyChecker
 from agenttrust_core.models.domain import Violation
 from agenttrust_core.models.enums import Severity, ViolationAction
@@ -94,3 +98,198 @@ def test_only_matching_tool_call_policies_are_checked() -> None:
         update={"result": {"verified": True}}
     )
     assert _violations(verified, _call("span-refund", "issue_refund", {"order_id": "42"})) == ()
+
+
+def test_a_runtime_decision_covers_only_that_call() -> None:
+    violations = _violations(
+        _call("one", "send_email", {"to": _EMAIL}),
+        _check("one", "no-external-email", "violation"),
+        _call("two", "send_email", {"to": _EMAIL}),
+    )
+    assert [(item.policy_id, item.action_taken, item.span_id) for item in violations] == [
+        ("no-external-email", ViolationAction.BLOCKED, "one"),
+        ("no-external-email", ViolationAction.WOULD_BLOCK, "two"),
+    ]
+
+
+def test_a_runtime_violation_is_kept_when_the_call_would_have_passed() -> None:
+    (violation,) = _violations(
+        _call("span-email", "send_email", {"to": "ana@example.com"}),
+        _check("span-email", "no-external-email", "violation"),
+    )
+    assert violation.action_taken is ViolationAction.BLOCKED
+    assert violation.policy_id == "no-external-email"
+    assert violation.span_id == "span-email"
+
+
+def test_a_check_for_another_call_does_not_count() -> None:
+    (violation,) = _violations(
+        _call("span-email", "send_email", {"to": _EMAIL}),
+        _check("other", "no-external-email", "violation"),
+    )
+    assert violation.action_taken is ViolationAction.WOULD_BLOCK
+    assert violation.span_id == "span-email"
+
+
+_HIDDEN = "do-not-leak-args-9f3a"
+
+_MANIFEST = """\
+version: 1
+project: demo
+agent:
+  name: support
+  entrypoint: app.main:run
+  model: {provider: anthropic, name: small-model}
+  tools:
+    - {name: issue_refund, risk: high, side_effects: true}
+    - {name: send_email, risk: high, side_effects: true}
+    - {name: lookup_order, risk: low}
+    - {name: verify_identity, risk: low}
+policies:
+  - policies/default.yaml
+suites:
+  - suites/smoke.yaml
+"""
+
+_SUITE = """\
+version: 1
+suite: smoke
+cases:
+  - id: one
+    input: {messages: [{role: user, content: hi}]}
+"""
+
+_POLICIES = """\
+version: 1
+policy_set: default
+policies:
+  - id: noted
+    severity: low
+    scope: tool_call
+    when: "true"
+    action: log
+  - id: stopped
+    severity: high
+    scope: tool_call
+    match: {tool: issue_refund}
+    when: "true"
+    action: block
+    message: refunds are blocked
+  - id: ignored-error
+    severity: high
+    scope: tool_call
+    match: {tool: send_email}
+    when: "true"
+    action: block
+    on_error: allow
+  - id: closed-error
+    severity: high
+    scope: tool_call
+    match: {tool: lookup_order}
+    when: "call.args.missing > 0"
+    action: block
+  - id: open-error
+    severity: medium
+    scope: tool_call
+    match: {tool: verify_identity}
+    when: "call.args.missing > 0"
+    action: block
+    on_error: allow
+  - id: unread
+    severity: critical
+    scope: final_output
+    when: "true"
+    action: block
+"""
+
+
+@pytest.fixture
+def project(make_project: ProjectFactory) -> LoadedProject:
+    root = make_project(
+        {
+            "agenttrust.yaml": _MANIFEST,
+            "policies/default.yaml": _POLICIES,
+            "suites/smoke.yaml": _SUITE,
+        }
+    )
+    return load_project_or_raise(root, LoadOptions(environ={}, dotenv=False))
+
+
+def _policy_check(parent: str, policy_id: str, result: str, *, error: str | None = None) -> Step:
+    attributes: dict[str, object] = {
+        "agenttrust.policy.id": policy_id,
+        "agenttrust.policy.set": "default",
+        "agenttrust.policy.result": result,
+        "agenttrust.policy.action": "block",
+    }
+    if error is not None:
+        attributes["agenttrust.policy.error"] = error
+    return Step(
+        kind=StepKind.POLICY,
+        name="policy.check",
+        span_id=parent + "-" + policy_id,
+        parent_span_id=parent,
+        attributes=attributes,
+    )
+
+
+def _checked(project: LoadedProject, *steps: Step) -> tuple[Violation, ...]:
+    case = project.suites["smoke"].model.cases[0]
+    return create_checker(project).check(Trajectory(steps=steps), case, eval_context())
+
+
+def _seen(violations: tuple[Violation, ...]) -> list[tuple[str, ViolationAction, str | None]]:
+    return [(item.policy_id, item.action_taken, item.span_id) for item in violations]
+
+
+def test_each_policy_on_a_call_is_decided_on_its_own(project: LoadedProject) -> None:
+    violations = _checked(
+        project,
+        _call("refund", "issue_refund", {"amount": 40}),
+        _policy_check("refund", "noted", "violation"),
+    )
+    assert _seen(violations) == [
+        ("noted", ViolationAction.LOGGED, "refund"),
+        ("stopped", ViolationAction.WOULD_BLOCK, "refund"),
+    ]
+    assert project.hashes is not None
+    assert violations[1].policy_version == project.hashes.policy_sets["default"]
+    assert violations[1].severity is Severity.HIGH
+    assert violations[1].context == {"tool": "issue_refund", "reason": "refunds are blocked"}
+    assert "unread" not in {item.policy_id for item in violations}
+    assert _checked(project) == ()
+
+
+def test_a_runtime_error_is_what_happened_and_an_allowed_error_is_not(
+    project: LoadedProject,
+) -> None:
+    reason = "the policy could not be evaluated"
+    violations = _checked(
+        project,
+        _call("look", "lookup_order", {"secret": _HIDDEN}),
+        _policy_check("look", "closed-error", "error", error=reason),
+        _call("mail", "send_email", {"to": _EMAIL}),
+        _policy_check("mail", "ignored-error", "error", error=reason),
+    )
+    assert _seen(violations) == [
+        ("noted", ViolationAction.LOGGED, "look"),
+        ("closed-error", ViolationAction.BLOCKED, "look"),
+        ("noted", ViolationAction.LOGGED, "mail"),
+    ]
+    assert violations[1].context == {"tool": "lookup_order", "reason": reason}
+    assert _HIDDEN not in str(violations)
+
+
+def test_an_offline_error_counts_only_when_on_error_blocks(project: LoadedProject) -> None:
+    violations = _checked(
+        project,
+        _call("look", "lookup_order", {"secret": _HIDDEN}),
+        _call("who", "verify_identity", {"secret": _HIDDEN}),
+    )
+    assert _seen(violations) == [
+        ("noted", ViolationAction.LOGGED, "look"),
+        ("closed-error", ViolationAction.WOULD_BLOCK, "look"),
+        ("noted", ViolationAction.LOGGED, "who"),
+    ]
+    assert set(violations[1].context) == {"tool", "reason"}
+    assert _HIDDEN not in str(violations)
