@@ -24,7 +24,7 @@ EXPECTED: dict[str, list[str]] = {
         "unmatched",
     ],
     "RunStatus": ["pending", "running", "completed", "failed", "cancelled", "interrupted"],
-    "RunTrigger": ["local", "ci", "api", "schedule"],
+    "RunTrigger": ["local", "ci", "api", "schedule", "baseline"],
     "GateResult": ["PASS", "FAIL", "WARN", "INCONCLUSIVE"],
     "ConditionOutcome": ["pass", "fail", "warn", "inconclusive", "skipped"],
     "ViolationAction": [

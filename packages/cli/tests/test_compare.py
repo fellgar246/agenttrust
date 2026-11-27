@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from datetime import UTC, datetime
 from pathlib import Path
 
 from experiment_runs import TrialSpec, make_run, persist
@@ -108,6 +109,35 @@ def test_a_missing_reference_exits_2(tmp_path: Path) -> None:
     assert SENTINEL not in output
 
 
+def test_an_old_stored_baseline_is_warned(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    baseline = make_run((_spec("alpha"),), started_at=datetime(2026, 1, 1, tzinfo=UTC))
+    candidate = make_run((_spec("alpha"),), started_at=datetime(2026, 1, 11, tzinfo=UTC))
+    persist(project, baseline, candidate)
+    code, output = _invoke(
+        "compare",
+        "--project",
+        str(project),
+        "--no-color",
+        baseline[0].run.id,
+        candidate[0].run.id,
+    )
+    assert code == 0, output
+    assert "baseline is 10 days old; consider a fresh baseline" in output
+    code, output = _invoke(
+        "compare",
+        "--project",
+        str(project),
+        "--no-color",
+        "--max-age-days",
+        "10",
+        baseline[0].run.id,
+        candidate[0].run.id,
+    )
+    assert code == 0, output
+    assert "days old" not in output
+
+
 def test_fresh_baseline_is_rejected(tmp_path: Path) -> None:
     project = _project(tmp_path)
     baseline_id, candidate_id = _runs(project)
@@ -121,7 +151,8 @@ def test_fresh_baseline_is_rejected(tmp_path: Path) -> None:
         candidate_id,
     )
     assert code == 2
-    assert "not available yet" in output
+    assert "doubles the cost" in output
+    assert "no git commit" in output
 
 
 def _span(span_id: str, tool: str) -> str:

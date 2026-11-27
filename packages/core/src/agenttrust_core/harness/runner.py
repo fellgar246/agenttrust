@@ -25,6 +25,7 @@ from agenttrust_core.harness.planning import CaseFilter, PlannedTrial, RunPlan, 
 from agenttrust_core.models.base import ATModel
 from agenttrust_core.models.domain import Run, RunManifest, SuiteVersionRef, TrialRecord
 from agenttrust_core.models.enums import RunStatus, RunTrigger, TrialStatus
+from agenttrust_core.models.ids import RunId
 from agenttrust_core.store.base import ResultStore, RunUpdate
 from agenttrust_core.store.snapshot import config_snapshot, write_config_snapshot
 
@@ -45,6 +46,8 @@ class RunOptions(ATModel):
     seed: int | None = None
     concurrency: Annotated[int, Field(ge=1, le=64)] = 4
     trigger: RunTrigger = RunTrigger.LOCAL
+    baseline_of: RunId | None = None
+    """Set when this run is a fresh baseline of a candidate."""
     unsafe_local: bool = False
 
 
@@ -84,6 +87,7 @@ def start_run(
         seed=plan.seed,
         status=RunStatus.RUNNING,
         trigger=options.trigger,
+        baseline_of=options.baseline_of,
         started_at=started,
         heartbeat_at=started,
         env=run_env(root=project.root),
@@ -172,8 +176,12 @@ def execute_run(
     *,
     observer: RunObserver | None = None,
     stop: threading.Event | None = None,
+    plan: RunPlan | None = None,
 ) -> RunManifest:
     """Plan and execute a run, then store its metrics and final status.
+
+    ``plan`` skips planning. A fresh baseline passes the plan it built from the
+    candidate's cases, attempts and seed.
 
     Raises:
         InvalidFilterError, EmptyPlanError: the filters select nothing usable.
@@ -189,7 +197,10 @@ def execute_run(
         ci=ci_provider() is not None,
         unsafe_local=options.unsafe_local,
     )
-    plan = plan_run(project, filter=options.filter, seed=options.seed, git=git_info(project.root))
+    if plan is None:
+        plan = plan_run(
+            project, filter=options.filter, seed=options.seed, git=git_info(project.root)
+        )
     start_run(project, store, plan, options)
     if observer is not None:
         observer.run_started(plan)

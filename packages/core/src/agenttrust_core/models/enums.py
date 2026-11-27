@@ -94,6 +94,8 @@ class RunTrigger(StrEnum):
     CI = "ci"
     API = "api"
     SCHEDULE = "schedule"
+    BASELINE = "baseline"
+    """A fresh baseline re-run for one candidate."""
 
 
 class GateResult(StrEnum):

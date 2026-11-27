@@ -465,6 +465,20 @@
           "title": "Agent Version Id",
           "type": "string"
         },
+        "baseline_of": {
+          "anyOf": [
+            {
+              "pattern": "^run_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The candidate this run re-executed, when `trigger` is `baseline`.",
+          "title": "Baseline Of"
+        },
         "cost": {
           "$ref": "#/$defs/CostSummary"
         },
@@ -655,7 +669,8 @@
         "local",
         "ci",
         "api",
-        "schedule"
+        "schedule",
+        "baseline"
       ],
       "title": "RunTrigger",
       "type": "string"

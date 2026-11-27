@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import secrets
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Annotated, Final
 
@@ -217,6 +217,27 @@ class RunPlan(ATModel):
     """Ordered by suite (manifest order), case (file order) and attempt."""
 
 
+def _attempts(
+    attempts: Mapping[tuple[str, str], Sequence[int]] | None, suite: str, case: TestCase
+) -> tuple[int, ...]:
+    """Attempt numbers for one case. ``None`` uses the case's own repeat."""
+    if attempts is None:
+        return tuple(range(1, case.repeat + 1))
+    chosen = attempts.get((suite, case.id))
+    if not chosen:
+        return ()
+    numbers = tuple(sorted(set(chosen)))
+    if any(_bad_attempt(number) for number in numbers):
+        raise ValueError("attempt numbers start at 1")
+    return numbers
+
+
+def _bad_attempt(number: object) -> bool:
+    if isinstance(number, bool) or not isinstance(number, int):
+        return True
+    return number < 1
+
+
 def _check_names(asked: Collection[str], known: Iterable[str], what: str) -> None:
     known = sorted(known)
     for name in sorted(asked):
@@ -233,6 +254,7 @@ def plan_run(
     seed: int | None = None,
     git: GitInfo | None = None,
     now: datetime | None = None,
+    attempts: Mapping[tuple[str, str], Sequence[int]] | None = None,
 ) -> RunPlan:
     """Every trial of the run, with ids and seeds, ready to execute.
 
@@ -263,7 +285,7 @@ def plan_run(
         for suite, found in cases.items()
         for case in found
         if selection.matches(suite, case)
-        for attempt in range(1, case.repeat + 1)
+        for attempt in _attempts(attempts, suite, case)
     ]
     if not trials:
         raise EmptyPlanError(f"no test case matches the filters ({selection.describe()})")

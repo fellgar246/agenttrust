@@ -80,6 +80,8 @@ class Run(ATModel):
     seed: int
     status: RunStatus
     trigger: RunTrigger
+    baseline_of: RunId | None = None
+    """The candidate this run re-executed, when ``trigger`` is ``baseline``."""
     started_at: UtcDatetime
     finished_at: UtcDatetime | None = None
     heartbeat_at: UtcDatetime | None = None

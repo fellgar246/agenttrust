@@ -11,6 +11,7 @@ import typer
 from pydantic import ValidationError
 from rich.console import Console
 
+from agenttrust_cli.components import ComponentUnavailableError, load_components
 from agenttrust_cli.messages import text
 from agenttrust_cli.output import EXIT_OK, display_path, fail, make_console
 from agenttrust_cli.projects import open_project
@@ -56,6 +57,9 @@ def compare(
         float, typer.Option("--confidence", help=text("compare.confidence"))
     ] = DEFAULT_CONFIDENCE,
     fresh: Annotated[bool, typer.Option("--fresh", help=text("compare.fresh"))] = False,
+    max_age_days: Annotated[
+        int, typer.Option("--max-age-days", help=text("compare.max_age"), min=0)
+    ] = 7,
     case: Annotated[
         str | None, typer.Option("--case", help=text("compare.case"), show_default=False)
     ] = None,
@@ -65,18 +69,39 @@ def compare(
     no_color: Annotated[bool, typer.Option("--no-color", help=text("option.no_color"))] = False,
 ) -> None:
     errors = make_console(no_color=no_color, stderr=True)
-    root, _result = open_project(project, ResolveMode.LENIENT, errors)
+    root, result = open_project(project, ResolveMode.LENIENT, errors)
     directory = store_root(root)
     if not directory.is_dir():
         raise fail(errors, text("compare.no_runs", path=display_path(directory)))
+    components = None
+    budget = None
+    if fresh:
+        if result.project is None:
+            raise fail(errors, text("compare.no_project"))
+        errors.print(text("compare.fresh_cost"))
+        try:
+            components = load_components(result.project)
+        except ComponentUnavailableError as error:
+            raise fail(errors, str(error)) from None
+        budget = result.project.manifest.defaults.budget_usd
     try:
         options = CompareOptions(
-            confidence=confidence, baseline_mode="fresh" if fresh else "stored"
+            confidence=confidence,
+            baseline_mode="fresh" if fresh else "stored",
+            max_age_days=max_age_days,
         )
         store = open_local_store(root)
         baseline_id = resolve_run_ref(store, baseline)
         candidate_ids = [resolve_run_ref(store, ref) for ref in candidates]
-        experiment = compare_runs(store, baseline_id, candidate_ids, options)
+        experiment = compare_runs(
+            store,
+            baseline_id,
+            candidate_ids,
+            options,
+            root=root,
+            components=components,
+            budget_usd=budget,
+        )
         trajectory = None
         if case is not None:
             suite, case_id = _case(experiment, case)
@@ -239,6 +264,8 @@ def _metric(diff: MetricDiff) -> str:
         ci=interval,
         p=_num(p_value),
         significant=significant,
+        n_cases=diff.n_cases,
+        n_trials=_trials(diff),
         n_eff=effective,
     )
 
@@ -248,6 +275,15 @@ def _name(diff: MetricDiff) -> str:
         return diff.metric
     labels = ",".join(f"{key}={value}" for key, value in sorted(diff.labels.items()))
     return f"{diff.metric}{{{labels}}}"
+
+
+def _trials(diff: MetricDiff) -> str:
+    left, right = diff.baseline.n, diff.candidate.n
+    if left is None and right is None:
+        return "-"
+    if left == right:
+        return str(left)
+    return f"{left}/{right}"
 
 
 def _num(value: float | None) -> str:

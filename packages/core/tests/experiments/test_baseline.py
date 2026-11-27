@@ -1,0 +1,189 @@
+"""A fresh baseline re-runs the recorded commit with the candidate's plan."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from experiment_runs import TrialSpec, make_run, persist
+from project_files import MANIFEST, SUITE, ProjectFactory
+
+from agenttrust_core.config import LoadOptions, load_project_or_raise
+from agenttrust_core.errors import CompareError
+from agenttrust_core.experiments import CompareOptions, compare_runs
+from agenttrust_core.experiments.baseline import fresh_baseline, stored_baseline_warnings
+from agenttrust_core.harness.pipeline import HarnessComponents
+from agenttrust_core.harness.planning import derive_seed
+from agenttrust_core.models.domain import CostSummary, RunManifest, TrialRecord
+from agenttrust_core.models.enums import RunStatus, RunTrigger, SandboxProfile
+from agenttrust_core.testing.fakes import (
+    FakeEvaluator,
+    FakeSandboxBackend,
+    NoPolicies,
+    ScriptedAgent,
+    ToolCall,
+)
+
+GIT = shutil.which("git")
+
+
+def test_an_old_baseline_is_warned_and_a_week_is_not() -> None:
+    baseline = make_run((), started_at=datetime(2026, 1, 1, tzinfo=UTC))[0]
+    candidate = make_run((), started_at=datetime(2026, 1, 11, tzinfo=UTC))[0]
+    warnings = stored_baseline_warnings(baseline, candidate, max_age_days=7)
+    assert warnings == ("baseline is 10 days old; consider a fresh baseline",)
+    assert stored_baseline_warnings(baseline, candidate, max_age_days=10) == ()
+
+
+def test_a_fresh_baseline_repeats_the_candidates_plan(make_project: ProjectFactory) -> None:
+    if GIT is None:
+        pytest.skip("git is not installed")
+    root = _committed_project(make_project)
+    sha = _sha(root)
+    baseline = _with_commit(make_run((_trial(1),), seed=1), sha)
+    candidate = make_run((_trial(1), _trial(2)), seed=11)
+    store = persist(root, baseline, candidate)
+    backend = FakeSandboxBackend(ScriptedAgent(tool_calls=(ToolCall("lookup_order"),)))
+    fresh_id = fresh_baseline(
+        store,
+        root,
+        baseline[0].run.id,
+        candidate[0].run.id,
+        HarnessComponents(sandbox=backend, evaluator=FakeEvaluator(), policies=NoPolicies()),
+    )
+    fresh = store.get_run(fresh_id)
+    assert fresh.run.id != baseline[0].run.id
+    assert fresh.run.trigger is RunTrigger.BASELINE
+    assert fresh.run.baseline_of == candidate[0].run.id
+    assert fresh.run.seed == 11
+    assert fresh.run.status is RunStatus.COMPLETED
+    assert fresh.run.sandbox_profile is SandboxProfile.STANDARD
+    seeds = {record.trial.attempt: record.trial.seed for record in store.iter_trials(fresh_id)}
+    assert seeds == {
+        1: derive_seed(11, "smoke", "refund", 1),
+        2: derive_seed(11, "smoke", "refund", 2),
+    }
+    assert "agenttrust-baseline-" not in _worktrees(root)
+
+
+def test_a_missing_commit_removes_the_worktree(make_project: ProjectFactory) -> None:
+    if GIT is None:
+        pytest.skip("git is not installed")
+    root = _committed_project(make_project)
+    baseline = _with_commit(make_run((_trial(1),)), "a" * 40)
+    candidate = make_run((_trial(1),))
+    store = persist(root, baseline, candidate)
+    with pytest.raises(CompareError, match="cannot check out"):
+        fresh_baseline(store, root, baseline[0].run.id, candidate[0].run.id, _components())
+    assert "agenttrust-baseline-" not in _worktrees(root)
+
+
+def test_a_fresh_baseline_is_refused_before_checkout(tmp_path: Path) -> None:
+    missing = make_run((_trial(1),))
+    dirty = _with_commit(make_run((_trial(1),)), "a" * 40, dirty=True)
+    priced = make_run((_trial(1),))
+    recorded = _with_commit(make_run((_trial(1),)), "a" * 40)
+    priced_run = priced[0].model_copy(
+        update={"run": priced[0].run.model_copy(update={"cost": CostSummary(usd=Decimal("2"))})}
+    )
+    store = persist(tmp_path, missing, dirty, recorded, (priced_run, priced[1]))
+    components = _components()
+    with pytest.raises(CompareError, match="no git commit"):
+        fresh_baseline(store, tmp_path, missing[0].run.id, priced_run.run.id, components)
+    with pytest.raises(CompareError, match="dirty"):
+        fresh_baseline(store, tmp_path, dirty[0].run.id, priced_run.run.id, components)
+    with pytest.raises(CompareError, match="budget"):
+        fresh_baseline(
+            store,
+            tmp_path,
+            recorded[0].run.id,
+            priced_run.run.id,
+            components,
+            budget_usd=Decimal("1"),
+        )
+
+
+def test_compare_stores_the_age_warning(tmp_path: Path) -> None:
+    baseline = make_run((_trial(1),), started_at=datetime(2026, 1, 1, tzinfo=UTC))
+    candidate = make_run((_trial(1),), started_at=datetime(2026, 1, 11, tzinfo=UTC))
+    store = persist(tmp_path, baseline, candidate)
+    experiment = compare_runs(
+        store,
+        baseline[0].run.id,
+        [candidate[0].run.id],
+        CompareOptions(max_age_days=7),
+    )
+    assert (
+        "baseline is 10 days old; consider a fresh baseline"
+        in experiment.comparisons[0].alignment.warnings
+    )
+
+
+def _trial(attempt: int) -> TrialSpec:
+    return TrialSpec("refund", suite="smoke", attempt=attempt)
+
+
+def _components() -> HarnessComponents:
+    return HarnessComponents(
+        sandbox=FakeSandboxBackend(ScriptedAgent(tool_calls=(ToolCall("lookup_order"),))),
+        evaluator=FakeEvaluator(),
+        policies=NoPolicies(),
+    )
+
+
+def _committed_project(make_project: ProjectFactory) -> Path:
+    manifest = MANIFEST + "sandbox: {profile: standard}\nsuites:\n  - suites/smoke.yaml\n"
+    root = make_project(
+        {"agenttrust.yaml": manifest, "suites/smoke.yaml": SUITE.format(name="smoke")}
+    )
+    _git(root, "init", "--quiet")
+    _git(root, "add", "-A")
+    _git(root, "commit", "--quiet", "-m", "baseline")
+    load_project_or_raise(root, LoadOptions(environ={}, dotenv=False))
+    return root
+
+
+def _sha(root: Path) -> str:
+    result = subprocess.run(
+        [GIT or "git", "-C", str(root), "rev-parse", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return result.stdout.strip()
+
+
+def _worktrees(root: Path) -> str:
+    result = subprocess.run(
+        [GIT or "git", "-C", str(root), "worktree", "list"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return result.stdout
+
+
+def _with_commit(
+    run: tuple[RunManifest, tuple[TrialRecord, ...]], sha: str, *, dirty: bool = False
+) -> tuple[RunManifest, tuple[TrialRecord, ...]]:
+    manifest, records = run
+    agent = manifest.agent_version.model_copy(update={"git_sha": sha, "git_dirty": dirty})
+    return manifest.model_copy(update={"agent_version": agent}), records
+
+
+def _git(root: Path, *args: str) -> None:
+    env = {
+        **os.environ,
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_AUTHOR_NAME": "Test",
+        "GIT_AUTHOR_EMAIL": "test@example.test",
+        "GIT_COMMITTER_NAME": "Test",
+        "GIT_COMMITTER_EMAIL": "test@example.test",
+    }
+    subprocess.run([GIT or "git", "-C", str(root), *args], check=True, env=env, capture_output=True)

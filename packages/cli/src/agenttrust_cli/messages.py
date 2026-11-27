@@ -158,14 +158,20 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         ),
         "compare.format": "Output format: 'text' for people, 'json' for the stored experiment.",
         "compare.confidence": "Confidence level of the intervals, between 0 and 1.",
-        "compare.fresh": "Re-execute the baseline before comparing. Not available yet.",
+        "compare.fresh": "Re-execute the baseline at its commit before comparing.",
+        "compare.fresh_cost": (
+            "a fresh baseline re-runs the baseline and about doubles the cost of the candidate"
+        ),
+        "compare.max_age": "Warn when a stored baseline started more than this many days earlier.",
+        "compare.no_project": "the project did not load, so a fresh baseline cannot run",
         "compare.bad_confidence": "confidence must be between 0 and 1",
         "compare.no_runs": "no runs yet in {path}",
         "compare.warning": "warning: {message}",
         "compare.heading": "candidate {run_id}",
         "compare.metric": (
             "{metric}  baseline {baseline}  candidate {candidate}  delta {delta}  "
-            "ci {ci}  p {p}  significant {significant}  n_eff {n_eff}"
+            "ci {ci}  p {p}  significant {significant}  "
+            "n_cases {n_cases}  n_trials {n_trials}  n_eff {n_eff}"
         ),
         "compare.regressions": "regressions: {cases}",
         "compare.improvements": "improvements: {cases}",

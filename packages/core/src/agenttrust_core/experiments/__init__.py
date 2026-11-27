@@ -4,20 +4,25 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import Field
 
 from agenttrust_core.errors import CompareError
 from agenttrust_core.experiments.alignment import align, comparison_seed
+from agenttrust_core.experiments.baseline import fresh_baseline, stored_baseline_warnings
 from agenttrust_core.experiments.cases import case_diffs, suite_severities
 from agenttrust_core.experiments.drift import DriftReport, drift_from, resolve_scheduled_pair
 from agenttrust_core.experiments.frontier import cost_quality_frontier
 from agenttrust_core.experiments.metrics import metric_diffs
 from agenttrust_core.experiments.refs import resolve_run_ref
 from agenttrust_core.experiments.trajectories import diff_case_trajectories, diff_trajectories
+from agenttrust_core.harness.pipeline import HarnessComponents
 from agenttrust_core.models.base import ATModel
 from agenttrust_core.models.domain import (
+    Alignment,
     Comparison,
     Experiment,
     RunManifest,
@@ -41,6 +46,7 @@ __all__ = [
 
 _Confidence = Annotated[float, Field(gt=0, lt=1)]
 _PositiveInt = Annotated[int, Field(ge=1)]
+_Days = Annotated[int, Field(ge=0)]
 
 
 class CompareOptions(ATModel):
@@ -50,6 +56,8 @@ class CompareOptions(ATModel):
     resamples: _PositiveInt = DEFAULT_RESAMPLES
     permutations: _PositiveInt = DEFAULT_PERMUTATIONS
     baseline_mode: Literal["stored", "fresh"] = "stored"
+    max_age_days: _Days = 7
+    """A stored baseline older than this, measured from its start, is warned about."""
 
 
 def compare_runs(
@@ -57,21 +65,24 @@ def compare_runs(
     baseline: str,
     candidates: Sequence[str],
     options: CompareOptions | None = None,
+    *,
+    root: Path | None = None,
+    components: HarnessComponents | None = None,
+    budget_usd: Decimal | None = None,
 ) -> Experiment:
     """Compare ``candidates`` with ``baseline`` and store the experiment.
 
     Every run must be ``completed`` and belong to the same project. The resampling
     seed of each pair is derived from the two run ids, so repeating the comparison
-    reproduces the numbers.
+    reproduces the numbers. ``baseline_mode="fresh"`` re-runs the baseline at its
+    commit before comparing, which needs ``root`` and ``components`` and one candidate.
 
     Raises:
         CompareError: a run is not completed, a run is repeated, the projects differ,
-            the baseline would be re-executed, or a candidate shares no case.
+            a fresh baseline cannot be checked out, or a candidate shares no case.
         RunNotFoundError: a run id is not in the store.
     """
     chosen = options or CompareOptions()
-    if chosen.baseline_mode != "stored":
-        raise CompareError("a fresh baseline is not available yet")
     candidate_ids = tuple(candidates)
     if not candidate_ids:
         raise CompareError("an experiment needs a baseline and at least one candidate")
@@ -79,6 +90,8 @@ def compare_runs(
         raise CompareError("a run cannot be compared with itself")
     if len(set(candidate_ids)) != len(candidate_ids):
         raise CompareError("candidate run ids must be unique")
+    if chosen.baseline_mode == "fresh":
+        baseline = _fresh(store, baseline, candidate_ids, root, components, budget_usd)
 
     baseline_manifest, baseline_trials = _load(store, baseline)
     loaded = [_load(store, candidate_id) for candidate_id in candidate_ids]
@@ -93,6 +106,9 @@ def compare_runs(
     comparisons: list[Comparison] = []
     for manifest, trials in loaded:
         alignment = align(baseline_manifest, manifest, baseline_trials, trials)
+        alignment = _with_baseline_warnings(
+            alignment, baseline_manifest, manifest, max_age_days=chosen.max_age_days
+        )
         seed = comparison_seed(baseline_manifest.run.id, manifest.run.id)
         metrics, notes = metric_diffs(
             baseline_trials,
@@ -158,6 +174,40 @@ def detect_drift(
         raise CompareError("name both runs, or neither to use the latest scheduled runs")
     experiment = compare_runs(store, earlier, (later,), options)
     return drift_from(experiment)
+
+
+def _fresh(
+    store: ResultStore,
+    baseline: str,
+    candidate_ids: tuple[str, ...],
+    root: Path | None,
+    components: HarnessComponents | None,
+    budget_usd: Decimal | None,
+) -> str:
+    if len(candidate_ids) != 1:
+        raise CompareError("a fresh baseline compares one candidate")
+    if root is None or components is None:
+        raise CompareError("a fresh baseline needs the project and its harness")
+    return fresh_baseline(
+        store, root, baseline, candidate_ids[0], components, budget_usd=budget_usd
+    )
+
+
+def _with_baseline_warnings(
+    alignment: Alignment,
+    baseline: RunManifest,
+    candidate: RunManifest,
+    *,
+    max_age_days: int,
+) -> Alignment:
+    extra = tuple(
+        warning
+        for warning in stored_baseline_warnings(baseline, candidate, max_age_days=max_age_days)
+        if warning not in alignment.warnings
+    )
+    if not extra:
+        return alignment
+    return alignment.model_copy(update={"warnings": (*alignment.warnings, *extra)})
 
 
 def _load(store: ResultStore, run_id: str) -> tuple[RunManifest, tuple[TrialRecord, ...]]:
