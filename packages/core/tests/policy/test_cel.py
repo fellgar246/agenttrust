@@ -7,6 +7,8 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from agenttrust_core.policy.cel import (
+    CEL_FUNCTIONS,
+    FUNCTIONS,
     CelEvaluationError,
     CelSyntaxError,
     compile_expression,
@@ -104,6 +106,9 @@ def test_allowlist_matches_exactly_and_wildcards_match_subdomains_only() -> None
     assert in_allowlist("mail.example.com", ["*.example.com"])
     assert in_allowlist("a.b.example.com", ["*.example.com"])
     assert not in_allowlist("example.com", ["*.example.com"])
+    assert not in_allowlist(".example.com", ["*.example.com"])
+    assert not in_allowlist("..example.com", ["*.example.com"])
+    assert not in_allowlist("a..b.example.com", ["*.example.com"])
     assert not in_allowlist("notexample.com", ["*.example.com"])
     assert not in_allowlist("example.com.evil", ["*.example.com"])
 
@@ -113,6 +118,73 @@ def test_domain_of_email_is_the_lowercase_host(local: str, host: str, tld: str) 
     domain = f"{host}.{tld}"
     assert domain_of(f"{local}@{domain}") == domain.lower()
     assert domain_of(f"https://{local}@{domain}/inbox") == domain.lower()
+
+
+def test_the_function_allow_list_is_the_m1_set() -> None:
+    assert {"domain_of", "in_allowlist"} == set(FUNCTIONS)
+    assert (
+        frozenset(
+            {
+                "size",
+                "contains",
+                "startsWith",
+                "endsWith",
+                "matches",
+                "has",
+                "exists",
+                "all",
+                "filter",
+                "map",
+            }
+        )
+        == CEL_FUNCTIONS
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "context"),
+    [
+        ('size("ab") == 2', {}),
+        ('"abc".contains("b") && !"abc".contains("z")', {}),
+        ('"abc".startsWith("ab") && !"abc".startsWith("b")', {}),
+        ('"abc".endsWith("bc") && !"abc".endsWith("b")', {}),
+        ('"abc".matches("a.c") && "abc".matches("(?i)ABC")', {}),
+        ("has(call.args.to) && !has(call.args.missing)", {"call": {"args": {"to": "a"}}}),
+        ("[1, 2, 3].exists(n, n > 2) && ![1, 2, 3].exists(n, n > 9)", {}),
+        ("[1, 2, 3].all(n, n > 0) && ![1, 2, 3].all(n, n > 1)", {}),
+        ("[1, 2, 3].filter(n, n > 1).size() == 2", {}),
+        ("[1, 2, 3].map(n, n + 1)[0] == 2", {}),
+    ],
+)
+def test_each_allowed_cel_function_evaluates(source: str, context: dict[str, object]) -> None:
+    assert evaluate(compile_expression(source), context)
+
+
+def test_matches_uses_re2_and_a_bad_pattern_fails_closed() -> None:
+    expression = compile_expression('call.args.note.matches("(?=a)")')
+    with pytest.raises(CelEvaluationError, match="match error") as caught:
+        evaluate(expression, {"call": {"args": {"note": "a"}}, "token": _HIDDEN})
+    assert _HIDDEN not in str(caught.value)
+    assert "note" not in str(caught.value)
+
+
+def test_custom_functions_reject_the_wrong_type() -> None:
+    domain = compile_expression("domain_of(call.args.to) == ''")
+    with pytest.raises(CelEvaluationError, match=r"domain_of\(\) needs text") as caught:
+        evaluate(domain, {"call": {"args": {"to": 1}}, "token": _HIDDEN})
+    assert _HIDDEN not in str(caught.value)
+
+    listed = compile_expression("in_allowlist(call.args.to, env.allowed)")
+    context = {"call": {"args": {"to": "a@example.com"}}, "env": {"allowed": "example.com"}}
+    with pytest.raises(CelEvaluationError, match=r"in_allowlist\(\) needs a list") as caught:
+        evaluate(listed, context)
+    assert "a@example.com" not in str(caught.value)
+
+
+def test_a_function_outside_the_allow_list_is_not_callable() -> None:
+    expression = compile_expression("open('/etc/passwd') == ''")
+    with pytest.raises(CelEvaluationError, match="undeclared reference to 'open'"):
+        evaluate(expression, {})
 
 
 @given(_LABEL)

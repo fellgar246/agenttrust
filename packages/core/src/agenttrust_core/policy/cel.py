@@ -233,12 +233,20 @@ def _allowed(value: str, allowlist: Sequence[str]) -> bool:
     for entry in allowlist:
         pattern = entry.lower()
         if pattern.startswith("*."):
-            suffix = pattern[1:]
-            if suffix != "." and candidate.endswith(suffix):
+            if _subdomain(candidate, pattern[1:]):
                 return True
         elif candidate == pattern:
             return True
     return False
+
+
+def _subdomain(candidate: str, suffix: str) -> bool:
+    """``suffix`` is ``.example.com``. The part in front must be one or more labels."""
+    if len(suffix) < 2 or not candidate.endswith(suffix):
+        return False
+    prefix = candidate[: -len(suffix)]
+    labels = bool(prefix) and not prefix.startswith(".") and not prefix.endswith(".")
+    return labels and ".." not in prefix
 
 
 # ---------------------------------------------------------------- names

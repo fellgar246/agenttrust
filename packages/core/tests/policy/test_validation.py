@@ -75,6 +75,23 @@ def test_unknown_name_suggests_the_closest_variable(make_project: ProjectFactory
     assert line[issue.column - 1 :].startswith("hisotry")
 
 
+@pytest.mark.parametrize(
+    ("when", "name"),
+    [
+        ("contains_pii(call.name)", "contains_pii"),
+        ("count_calls(call.name) > 0", "count_calls"),
+        ("sum(env.amounts) > 0", "sum"),
+        ("history.tool_calls.exists_one(c, c.blocked)", "exists_one"),
+        ("int(call.name) == 1", "int"),
+    ],
+)
+def test_functions_beyond_this_version_are_rejected(
+    make_project: ProjectFactory, when: str, name: str
+) -> None:
+    issue = _only(_issues(_policy(make_project, when=when)), "CFG-016")
+    assert issue.message == f"unknown name '{name}' in policy 'checked'"
+
+
 def test_unknown_function_is_rejected(make_project: ProjectFactory) -> None:
     root = _policy(make_project, when="open(call.args.path)")
     issue = _only(_issues(root), "CFG-016")
