@@ -109,6 +109,16 @@ def test_configuration_errors_are_reported_and_examples_are_not_run(tmp_path: Pa
     assert "example 1" not in output
 
 
+def test_built_in_packages_are_listed() -> None:
+    result = runner.invoke(app, ["policy", "packages", "--no-color"])
+    code, output = result.exit_code, result.output
+    assert code == 0, output
+    for name in ("pii", "spend", "high-risk", "domains", "hours", "roles"):
+        assert name in output.splitlines()
+    assert "pii-in-args (block, high):" in output
+    assert "123-45-6789" not in output
+
+
 def test_a_missing_project_exits_2(tmp_path: Path) -> None:
     code, output = _test("--project", str(tmp_path), "--no-color")
     assert code == 2

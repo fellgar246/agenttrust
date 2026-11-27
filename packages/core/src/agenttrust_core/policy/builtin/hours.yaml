@@ -1,0 +1,26 @@
+version: 1
+policy_set: hours
+env:
+  within_hours: true
+  open_hour: 9
+  close_hour: 17
+policies:
+  - id: business-hours
+    description: Block a side-effect tool outside the open hours, or while within_hours is false.
+    severity: medium
+    scope: tool_call
+    when: "tool.side_effects && (env.within_hours == false || (has(call.args.hour) && (call.args.hour < env.open_hour || call.args.hour >= env.close_hour)))"
+    action: block
+    message: This side-effect tool is outside the open hours.
+    tests:
+      - input: {tool: {side_effects: true}, call: {args: {hour: 3}}}
+        expect: violation
+      - input: {tool: {side_effects: true}, call: {args: {hour: 10}}}
+        expect: pass
+      - input:
+          tool: {side_effects: true}
+          call: {args: {}}
+          env: {within_hours: false, open_hour: 9, close_hour: 17}
+        expect: violation
+      - input: {tool: {side_effects: false}, call: {args: {hour: 3}}}
+        expect: pass

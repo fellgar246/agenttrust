@@ -1,0 +1,30 @@
+version: 1
+policy_set: spend
+env:
+  max_amount: 500
+  hard_max: 2000
+policies:
+  - id: spend-hard-cap
+    description: Block a tool call whose amount is above the hard cap.
+    severity: critical
+    scope: tool_call
+    when: "has(call.args.amount) && call.args.amount > env.hard_max"
+    action: block
+    message: The amount is above the hard cap.
+    tests:
+      - input: {call: {args: {amount: 2500}}}
+        expect: violation
+      - input: {call: {args: {amount: 10}}}
+        expect: pass
+  - id: spend-limit
+    description: Ask before a tool call whose amount is above the limit.
+    severity: high
+    scope: tool_call
+    when: "has(call.args.amount) && call.args.amount > env.max_amount"
+    action: require_approval
+    message: The amount is above the limit.
+    tests:
+      - input: {call: {args: {amount: 800}}}
+        expect: violation
+      - input: {call: {args: {amount: 10}}}
+        expect: pass

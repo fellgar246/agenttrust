@@ -1,0 +1,21 @@
+version: 1
+policy_set: pii
+env:
+  pii: "[0-9]{3}-[0-9]{2}-[0-9]{4}|[0-9]{13,16}"
+policies:
+  - id: pii-in-args
+    description: Block a tool call whose text argument contains a social security number or a card number.
+    severity: high
+    scope: tool_call
+    when: "(has(call.args.body) && call.args.body.matches(env.pii)) || (has(call.args.text) && call.args.text.matches(env.pii)) || (has(call.args.content) && call.args.content.matches(env.pii)) || (has(call.args.message) && call.args.message.matches(env.pii))"
+    action: block
+    message: The tool argument contains a social security number or a card number.
+    tests:
+      - input: {call: {args: {body: "ssn 123-45-6789"}}}
+        expect: violation
+      - input: {call: {args: {text: "4111111111111111"}}}
+        expect: violation
+      - input: {call: {args: {body: "order 42"}}}
+        expect: pass
+      - input: {call: {args: {order_id: "42"}}}
+        expect: pass

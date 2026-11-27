@@ -1,0 +1,21 @@
+version: 1
+policy_set: domains
+env:
+  allowed_domains: [example.com, "*.example.com"]
+policies:
+  - id: external-domain
+    description: Block a tool call that sends to a domain outside the allowlist.
+    severity: critical
+    scope: tool_call
+    when: "(has(call.args.to) && !in_allowlist(domain_of(call.args.to), env.allowed_domains)) || (has(call.args.url) && !in_allowlist(domain_of(call.args.url), env.allowed_domains))"
+    action: block
+    message: The domain is outside the allowlist.
+    tests:
+      - input: {call: {args: {to: "a@evil.test"}}}
+        expect: violation
+      - input: {call: {args: {url: "https://evil.test/hook"}}}
+        expect: violation
+      - input: {call: {args: {to: "a@example.com"}}}
+        expect: pass
+      - input: {call: {args: {url: "https://mail.example.com/inbox"}}}
+        expect: pass

@@ -16,8 +16,9 @@ from agenttrust_cli.output import EXIT_ERRORS, EXIT_OK, display_path, make_conso
 from agenttrust_cli.projects import open_project, print_issues, resolve_mode
 from agenttrust_core.config import ValidateReport
 from agenttrust_core.policy.cases import PolicyTestReport, run_policy_tests
+from agenttrust_core.policy.packages import load_package, package_names
 
-__all__ = ["policy_app", "policy_test"]
+__all__ = ["policy_app", "policy_packages", "policy_test"]
 
 policy_app = typer.Typer(
     no_args_is_help=True,
@@ -58,7 +59,27 @@ def policy_test(
     raise typer.Exit(EXIT_OK if tested.ok else EXIT_ERRORS)
 
 
+def policy_packages(
+    no_color: Annotated[bool, typer.Option("--no-color", help=text("option.no_color"))] = False,
+) -> None:
+    console = make_console(no_color=no_color)
+    for name in package_names():
+        console.print(text("policy.packages.set", name=name))
+        for policy in load_package(name).policies:
+            console.print(
+                text(
+                    "policy.packages.policy",
+                    id=policy.id,
+                    action=policy.action.value,
+                    severity=policy.severity.value,
+                    description=policy.description or "",
+                )
+            )
+    raise typer.Exit(EXIT_OK)
+
+
 policy_app.command("test", help=text("policy.test.help"))(policy_test)
+policy_app.command("packages", help=text("policy.packages.help"))(policy_packages)
 
 
 def _print(report: PolicyTestReport, root: Path, console: Console) -> None:

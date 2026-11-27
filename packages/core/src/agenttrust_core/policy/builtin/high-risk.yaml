@@ -1,0 +1,17 @@
+version: 1
+policy_set: high-risk
+policies:
+  - id: high-risk-confirmation
+    description: Ask before a high-risk tool or a tool that requires confirmation.
+    severity: high
+    scope: tool_call
+    when: 'tool.risk == "high" || tool.requires_confirmation'
+    action: require_approval
+    message: This tool needs confirmation.
+    tests:
+      - input: {tool: {risk: "high", requires_confirmation: false}}
+        expect: violation
+      - input: {tool: {risk: "low", requires_confirmation: true}}
+        expect: violation
+      - input: {tool: {risk: "low", requires_confirmation: false}}
+        expect: pass
