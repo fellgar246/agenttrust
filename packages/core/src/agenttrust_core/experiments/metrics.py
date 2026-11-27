@@ -36,7 +36,7 @@ from agenttrust_core.stats import (
     suggested_repeats,
 )
 
-__all__ = ["metric_diffs"]
+__all__ = ["case_rows", "metric_diffs"]
 
 _COUNTED: Final = frozenset({TrialStatus.PASSED, TrialStatus.FAILED, TrialStatus.TIMEOUT})
 _ATTACK_SCORE: Final = "attack_success"
@@ -438,14 +438,45 @@ def _group(records: Sequence[TrialRecord]) -> dict[_CaseKey, tuple[TrialRecord, 
     }
 
 
+def case_rows(
+    records: Sequence[TrialRecord],
+    value: Callable[[TrialRecord], float],
+    *,
+    keys: Sequence[_CaseKey] | None = None,
+) -> tuple[tuple[float, ...], ...]:
+    """Counted-trial values of ``value``, one row per case.
+
+    ``keys`` keeps that order and includes an empty row when a listed case has no
+    counted trial. Without ``keys``, cases are ordered by suite and case id and a
+    case with no counted trial is left out. ``error`` trials are left out, as they
+    are in the run metrics.
+    """
+    groups = _group(records)
+    if keys is None:
+        chosen = tuple(
+            key
+            for key in sorted(groups)
+            if any(record.trial.status in _COUNTED for record in groups[key])
+        )
+    else:
+        chosen = tuple(keys)
+    return tuple(
+        tuple(
+            float(value(record))
+            for record in groups.get(key, ())
+            if record.trial.status in _COUNTED
+        )
+        for key in chosen
+    )
+
+
 def _rows(
     groups: Mapping[_CaseKey, tuple[TrialRecord, ...]],
     keys: Sequence[_CaseKey],
     value: Callable[[TrialRecord], float],
 ) -> _Rows:
-    return [
-        [value(record) for record in groups[key] if record.trial.status in _COUNTED] for key in keys
-    ]
+    records = [record for key in keys for record in groups[key]]
+    return [list(row) for row in case_rows(records, value, keys=keys)]
 
 
 def _violation_rows(

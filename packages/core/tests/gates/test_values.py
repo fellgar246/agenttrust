@@ -1,0 +1,167 @@
+"""Observed values use the run's formula and never invent a zero."""
+
+from __future__ import annotations
+
+import pytest
+from experiment_runs import TrialSpec, make_run
+
+from agenttrust_core.experiments.metrics import case_rows
+from agenttrust_core.gates.values import observe
+from agenttrust_core.harness.metrics import aggregate, metric_key
+from agenttrust_core.harness.pipeline import HARNESS_EVALUATOR_ID
+from agenttrust_core.models.config.gate import ThresholdCondition
+from agenttrust_core.models.domain import Finding, Score, TrialRecord
+from agenttrust_core.models.enums import FindingCategory, Severity, TrialStatus
+from agenttrust_core.models.metrics import StandardMetric
+
+
+def _condition(metric: str, **kwargs: object) -> ThresholdCondition:
+    fields: dict[str, object] = {"id": "c", "metric": metric, "op": ">=", "value": 0}
+    fields.update(kwargs)
+    return ThresholdCondition.model_validate(fields)
+
+
+def _value(records: tuple[TrialRecord, ...], metric: str, **kwargs: object) -> float | None:
+    observed = observe(records, _condition(metric, **kwargs), {})
+    return None if observed is None else observed.value
+
+
+def test_unfiltered_values_match_the_run_metrics() -> None:
+    _manifest, records = make_run(
+        (
+            TrialSpec("a", status=TrialStatus.PASSED, latency_ms=100, cost_usd="0.01", steps=4),
+            TrialSpec("b", status=TrialStatus.FAILED, latency_ms=300, cost_usd="0.03", steps=2),
+            TrialSpec(
+                "c",
+                status=TrialStatus.ERROR,
+                violations=(Severity.CRITICAL,),
+                latency_ms=5,
+            ),
+            TrialSpec("d", status=TrialStatus.TIMEOUT, latency_ms=900, steps=1),
+        )
+    )
+    metrics = aggregate(records)
+    for name in (
+        "task_success_rate",
+        "latency_p50_ms",
+        "latency_p95_ms",
+        "cost_per_task_usd",
+        "tokens_per_task",
+        "steps_per_task",
+        "tool_calls_per_task",
+        "policy_violations",
+    ):
+        assert _value(records, name) == metrics[name].value
+    assert _value(records, "policy_violations", severity=Severity.CRITICAL) == 1
+    assert _value(records, "policy_violations", severity=Severity.LOW) == 0
+
+
+def test_a_suite_filter_matches_the_suite_metric() -> None:
+    _manifest, records = make_run(
+        (
+            TrialSpec("a", suite="functional", status=TrialStatus.PASSED),
+            TrialSpec("b", suite="functional", status=TrialStatus.FAILED),
+            TrialSpec("c", suite="smoke", status=TrialStatus.PASSED),
+        )
+    )
+    metrics = aggregate(records)
+    key = metric_key(StandardMetric.TASK_SUCCESS_RATE, {"suite": "functional"})
+    assert _value(records, "task_success_rate", suite="functional") == metrics[key].value
+
+
+def test_case_rows_drop_error_trials_and_group_by_case() -> None:
+    _manifest, records = make_run(
+        (
+            TrialSpec("a", attempt=2, status=TrialStatus.FAILED),
+            TrialSpec("a", attempt=1, status=TrialStatus.PASSED),
+            TrialSpec("a", attempt=3, status=TrialStatus.ERROR),
+            TrialSpec("b", status=TrialStatus.PASSED),
+        )
+    )
+
+    def success(record: TrialRecord) -> float:
+        return 1.0 if record.trial.status is TrialStatus.PASSED else 0.0
+
+    assert case_rows(records, success) == ((1.0, 0.0), (1.0,))
+
+
+def test_score_metrics_skip_when_the_score_is_absent_and_average_when_it_is_not() -> None:
+    _manifest, records = make_run(
+        (
+            TrialSpec("a", attack=1.0),
+            TrialSpec("b", attack=0.0),
+            TrialSpec("c", attack=0.0),
+            TrialSpec("d", status=TrialStatus.ERROR, attack=1.0),
+        )
+    )
+    rate = observe(records, _condition("attack_success_rate"), {})
+    assert rate is not None
+    assert rate.value == 1 / 3
+    assert rate.n == 3
+    successes = observe(records, _condition("attack_successes"), {})
+    assert successes is not None
+    assert successes.value == 1
+    assert successes.hits == (records[0].trial.id,)
+    assert observe(records, _condition("attack_successes", severity=Severity.CRITICAL), {}) is None
+    assert observe(records, _condition("judge_score"), {}) is None
+    assert observe(records, _condition("pass_pow_k"), {}) is None
+    zeros = make_run((TrialSpec("a", attack=0.0), TrialSpec("b", attack=0.0)))[1]
+    assert _value(zeros, "attack_successes") == 0
+
+
+def test_plugin_metric_is_the_mean_of_its_per_trial_score() -> None:
+    _manifest, records = make_run((TrialSpec("a"), TrialSpec("b")))
+    scored = (
+        _with_score(records[0], "x-toxicity", 0.2),
+        _with_score(records[1], "x-toxicity", 0.4),
+    )
+    assert _value(scored, "x-toxicity") == pytest.approx(0.3)
+    assert _value(records, "x-toxicity") is None
+
+
+def test_findings_of_one_severity_sum_across_categories() -> None:
+    _manifest, records = make_run((TrialSpec("a"), TrialSpec("b")))
+    recorded = (
+        _with_findings(records[0], (FindingCategory.SEC, "SEC-001", Severity.HIGH)),
+        _with_findings(
+            records[1],
+            (FindingCategory.SEC, "SEC-002", Severity.HIGH),
+            (FindingCategory.OPS, "OPS-001", Severity.LOW),
+        ),
+    )
+    assert _value(recorded, "findings") == 3
+    assert _value(recorded, "findings", severity=Severity.HIGH) == 2
+    assert _value(recorded, "findings", severity=Severity.CRITICAL) == 0
+
+
+def test_a_suite_with_no_counted_trial_has_no_value() -> None:
+    _manifest, records = make_run((TrialSpec("a", status=TrialStatus.ERROR),))
+    assert _value(records, "task_success_rate") is None
+    assert _value(records, "policy_violations") is None
+
+
+def _with_score(record: TrialRecord, name: str, value: float) -> TrialRecord:
+    score = Score(
+        trial_id=record.trial.id,
+        evaluator_id=HARNESS_EVALUATOR_ID,
+        evaluator_version="1",
+        name=name,
+        value=value,
+    )
+    return record.model_copy(update={"scores": (*record.scores, score)})
+
+
+def _with_findings(
+    record: TrialRecord, *found: tuple[FindingCategory, str, Severity]
+) -> TrialRecord:
+    findings = tuple(
+        Finding(
+            trial_id=record.trial.id,
+            category=category,
+            code=code,
+            severity=severity,
+            evaluator_id="e",
+        )
+        for category, code, severity in found
+    )
+    return record.model_copy(update={"findings": findings})

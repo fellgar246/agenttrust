@@ -9,6 +9,7 @@ Rules:
 
 from __future__ import annotations
 
+import difflib
 from collections.abc import Sequence
 from typing import Any, ClassVar
 
@@ -22,6 +23,8 @@ __all__ = [
     "EmptyPlanError",
     "ExperimentAlreadyExistsError",
     "ExperimentNotFoundError",
+    "GateCheckError",
+    "GateNotFoundError",
     "HarnessError",
     "InvalidFilterError",
     "InvalidObjectKeyError",
@@ -210,6 +213,37 @@ class CompareError(AgentTrustError):
     """A comparison cannot be computed from the stored runs."""
 
     code = "compare.invalid"
+
+
+# --------------------------------------------------------------------------- gates
+
+
+class GateCheckError(AgentTrustError):
+    """A gate cannot be decided from the stored run.
+
+    The message names the gate, the run and the problem. It never includes a trial's
+    input, output or trace.
+    """
+
+    code = "gate.check"
+
+
+class GateNotFoundError(GateCheckError):
+    """The project has no gate with this name."""
+
+    code = "gate.not_found"
+
+    def __init__(self, name: str, *, known: Sequence[str] = ()) -> None:
+        self.name = name
+        self.suggestion = _closest(name, known)
+        hint = f"; did you mean '{self.suggestion}'?" if self.suggestion else ""
+        available = ", ".join(sorted(known)) or "none"
+        super().__init__(f"gate '{name}' was not found{hint}; gates: {available}")
+
+
+def _closest(name: str, known: Sequence[str]) -> str | None:
+    matches = difflib.get_close_matches(name, sorted(known), n=1, cutoff=0.6)
+    return matches[0] if matches else None
 
 
 # --------------------------------------------------------------------------- plugins

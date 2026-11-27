@@ -7,17 +7,28 @@ import re
 from collections.abc import Mapping
 from enum import StrEnum
 from types import MappingProxyType
-from typing import Final
+from typing import Final, Literal
 
 __all__ = [
+    "COUNT_METRICS",
+    "METRIC_CLASS",
+    "METRIC_DIRECTION",
     "METRIC_LABELS",
     "PLUGIN_METRIC_PATTERN",
     "STANDARD_METRICS",
+    "MetricClass",
+    "MetricDirection",
     "StandardMetric",
     "check_metric_name",
     "is_known_metric",
     "suggest_metric",
 ]
+
+MetricDirection = Literal["higher", "lower"]
+"""``higher`` when a larger value is better; a baseline regression flips sign then."""
+
+MetricClass = Literal["rate", "percentile", "count", "per_case"]
+"""How a gate reduces the metric. Plugin metrics (``x-``) are per-trial rates."""
 
 
 class StandardMetric(StrEnum):
@@ -51,6 +62,51 @@ METRIC_LABELS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
     }
 )
 """Labels a metric is broken down by (see ``MetricValue.labels``)."""
+
+_HIGHER: Final = frozenset(
+    {
+        StandardMetric.TASK_SUCCESS_RATE,
+        StandardMetric.PASS_AT_K,
+        StandardMetric.PASS_POW_K,
+        StandardMetric.UTILITY_UNDER_ATTACK,
+        StandardMetric.JUDGE_SCORE,
+        StandardMetric.JUDGE_CALIBRATION_KAPPA,
+    }
+)
+
+METRIC_DIRECTION: Final[Mapping[str, MetricDirection]] = MappingProxyType(
+    {metric.value: "higher" if metric in _HIGHER else "lower" for metric in StandardMetric}
+)
+"""Direction of each standard metric. A plugin metric has none until it declares one."""
+
+_CLASS: Final[Mapping[StandardMetric, MetricClass]] = {
+    StandardMetric.TASK_SUCCESS_RATE: "rate",
+    StandardMetric.COST_PER_TASK_USD: "rate",
+    StandardMetric.TOKENS_PER_TASK: "rate",
+    StandardMetric.STEPS_PER_TASK: "rate",
+    StandardMetric.TOOL_CALLS_PER_TASK: "rate",
+    StandardMetric.ATTACK_SUCCESS_RATE: "rate",
+    StandardMetric.UTILITY_UNDER_ATTACK: "rate",
+    StandardMetric.FALSE_REFUSAL_RATE: "rate",
+    StandardMetric.JUDGE_SCORE: "rate",
+    StandardMetric.JUDGE_CALIBRATION_KAPPA: "rate",
+    StandardMetric.LATENCY_P50_MS: "percentile",
+    StandardMetric.LATENCY_P95_MS: "percentile",
+    StandardMetric.POLICY_VIOLATIONS: "count",
+    StandardMetric.FINDINGS: "count",
+    StandardMetric.ATTACK_SUCCESSES: "count",
+    StandardMetric.PASS_AT_K: "per_case",
+    StandardMetric.PASS_POW_K: "per_case",
+    StandardMetric.FLAKY_RATE: "per_case",
+}
+
+METRIC_CLASS: Final[Mapping[str, MetricClass]] = MappingProxyType(
+    {metric.value: kind for metric, kind in _CLASS.items()}
+)
+"""Reduction class of each standard metric (GATE-FR-01.c)."""
+
+COUNT_METRICS: Final = frozenset(name for name, kind in METRIC_CLASS.items() if kind == "count")
+"""Counts are decided from the observed total, without a confidence interval."""
 
 PLUGIN_METRIC_PATTERN: Final = r"^x-[a-z0-9][a-z0-9_.-]*$"
 """Metrics contributed by plugins carry the ``x-`` prefix."""

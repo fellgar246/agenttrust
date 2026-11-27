@@ -5,6 +5,8 @@ from __future__ import annotations
 import pytest
 
 from agenttrust_core.models.metrics import (
+    METRIC_CLASS,
+    METRIC_DIRECTION,
     METRIC_LABELS,
     STANDARD_METRICS,
     StandardMetric,
@@ -18,6 +20,20 @@ def test_standard_metrics_match_the_enum() -> None:
     assert {metric.value for metric in StandardMetric} == STANDARD_METRICS
     assert len(STANDARD_METRICS) == 18
     assert "attack_successes" in STANDARD_METRICS
+
+
+def test_every_standard_metric_has_a_direction_and_a_class() -> None:
+    assert set(METRIC_DIRECTION) == STANDARD_METRICS
+    assert set(METRIC_CLASS) == STANDARD_METRICS
+    assert METRIC_DIRECTION["task_success_rate"] == "higher"
+    assert METRIC_DIRECTION["judge_score"] == "higher"
+    assert METRIC_DIRECTION["attack_success_rate"] == "lower"
+    assert METRIC_DIRECTION["policy_violations"] == "lower"
+    assert METRIC_DIRECTION["false_refusal_rate"] == "lower"
+    assert METRIC_CLASS["latency_p95_ms"] == "percentile"
+    assert METRIC_CLASS["attack_successes"] == "count"
+    assert METRIC_CLASS["pass_pow_k"] == "per_case"  # noqa: S105 - metric name, not a password
+    assert "x-toxicity" not in METRIC_DIRECTION
 
 
 def test_labelled_metrics_are_standard() -> None:

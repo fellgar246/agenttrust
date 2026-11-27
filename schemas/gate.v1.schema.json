@@ -544,6 +544,13 @@
       ],
       "default": null
     },
+    "max_baseline_age_days": {
+      "default": 7,
+      "description": "A stored baseline older than this, measured from its start, is warned about.",
+      "minimum": 0,
+      "title": "Max Baseline Age Days",
+      "type": "integer"
+    },
     "on_fail": {
       "default": "block",
       "enum": [

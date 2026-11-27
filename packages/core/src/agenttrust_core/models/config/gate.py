@@ -173,6 +173,8 @@ class GateFile(ATModel):
     baseline: Annotated[str, StringConstraints(pattern=BASELINE_PATTERN)] | None = None
     baseline_mode: Literal["fresh", "stored"] = "fresh"
     """``fresh`` re-runs the baseline paired with the candidate; ``stored`` reuses its results."""
+    max_baseline_age_days: Annotated[int, Field(ge=0)] = 7
+    """A stored baseline older than this, measured from its start, is warned about."""
     decision_mode: Literal["interval", "point"] = "interval"
     """``point`` ignores confidence intervals; meant for local development only."""
     confidence: _Probability = 0.95

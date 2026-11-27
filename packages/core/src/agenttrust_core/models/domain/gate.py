@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Self
+from typing import Annotated, Literal, Self
 
-from pydantic import FiniteFloat, model_validator
+from pydantic import Field, FiniteFloat, model_validator
 
 from agenttrust_core.models.base import ATModel, Sha256Digest, Slug, UtcDatetime
 from agenttrust_core.models.domain._common import NonEmptyStr, NonNegativeInt, check_interval
 from agenttrust_core.models.enums import ConditionOutcome, GateResult
-from agenttrust_core.models.ids import GateDecisionId, RunId
+from agenttrust_core.models.ids import ExperimentId, GateDecisionId, RunId
 
 
 class ConditionResult(ATModel):
@@ -35,7 +35,17 @@ class GateDecision(ATModel):
     gate_version: Sha256Digest
     run_id: RunId
     baseline_run_id: RunId | None = None
+    experiment_id: ExperimentId | None = None
+    """Comparison used by ``compare: baseline`` conditions. Empty when there are none."""
     result: GateResult
+    blocked: bool
+    """Whether CI should stop. Independent of ``result``: a failure can be a warning."""
+    decision_mode: Literal["interval", "point"]
+    confidence: Annotated[float, Field(gt=0, lt=1)]
     conditions: tuple[ConditionResult, ...] = ()
+    warnings: tuple[str, ...] = ()
+    inputs_digest: Sha256Digest
+    """Digest of the run, baseline, experiment and config hashes that decided this."""
     signature: str | None = None
+    """Empty until the decision is signed."""
     created_at: UtcDatetime

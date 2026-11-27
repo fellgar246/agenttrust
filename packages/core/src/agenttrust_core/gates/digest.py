@@ -1,0 +1,39 @@
+"""Digest of the inputs a gate decision was computed from.
+
+The digest covers the run, the baseline, the experiment and the config hashes of
+the gate, the agent, the suites and the policy sets. It does not cover the
+decision's own id or the time it was written.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Mapping
+
+from agenttrust_core.config.hashing import canonical_bytes
+from agenttrust_core.models.base import Sha256Digest
+
+__all__ = ["inputs_digest"]
+
+
+def inputs_digest(
+    *,
+    run_id: str,
+    baseline_run_id: str | None,
+    experiment_id: str | None,
+    gate_version: str,
+    agent_config_hash: str,
+    suites: Mapping[str, str],
+    policy_sets: Mapping[str, str],
+) -> Sha256Digest:
+    """``sha256`` of the canonical JSON of the decision's inputs."""
+    payload = {
+        "agent_config_hash": agent_config_hash,
+        "baseline_run_id": baseline_run_id,
+        "experiment_id": experiment_id,
+        "gate_version": gate_version,
+        "policy_sets": dict(policy_sets),
+        "run_id": run_id,
+        "suites": dict(suites),
+    }
+    return "sha256:" + hashlib.sha256(canonical_bytes(payload)).hexdigest()

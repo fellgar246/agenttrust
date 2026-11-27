@@ -2,7 +2,7 @@
   "quickstart": {
     "agent": "sha256:c71d33fa2f295702e4d7bba26b05a3ac583ce71031a76201103a4f7774de012b",
     "gates": {
-      "staging": "sha256:82a18538dfa1082f3dbeceea054f34d95ae5621bf1a32b49ea1f0e32e33f5313"
+        "staging": "sha256:bf7d629df7422009e14b12054c17ff0a5c4c3c123b21abe66b219fffaf36d7a5"
     },
     "policy_sets": {
       "default": "sha256:e9bcee6c600365180ac0659893cb1b62e4df2fdbba6f624f4a20eda1ad4eace4"
@@ -14,7 +14,7 @@
   "valid_full": {
     "agent": "sha256:35fc37ff502e8ce9ca7384875741a3b758adcda91d3b9bce18fd3550b9a71511",
     "gates": {
-      "production": "sha256:e8e34f04efaabbe02ec79ff077030a8cbcce8abae32d557a48f3c614a6542e99"
+        "production": "sha256:dbcd85b0bc8e856e1519faa54e1704ed70494d86c662f7b16888097cb7c1a0eb"
     },
     "policy_sets": {
       "default": "sha256:cf273d7463cf067915dd0ee145fe35fd17e8b616658cb8dd2ac6f3fa4d352154"
