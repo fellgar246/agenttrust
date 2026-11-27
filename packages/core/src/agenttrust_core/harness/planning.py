@@ -332,7 +332,11 @@ def invocation_for(project: LoadedProject, trial: PlannedTrial) -> AgentInvocati
         tool_mode=trial.case.tool_mode,
         mocks=trial.case.mocks,
         policies=tuple(
-            PolicySetRef(name=name, config_hash=hashes.policy_sets[name])
+            PolicySetRef(
+                name=name,
+                config_hash=hashes.policy_sets[name],
+                path=project.policy_sets[name].path,
+            )
             for name in project.policy_sets
         ),
     )

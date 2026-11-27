@@ -29,6 +29,7 @@ __all__ = [
     "PluginError",
     "PluginIncompatibleError",
     "PluginLoadError",
+    "PolicyLoadError",
     "ProjectNotFoundError",
     "ProviderError",
     "QueueError",
@@ -77,6 +78,17 @@ class ConfigValidationError(ConfigError):
 
 class SchemaVersionError(ConfigError):
     code = "config.schema_version"
+
+
+class PolicyLoadError(AgentTrustError):
+    """A policy set could not be loaded for a trial.
+
+    The message names the set and the problem: the file is missing, it is not valid,
+    or it is not the version the run planned. It never includes file contents or
+    anything the agent produced.
+    """
+
+    code = "policy.load"
 
 
 # --------------------------------------------------------------------------- store

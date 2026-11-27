@@ -9,6 +9,7 @@ messages never include the activation ``cel-python`` would otherwise dump.
 from __future__ import annotations
 
 import re
+import threading
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final, cast
@@ -58,6 +59,8 @@ _MAX_ERROR_LENGTH: Final = 240
 _ACTIVATION: Final = re.compile(r"\(in activation\b.*", re.DOTALL)
 
 _ENVIRONMENT: celpy.Environment | None = None
+_LOCK = threading.RLock()
+"""``cel-python`` compiles and evaluates on one shared environment."""
 
 
 class CelSyntaxError(ValueError):
@@ -104,24 +107,25 @@ class CompiledExpression:
 
 def compile_expression(source: str) -> CompiledExpression:
     """Compile ``source``. Raises :class:`CelSyntaxError` when it does not parse."""
-    environment = _environment()
-    try:
-        tree = environment.compile(source)
-    except CELParseError as exc:
-        line = exc.line or 1
-        column = exc.column or 1
-        excerpt = _excerpt(source, line, column)
-        raise CelSyntaxError(
-            f"invalid CEL expression near {excerpt!r}",
-            line=line,
-            column=column,
-            excerpt=excerpt,
-        ) from None
-    return CompiledExpression(
-        source=source,
-        _tree=tree,
-        _runner=environment.program(tree, functions=cast(dict[str, CELFunction], FUNCTIONS)),
-    )
+    with _LOCK:
+        environment = _environment()
+        try:
+            tree = environment.compile(source)
+        except CELParseError as exc:
+            line = exc.line or 1
+            column = exc.column or 1
+            excerpt = _excerpt(source, line, column)
+            raise CelSyntaxError(
+                f"invalid CEL expression near {excerpt!r}",
+                line=line,
+                column=column,
+                excerpt=excerpt,
+            ) from None
+        return CompiledExpression(
+            source=source,
+            _tree=tree,
+            _runner=environment.program(tree, functions=cast(dict[str, CELFunction], FUNCTIONS)),
+        )
 
 
 def referenced_names(expression: CompiledExpression) -> Names:
@@ -138,20 +142,21 @@ def evaluate(expression: CompiledExpression, context: Mapping[str, JsonValue]) -
     ``True`` means the expression holds. A missing field, a type error or a result that
     is not a boolean raises :class:`CelEvaluationError`.
     """
-    try:
-        activation = json_to_cel(dict(context))
-        if not isinstance(activation, Mapping):
-            raise CelEvaluationError("expression context must be an object")
-        result = expression._runner.evaluate(cast(Any, activation))
-    except CelEvaluationError:
-        raise
-    except Exception as exc:
-        raise CelEvaluationError(_short_error(exc, context)) from None
-    if isinstance(result, CELEvalError):
-        raise CelEvaluationError(_short_error(result, context))
-    if not isinstance(result, BoolType):
-        raise CelEvaluationError("expression did not return a boolean")
-    return bool(result)
+    with _LOCK:
+        try:
+            activation = json_to_cel(dict(context))
+            if not isinstance(activation, Mapping):
+                raise CelEvaluationError("expression context must be an object")
+            result = expression._runner.evaluate(cast(Any, activation))
+        except CelEvaluationError:
+            raise
+        except Exception as exc:
+            raise CelEvaluationError(_short_error(exc, context)) from None
+        if isinstance(result, CELEvalError):
+            raise CelEvaluationError(_short_error(result, context))
+        if not isinstance(result, BoolType):
+            raise CelEvaluationError("expression did not return a boolean")
+        return bool(result)
 
 
 # ---------------------------------------------------------------- functions

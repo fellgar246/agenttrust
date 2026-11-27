@@ -20,10 +20,15 @@ from agenttrust_core.models.domain import (
     TrialResult,
     ViolationEntry,
 )
-from agenttrust_core.models.enums import Severity
+from agenttrust_core.models.enums import PolicyScope, Severity
 from agenttrust_core.store.base import ResultStore
 
-__all__ = ["build_report", "expectation_failures", "not_evaluated_notes"]
+__all__ = [
+    "build_report",
+    "expectation_failures",
+    "not_evaluated_notes",
+    "unevaluated_scope_notes",
+]
 
 
 def not_evaluated_notes(records: Sequence[TrialRecord]) -> list[str]:
@@ -42,6 +47,26 @@ def not_evaluated_notes(records: Sequence[TrialRecord]) -> list[str]:
         f"{kind} expectations were not evaluated in {len(ids)} trial(s): this version "
         "cannot evaluate them yet, so they neither pass nor fail a trial"
         for kind, ids in sorted(trials.items())
+    ]
+
+
+def unevaluated_scope_notes(project: LoadedProject | None) -> list[str]:
+    """One note per policy scope this version does not evaluate.
+
+    A scope that is only declared is never treated as enforced. ``validate`` reports
+    the same fact as ``CFG-W06``; the report repeats it so a run does not hide it.
+    """
+    if project is None:
+        return []
+    by_scope: dict[str, list[str]] = {}
+    for loaded in project.policy_sets.values():
+        for policy in loaded.model.policies:
+            if policy.scope is not PolicyScope.TOOL_CALL:
+                by_scope.setdefault(policy.scope.value, []).append(policy.id)
+    return [
+        f"scope '{scope}' is not evaluated ({', '.join(ids)}): this version reports "
+        "it and does not enforce it"
+        for scope, ids in sorted(by_scope.items())
     ]
 
 
@@ -151,6 +176,7 @@ def build_report(
         )
 
     notes.extend(not_evaluated_notes(records))
+    notes.extend(unevaluated_scope_notes(project))
     errors = manifest.run.counts.error
     if errors:
         notes.append(

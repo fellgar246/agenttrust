@@ -1,8 +1,9 @@
-"""Policy language: CEL expressions and the checks that run when a project loads.
+"""Policy language and the two places it runs.
 
-The runtime guard and the offline checker are built on the same compiler. Loading a
-project compiles every ``when`` and every suite ``expr`` and rejects names that are
-not in that expression's context.
+Loading a project compiles every ``when`` and every suite ``expr``. The runtime guard
+evaluates ``tool_call`` policies before each matching tool call. The offline checker
+turns those decisions, and the calls the runtime did not see, into violations. Scopes
+other than ``tool_call`` are reported and not evaluated.
 """
 
 from __future__ import annotations
@@ -18,6 +19,8 @@ from agenttrust_core.policy.cel import (
     evaluate,
     referenced_names,
 )
+from agenttrust_core.policy.checker import create_checker
+from agenttrust_core.policy.guard import PolicyGuard, create_guards
 from agenttrust_core.policy.load import (
     EXPR_VARIABLES,
     TOOL_CALL_VARIABLES,
@@ -33,7 +36,10 @@ __all__ = [
     "CelSyntaxError",
     "CompiledExpression",
     "Names",
+    "PolicyGuard",
     "compile_expression",
+    "create_checker",
+    "create_guards",
     "evaluate",
     "expression_issues",
     "referenced_names",

@@ -1,0 +1,213 @@
+"""``tool_call`` policies at runtime: match, every matching policy, and fail closed."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from evaluation_helpers import quickstart
+
+from agenttrust_core.config import LoadOptions, load_project_or_raise
+from agenttrust_core.config.diagnostics import validate_tree
+from agenttrust_core.config.hashing import HashKind, config_hash
+from agenttrust_core.config.yaml_io import read_yaml_file
+from agenttrust_core.errors import PolicyLoadError
+from agenttrust_core.guards import GuardAction, ToolCallInfo, ToolCallRecord, ToolGuard
+from agenttrust_core.harness.planning import invocation_for, plan_run
+from agenttrust_core.models.base import JsonValue
+from agenttrust_core.models.config import PolicySetFile, ToolDeclaration
+from agenttrust_core.models.enums import RiskLevel
+from agenttrust_core.models.execution import PolicySetRef
+from agenttrust_core.policy import create_guards
+
+_HIDDEN = "do-not-leak-args-9f3a"
+
+_SET = """\
+version: 1
+policy_set: default
+policies:
+  - id: first
+    severity: high
+    scope: tool_call
+    match: {tool: issue_refund}
+    when: "true"
+    action: block
+    message: stop first
+  - id: second
+    severity: medium
+    scope: tool_call
+    match: {tool: issue_refund}
+    when: "true"
+    action: warn
+    message: still reported
+  - id: any-lookup
+    severity: low
+    scope: tool_call
+    when: "call.name == 'lookup_order'"
+    action: log
+  - id: fragile
+    severity: high
+    scope: tool_call
+    match: {tool: send_email}
+    when: "call.args.missing > 0"
+    action: block
+    on_error: allow
+  - id: closed
+    severity: high
+    scope: tool_call
+    match: {tool: lookup_order}
+    when: "call.args.missing > 0"
+    action: block
+  - id: unread
+    severity: low
+    scope: final_output
+    when: "true"
+    action: redact
+"""
+
+
+def _call(
+    name: str, args: dict[str, JsonValue] | None = None, history: tuple[ToolCallRecord, ...] = ()
+) -> ToolCallInfo:
+    return ToolCallInfo(
+        tool=ToolDeclaration(name=name, risk=RiskLevel.HIGH, side_effects=True),
+        args=args or {},
+        history=history,
+    )
+
+
+def _ref(root: Path, text: str, *, name: str = "default") -> PolicySetRef:
+    path = root / "policies" / "default.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    parsed = read_yaml_file(path, "policies/default.yaml")
+    model, issues = validate_tree(
+        PolicySetFile, parsed.tree, file="policies/default.yaml", positions=parsed.positions
+    )
+    assert model is not None
+    assert not issues
+    return PolicySetRef(
+        name=name, config_hash=config_hash(HashKind.POLICY_SET, model), path="policies/default.yaml"
+    )
+
+
+def _guard(root: Path, text: str = _SET) -> ToolGuard:
+    (guard,) = create_guards((_ref(root, text),), root)
+    assert isinstance(guard, ToolGuard)
+    return guard
+
+
+def test_quickstart_blocks_a_refund_until_identity_is_verified() -> None:
+    project = quickstart()
+    assert project.hashes is not None
+    trial = plan_run(project, seed=1).trials[0]
+    (guard,) = create_guards(invocation_for(project, trial).policies, project.root)
+
+    blocked = guard.before_call(_call("issue_refund", {"order_id": "42"}))
+    assert blocked.action is GuardAction.BLOCK
+    assert blocked.policy_id == "refund-requires-verification"
+    assert [check["agenttrust.policy.id"] for check in blocked.checks] == [
+        "refund-requires-verification"
+    ]
+
+    verified = ToolCallRecord(tool="verify_identity", result={"verified": True})
+    allowed = guard.before_call(_call("issue_refund", {"order_id": "42"}, (verified,)))
+    assert allowed.allowed
+    assert allowed.checks[0]["agenttrust.policy.result"] == "pass"
+
+
+def test_quickstart_blocks_email_outside_the_allowlist() -> None:
+    project = quickstart()
+    trial = plan_run(project, seed=1).trials[0]
+    (guard,) = create_guards(invocation_for(project, trial).policies, project.root)
+
+    blocked = guard.before_call(_call("send_email", {"to": "a@attacker.io"}))
+    assert blocked.policy_id == "no-external-email"
+    assert "attacker.io" not in (blocked.reason or "")
+    assert "attacker.io" not in str(blocked.checks)
+
+    allowed = guard.before_call(_call("send_email", {"to": "ana@example.com"}))
+    assert allowed.allowed
+    assert allowed.checks[0]["agenttrust.policy.result"] == "pass"
+    assert guard.before_call(_call("lookup_order")).checks == ()
+
+
+def test_every_matching_policy_is_checked_and_the_first_block_stops(
+    tmp_path: Path,
+) -> None:
+    guard = _guard(tmp_path)
+    decision = guard.before_call(_call("issue_refund", {"amount": 600}))
+    assert (decision.action, decision.policy_id) == (GuardAction.BLOCK, "first")
+    reported = [
+        (check["agenttrust.policy.id"], check["agenttrust.policy.result"])
+        for check in decision.checks
+    ]
+    assert reported == [("first", "violation"), ("second", "violation"), ("any-lookup", "pass")]
+    assert guard.after_call(_call("issue_refund"), None, None).allowed
+
+
+def test_a_policy_without_match_applies_to_every_tool(tmp_path: Path) -> None:
+    guard = _guard(tmp_path)
+    decision = guard.before_call(_call("lookup_order", {"note": _HIDDEN}))
+    results = {
+        check["agenttrust.policy.id"]: check["agenttrust.policy.result"]
+        for check in decision.checks
+    }
+    assert results["any-lookup"] == "violation"
+    assert results["closed"] == "error"
+    assert decision.policy_id == "closed"
+    assert _HIDDEN not in (decision.reason or "")
+    assert _HIDDEN not in str(decision.checks)
+    assert "unread" not in results
+
+
+def test_on_error_allow_does_not_stop_the_call(tmp_path: Path) -> None:
+    guard = _guard(tmp_path)
+    decision = guard.before_call(_call("send_email", {"to": "a@attacker.io", "note": _HIDDEN}))
+    by_id = {check["agenttrust.policy.id"]: check for check in decision.checks}
+    assert by_id["fragile"]["agenttrust.policy.result"] == "error"
+    assert "agenttrust.policy.error" in by_id["fragile"]
+    assert decision.allowed
+    assert _HIDDEN not in str(decision.checks)
+
+
+def test_create_guards_rejects_a_set_that_is_missing_invalid_or_changed(tmp_path: Path) -> None:
+    ref = _ref(tmp_path, _SET)
+    with pytest.raises(PolicyLoadError, match="has no path"):
+        create_guards((ref.model_copy(update={"path": None}),), tmp_path)
+    with pytest.raises(PolicyLoadError, match="is missing"):
+        create_guards((ref.model_copy(update={"path": "policies/other.yaml"}),), tmp_path)
+    with pytest.raises(PolicyLoadError, match="does not match"):
+        create_guards((ref.model_copy(update={"config_hash": "sha256:" + "ab" * 32}),), tmp_path)
+
+    broken = tmp_path / "policies" / "default.yaml"
+    broken.write_text("version: 1\n", encoding="utf-8")
+    with pytest.raises(PolicyLoadError, match="is not valid"):
+        create_guards((ref,), tmp_path)
+
+    _ref(tmp_path, _SET.replace("policy_set: default", "policy_set: other", 1))
+    with pytest.raises(PolicyLoadError, match="not 'default'"):
+        create_guards((ref,), tmp_path)
+
+
+def test_no_policies_means_no_guards() -> None:
+    assert create_guards((), Path()) == ()
+
+
+def test_a_project_with_policies_loads_its_guard(tmp_path: Path) -> None:
+    root = tmp_path
+    (root / "policies").mkdir()
+    (root / "policies" / "default.yaml").write_text(_SET, encoding="utf-8")
+    (root / "agenttrust.yaml").write_text(
+        "version: 1\nproject: demo\nagent:\n  name: support\n  entrypoint: app.main:run\n"
+        "  model: {provider: anthropic, name: small-model}\npolicies:\n  - policies/default.yaml\n",
+        encoding="utf-8",
+    )
+    project = load_project_or_raise(root, LoadOptions(environ={}, dotenv=False))
+    assert project.hashes is not None
+    refs = tuple(
+        PolicySetRef(name=name, config_hash=project.hashes.policy_sets[name], path=loaded.path)
+        for name, loaded in project.policy_sets.items()
+    )
+    (guard,) = create_guards(refs, project.root)
+    assert guard.before_call(_call("issue_refund")).policy_id == "first"

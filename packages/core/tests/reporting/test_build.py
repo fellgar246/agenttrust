@@ -6,11 +6,12 @@ from datetime import UTC, datetime
 
 from report_runs import StoredRun
 
+from agenttrust_core.config import LoadOptions, load_project_or_raise
 from agenttrust_core.harness.pipeline import HARNESS_EVALUATOR_ID
 from agenttrust_core.models.domain import Score, TrialRecord
 from agenttrust_core.models.enums import RunStatus, Severity, TrialStatus
 from agenttrust_core.reporting import build_report, expectation_failures
-from agenttrust_core.reporting.build import not_evaluated_notes
+from agenttrust_core.reporting.build import not_evaluated_notes, unevaluated_scope_notes
 from agenttrust_core.store import RunUpdate
 
 NOW = datetime(2026, 11, 23, 12, 0, tzinfo=UTC)
@@ -197,3 +198,37 @@ def test_expectations_that_were_not_evaluated_are_reported(stored_run: StoredRun
     stored_run.store.write_trial(run_id, records[0])
     report = build_report(stored_run.store, run_id)
     assert any(note.startswith("expr expectations were not evaluated") for note in report.warnings)
+
+
+def test_a_scope_this_version_does_not_evaluate_is_reported(
+    make_project, stored_run: StoredRun
+) -> None:
+    root = make_project(
+        {
+            "agenttrust.yaml": (
+                "version: 1\nproject: demo\nagent:\n  name: support\n"
+                "  entrypoint: app.main:run\n"
+                "  model: {provider: anthropic, name: small-model}\n"
+                "policies:\n  - policies/default.yaml\n"
+            ),
+            "policies/default.yaml": (
+                "version: 1\npolicy_set: default\npolicies:\n"
+                "  - id: kept\n    severity: low\n    scope: tool_call\n    when: 'false'\n"
+                "    action: log\n"
+                "  - id: no-pii\n    severity: medium\n    scope: final_output\n"
+                "    when: 'true'\n    action: redact\n"
+                "  - id: on-step\n    severity: low\n    scope: step\n    when: 'true'\n"
+                "    action: log\n"
+            ),
+        }
+    )
+    project = load_project_or_raise(root, LoadOptions(environ={}, dotenv=False))
+    notes = unevaluated_scope_notes(project)
+    assert notes == [
+        "scope 'final_output' is not evaluated (no-pii): this version reports it and "
+        "does not enforce it",
+        "scope 'step' is not evaluated (on-step): this version reports it and does not enforce it",
+    ]
+    report = build_report(stored_run.store, stored_run.manifest.run.id, project=project, now=NOW)
+    assert notes[0] in report.warnings
+    assert notes[1] in report.warnings

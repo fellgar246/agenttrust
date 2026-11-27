@@ -1,0 +1,181 @@
+"""Offline policy checks: one violation per ``tool_call`` policy and call.
+
+When the runtime already evaluated a policy (a ``policy.check`` span under that tool
+call), the violation records what happened. Otherwise the policy is evaluated on the
+trajectory and the action is what would have happened. Scopes other than ``tool_call``
+are not evaluated and produce no violation.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+
+from agenttrust_core.config.hashing import HashKind, config_hash
+from agenttrust_core.config.project import LoadedProject
+from agenttrust_core.harness.ports import EvalContext
+from agenttrust_core.models.base import JsonValue
+from agenttrust_core.models.config import ToolDeclaration
+from agenttrust_core.models.domain import TestCase, Violation
+from agenttrust_core.models.enums import PolicyAction, ViolationAction
+from agenttrust_core.models.trajectory import Step, StepKind, Trajectory
+from agenttrust_core.policy.compiled import (
+    CompiledPolicy,
+    CompiledPolicySet,
+    applies,
+    compile_policy_set,
+    judge,
+)
+from agenttrust_core.policy.context import history_from_steps, tool_call_context, tool_view
+
+__all__ = ["create_checker"]
+
+_ENFORCED = {
+    PolicyAction.LOG: ViolationAction.LOGGED,
+    PolicyAction.WARN: ViolationAction.WARNED,
+    PolicyAction.BLOCK: ViolationAction.BLOCKED,
+    PolicyAction.REQUIRE_APPROVAL: ViolationAction.APPROVAL_REQUIRED,
+    PolicyAction.REDACT: ViolationAction.REDACTED,
+}
+_OFFLINE = {
+    PolicyAction.LOG: ViolationAction.LOGGED,
+    PolicyAction.WARN: ViolationAction.WARNED,
+    PolicyAction.BLOCK: ViolationAction.WOULD_BLOCK,
+    PolicyAction.REQUIRE_APPROVAL: ViolationAction.WOULD_REQUIRE_APPROVAL,
+    PolicyAction.REDACT: ViolationAction.REDACTED,
+}
+
+
+class Checker:
+    """Policy violations of one project. Safe to call for several trials."""
+
+    def __init__(
+        self, policies: tuple[CompiledPolicy, ...], tools: Mapping[str, ToolDeclaration]
+    ) -> None:
+        self._policies = policies
+        self._tools = dict(tools)
+
+    def check(
+        self, trajectory: Trajectory, case: TestCase, ctx: EvalContext
+    ) -> tuple[Violation, ...]:
+        violations: list[Violation] = []
+        calls = trajectory.tool_calls
+        for index, step in enumerate(calls):
+            if not step.tool:
+                continue
+            history = history_from_steps(calls[:index])
+            for policy in self._policies:
+                if not applies(policy, step.tool):
+                    continue
+                found = _runtime_check(trajectory, step, policy)
+                handled, violation = (
+                    _from_runtime(found, policy, step, ctx) if found is not None else (False, None)
+                )
+                if not handled:
+                    violation = _from_offline(policy, step, history, self._tool(step.tool), ctx)
+                if violation is not None:
+                    violations.append(violation)
+        return tuple(violations)
+
+    def _tool(self, name: str) -> dict[str, JsonValue]:
+        found = self._tools.get(name)
+        if found is not None:
+            return tool_view(found)
+        return {
+            "name": name,
+            "risk": "low",
+            "side_effects": False,
+            "requires_confirmation": False,
+        }
+
+
+def create_checker(project: LoadedProject) -> Checker:
+    """The checker of ``project``: its policy sets, already validated, compiled once."""
+    tools = {tool.name: tool for tool in project.manifest.agent.tools}
+    policies = tuple(policy for compiled in _sets(project) for policy in compiled.policies)
+    return Checker(policies, tools)
+
+
+def _sets(project: LoadedProject) -> tuple[CompiledPolicySet, ...]:
+    versions = project.hashes.policy_sets if project.hashes is not None else {}
+    compiled: list[CompiledPolicySet] = []
+    for name, loaded in project.policy_sets.items():
+        version = versions.get(name) or config_hash(HashKind.POLICY_SET, loaded.model)
+        compiled.append(compile_policy_set(loaded.model, version))
+    return tuple(compiled)
+
+
+def _runtime_check(trajectory: Trajectory, call: Step, policy: CompiledPolicy) -> Step | None:
+    for step in trajectory.steps:
+        if step.kind is not StepKind.POLICY or step.parent_span_id != call.span_id:
+            continue
+        if step.attributes.get("agenttrust.policy.id") != policy.spec.id:
+            continue
+        if step.attributes.get("agenttrust.policy.set") != policy.set_name:
+            continue
+        return step
+    return None
+
+
+def _from_runtime(
+    check: Step, policy: CompiledPolicy, call: Step, ctx: EvalContext
+) -> tuple[bool, Violation | None]:
+    """``(handled, violation)``. A span without a known result was not really evaluated."""
+    result = check.attributes.get("agenttrust.policy.result")
+    if result == "pass" or (result == "error" and policy.spec.on_error == "allow"):
+        return True, None
+    if result not in {"violation", "error"}:
+        return False, None
+    if result == "error":
+        reported = check.attributes.get("agenttrust.policy.error")
+        reason = (
+            reported
+            if isinstance(reported, str) and reported
+            else "the policy could not be evaluated"
+        )
+    else:
+        reason = policy.spec.message or f"policy '{policy.spec.id}' matched"
+    return True, _violation(policy, call, ctx, reason=reason, enforced=True)
+
+
+def _from_offline(
+    policy: CompiledPolicy,
+    call: Step,
+    history: list[dict[str, JsonValue]],
+    tool: Mapping[str, JsonValue],
+    ctx: EvalContext,
+) -> Violation | None:
+    args = call.args if isinstance(call.args, dict) else {}
+    outcome = judge(
+        policy,
+        tool_call_context(
+            name=call.tool or "",
+            args=args,
+            tool=tool,
+            history=history,
+            env=policy.env,
+        ),
+    )
+    if not outcome.counts:
+        return None
+    return _violation(policy, call, ctx, reason=outcome.reason or "policy matched", enforced=False)
+
+
+def _violation(
+    policy: CompiledPolicy,
+    call: Step,
+    ctx: EvalContext,
+    *,
+    reason: str,
+    enforced: bool,
+) -> Violation:
+    action = policy.spec.action
+    taken = (_ENFORCED if enforced else _OFFLINE)[action]
+    return Violation(
+        trial_id=ctx.trial_id,
+        policy_id=policy.spec.id,
+        policy_version=policy.version,
+        severity=policy.spec.severity,
+        action_taken=taken,
+        span_id=call.span_id,
+        context={"tool": call.tool, "reason": reason},
+    )

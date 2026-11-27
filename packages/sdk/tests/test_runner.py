@@ -319,7 +319,7 @@ def test_bad_requests(data: bytes, message: str) -> None:
         ({"tool_mode": "replay"}, "tool mode 'replay' is not available yet"),
         (
             {"policies": [POLICY]},
-            "the trial has policies, but agenttrust_core.policy.create_guards is not installed",
+            "the trial's guards could not be built",
         ),
     ],
 )

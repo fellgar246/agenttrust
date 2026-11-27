@@ -140,8 +140,8 @@ def test_invocation_carries_secret_references_only(
     assert "sk-not-for-the-agent" not in invocation.model_dump_json()
     assert invocation.tool_mode is ToolMode.MOCK
     assert set(invocation.mocks) == {"lookup_order"}
-    assert [(p.name, p.config_hash) for p in invocation.policies] == [
-        ("default", project.hashes.policy_sets["default"])
+    assert [(p.name, p.config_hash, p.path) for p in invocation.policies] == [
+        ("default", project.hashes.policy_sets["default"], "policies/default.yaml")
     ]
     assert invocation.input == trial.case.input
 
