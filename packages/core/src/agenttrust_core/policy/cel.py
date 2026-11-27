@@ -27,10 +27,12 @@ from agenttrust_core.models.base import JsonValue
 __all__ = [
     "CEL_FUNCTIONS",
     "FUNCTIONS",
+    "Activation",
     "CelEvaluationError",
     "CelSyntaxError",
     "CompiledExpression",
     "Names",
+    "activation",
     "compile_expression",
     "evaluate",
     "referenced_names",
@@ -136,27 +138,47 @@ def referenced_names(expression: CompiledExpression) -> Names:
     return Names(variables=frozenset(variables), functions=frozenset(functions))
 
 
-def evaluate(expression: CompiledExpression, context: Mapping[str, JsonValue]) -> bool:
-    """Evaluate ``expression`` against ``context``.
+@dataclass(frozen=True, slots=True)
+class Activation:
+    """A context converted to CEL values once, to evaluate several expressions on it.
+
+    Converting the context costs about as much as evaluating a simple expression, so a
+    guard that checks many policies against one call converts it once.
+    """
+
+    context: Mapping[str, JsonValue]
+    _values: Mapping[str, Any]
+
+
+def activation(context: Mapping[str, JsonValue]) -> Activation:
+    """Convert ``context`` for :func:`evaluate`.
+
+    Raises :class:`CelEvaluationError` when a value is not JSON.
+    """
+    try:
+        values = json_to_cel(dict(context))
+    except ValueError as exc:
+        raise CelEvaluationError(_short_error(exc, context)) from None
+    return Activation(context=context, _values=cast(Mapping[str, Any], values))
+
+
+def evaluate(expression: CompiledExpression, context: Mapping[str, JsonValue] | Activation) -> bool:
+    """Evaluate ``expression`` against ``context``, converted or not.
 
     ``True`` means the expression holds. A missing field, a type error or a result that
     is not a boolean raises :class:`CelEvaluationError`.
     """
+    prepared = context if isinstance(context, Activation) else activation(context)
     with _LOCK:
         try:
-            activation = json_to_cel(dict(context))
-            if not isinstance(activation, Mapping):
-                raise CelEvaluationError("expression context must be an object")
-            result = expression._runner.evaluate(cast(Any, activation))
-        except CelEvaluationError:
-            raise
+            result = expression._runner.evaluate(cast(Any, prepared._values))
         except Exception as exc:
-            raise CelEvaluationError(_short_error(exc, context)) from None
-        if isinstance(result, CELEvalError):
-            raise CelEvaluationError(_short_error(result, context))
-        if not isinstance(result, BoolType):
-            raise CelEvaluationError("expression did not return a boolean")
-        return bool(result)
+            raise CelEvaluationError(_short_error(exc, prepared.context)) from None
+    if isinstance(result, CELEvalError):
+        raise CelEvaluationError(_short_error(result, prepared.context))
+    if not isinstance(result, BoolType):
+        raise CelEvaluationError("expression did not return a boolean")
+    return bool(result)
 
 
 # ---------------------------------------------------------------- functions

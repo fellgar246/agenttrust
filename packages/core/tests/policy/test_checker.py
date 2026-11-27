@@ -294,3 +294,48 @@ def test_an_offline_error_counts_only_when_on_error_blocks(project: LoadedProjec
     ]
     assert set(violations[1].context) == {"tool", "reason"}
     assert _HIDDEN not in str(violations)
+
+
+def test_a_tool_step_without_a_tool_name_is_skipped() -> None:
+    nameless = Step(kind=StepKind.TOOL, name="tool.call", span_id="span-nameless", args={})
+    assert _violations(nameless) == ()
+
+
+def test_a_check_from_another_set_or_without_a_result_is_evaluated_offline() -> None:
+    other_set = _check("span-email", "no-external-email", "violation").model_copy(
+        update={
+            "attributes": {
+                **_check("span-email", "no-external-email", "violation").attributes,
+                "agenttrust.policy.set": "other",
+            }
+        }
+    )
+    unknown = _check("span-email", "no-external-email", "skipped")
+    for check in (other_set, unknown):
+        (violation,) = _violations(_call("span-email", "send_email", {"to": _EMAIL}), check)
+        assert violation.action_taken is ViolationAction.WOULD_BLOCK
+
+
+def test_a_runtime_redact_is_not_a_violation_yet(make_project: ProjectFactory) -> None:
+    redacting = _POLICIES + (
+        "  - id: masked\n"
+        "    severity: medium\n"
+        "    scope: tool_call\n"
+        "    match: {tool: lookup_order}\n"
+        '    when: "true"\n'
+        "    action: redact\n"
+    )
+    root = make_project(
+        {
+            "agenttrust.yaml": _MANIFEST,
+            "policies/default.yaml": redacting,
+            "suites/smoke.yaml": _SUITE,
+        }
+    )
+    project = load_project_or_raise(root, LoadOptions(environ={}, dotenv=False))
+    violations = _checked(
+        project,
+        _call("lookup", "lookup_order", {"order_id": "1"}),
+        _policy_check("lookup", "masked", "violation"),
+    )
+    assert "masked" not in {item.policy_id for item in violations}

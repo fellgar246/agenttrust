@@ -14,6 +14,7 @@ from agenttrust_core.models.config import ToolDeclaration
 from agenttrust_core.models.enums import RiskLevel
 from agenttrust_core.models.execution import PolicySetRef
 from agenttrust_core.policy import create_guards
+from agenttrust_core.policy import packages as packages_module
 from agenttrust_core.policy.cases import run_policy_tests
 from agenttrust_core.policy.packages import PACKAGES, load_package, package_text
 
@@ -109,3 +110,13 @@ def test_spend_blocks_the_hard_cap_and_asks_above_the_limit(tmp_path: Path) -> N
     assert decide(2500) == (GuardAction.BLOCK, "spend-hard-cap")
     assert decide(800) == (GuardAction.REQUIRE_APPROVAL, "spend-limit")
     assert decide(10) == (GuardAction.ALLOW, None)
+
+
+def test_a_package_file_that_does_not_validate_is_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broken = tmp_path / "pii.yaml"
+    broken.write_text(package_text("pii").replace("policy_set: pii", "policy_set: other"))
+    monkeypatch.setattr(packages_module, "_DIR", tmp_path)
+    with pytest.raises(ValueError, match="'pii' is not a valid policy set"):
+        load_package("pii")

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import lark
+import pytest
 from evaluation_helpers import quickstart
 
 from agenttrust_core.models.base import JsonValue
 from agenttrust_core.models.config.policy import PolicySetFile, PolicySpec
 from agenttrust_core.models.enums import PolicyAction, PolicyScope, Severity
+from agenttrust_core.policy import rego
 from agenttrust_core.policy.cel import compile_expression, evaluate
 from agenttrust_core.policy.packages import PACKAGES, load_package
 from agenttrust_core.policy.rego import translate, translated_violation
@@ -86,3 +89,131 @@ def test_the_quickstart_email_rule_translates_and_the_refund_rule_does_not() -> 
         "env": {"allowed_email_domains": ["example.com"]},
     }
     assert translated_violation(model, "no-external-email", context) is True
+
+
+def _single(when: str, *, policy_id: str = "rule") -> PolicySetFile:
+    return PolicySetFile(
+        version=1,
+        policy_set="sample-set",
+        policies=(
+            PolicySpec(
+                id=policy_id,
+                severity=Severity.HIGH,
+                scope=PolicyScope.TOOL_CALL,
+                when=when,
+                action=PolicyAction.BLOCK,
+            ),
+        ),
+    )
+
+
+_CONTEXT: dict[str, JsonValue] = {
+    "call": {
+        "name": "send_email",
+        "args": {"to": "Ana@Example.com", "amount": 40, "flag": True, "note": None},
+    },
+    "env": {"allowed": ["example.com"], "tools": ["send_email", "issue_refund"]},
+}
+
+
+@pytest.mark.parametrize(
+    ("when", "fragment"),
+    [
+        ("call.args.flag == true && call.args.note == null", "(true)"),
+        ("call.args.flag != false", "!="),
+        ("call.args.amount <= 40 && call.args.amount >= 40", "<="),
+        ("call.args.amount < 41 || call.args.amount > 99", "<"),
+        ("call.name in env.tools", ") in ("),
+        ("call.args.to.matches('(?i)^ana@')", "regex.match("),
+        (
+            "has(call.args.to) && !has(call.args.cc)",
+            'has_key(object.get(object.get(input, "call", {}), "args", {}), "to")',
+        ),
+        ("in_allowlist(domain_of(call.args.to), env.allowed)", "in_allowlist(domain_of("),
+        ("call.name == 'send_\\'email\\''", "\"send_'email'\""),
+    ],
+)
+def test_translated_rules_agree_with_cel(when: str, fragment: str) -> None:
+    model = _single(when)
+    translation = translate(model)
+    assert translation.unsupported == ()
+    assert fragment in translation.source
+    expected = evaluate(compile_expression(when), _CONTEXT)
+    assert translated_violation(model, "rule", _CONTEXT) is expected
+
+
+@pytest.mark.parametrize(
+    "when",
+    [
+        "call.args.amount + 1 > 40",  # arithmetic
+        "call.args.amount > 1.5",  # a number that is not an integer
+        "call.args.flag ? true : false",  # conditional
+        "call.args['to'] == 'a'",  # index
+        "size(call.args.to) > 0",  # another function
+        "domain_of() == ''",  # a function with the wrong arguments
+        "call.args.to.startsWith('a')",  # another method
+        "domain_of(call.args.to).host == 'a'",  # a field of something that is not a path
+        "call.name in ['a', 'b']",  # a list literal
+        "-call.args.amount < 0",  # negation
+        "call.name ==",  # does not compile
+    ],
+)
+def test_untranslatable_expressions_are_listed(when: str) -> None:
+    translation = translate(_single(when))
+    assert translation.unsupported == ("rule",)
+    assert "deny contains" not in translation.source
+    with pytest.raises(ValueError, match="policy 'rule' is not translated"):
+        translated_violation(_single(when), "rule", _CONTEXT)
+
+
+@pytest.mark.parametrize(
+    ("when", "context"),
+    [
+        ("call.args.cc == 'a'", _CONTEXT),  # a missing field
+        ("call.args.to == 'a'", {"call": {"args": {"to": {1, 2}}}}),  # not JSON
+        ("call.name in call.args.to", _CONTEXT),  # in needs a list
+        ("call.args.amount.matches('4')", _CONTEXT),  # matches needs text
+        ("call.args.to", _CONTEXT),  # not a boolean
+        ("call.args.to > 1", _CONTEXT),  # not a number
+        ("call.args.flag < 1", _CONTEXT),  # a boolean is not a number
+        ("domain_of(call.args.amount) == ''", _CONTEXT),  # the function fails
+    ],
+)
+def test_a_rule_that_cannot_be_decided_raises_without_values(
+    when: str, context: dict[str, JsonValue]
+) -> None:
+    with pytest.raises(ValueError, match=r"^policy 'rule' could not be evaluated$"):
+        translated_violation(_single(when), "rule", context)
+
+
+def test_an_unknown_policy_is_rejected() -> None:
+    with pytest.raises(ValueError, match="unknown policy 'other'"):
+        translated_violation(_single("true"), "other", _CONTEXT)
+
+
+def test_the_set_name_becomes_a_package_name() -> None:
+    assert "package agenttrust.sample_set\n" in translate(_single("true")).source
+
+
+def test_nodes_the_parser_never_builds_are_refused() -> None:
+    # Defensive branches: the CEL parse tree never produces these values.
+    with pytest.raises(rego._CannotTranslateError):
+        rego._Expr().eval({})
+    with pytest.raises(rego._CannotTranslateError):
+        rego._Expr().rego()
+    with pytest.raises(rego._CannotTranslateError):
+        rego._Lit([1]).rego()
+    with pytest.raises(rego._CannotTranslateError):
+        rego._Call("size", (rego._Lit("a"),)).eval({})
+    with pytest.raises(rego._CannotTranslateError):
+        rego._Compare("matches", rego._Lit(1), rego._Lit(1)).eval({})
+    with pytest.raises(rego._FailedError):
+        rego._checked(1)
+    leaf = lark.Tree("ident", [lark.Token("IDENT", "x")])
+    for node in (
+        lark.Tree("relation", [lark.Tree("relation_like", [leaf]), leaf]),
+        lark.Tree("relation", [leaf, leaf, leaf]),
+        lark.Tree("addition", [leaf, lark.Token("PLUS", "+")]),
+    ):
+        with pytest.raises(rego._CannotTranslateError):
+            rego._parse(node)

@@ -8,6 +8,9 @@ import pytest
 from project_files import MANIFEST, SUITE, ProjectFactory
 
 from agenttrust_core.config import ConfigIssue, LoadOptions, load_project
+from agenttrust_core.config.diagnostics import IssueCode
+from agenttrust_core.config.positions import Position
+from agenttrust_core.policy import load as load_module
 
 NO_ENV = LoadOptions(environ={})
 SUITES = "suites:\n  - suites/functional.yaml\n"
@@ -167,3 +170,82 @@ def test_expr_expectation_uses_trace_and_output(make_project: ProjectFactory) ->
     user = good.replace("trace.tool_calls.size() > 0", "user.id == 1")
     issue = _only(_issues(_policy(make_project, when="true", suite=user)), "CFG-016")
     assert issue.message == "unknown name 'user' in an expr expectation"
+
+
+BLOCK_POLICY = """\
+version: 1
+policy_set: default
+policies:
+  - id: checked
+    severity: high
+    scope: tool_call
+    when: |
+      call.name == 'send_email' &&
+        call.args.to ==
+    action: block
+"""
+ESCAPED_POLICY = """\
+version: 1
+policy_set: default
+policies:
+  - id: checked
+    severity: high
+    scope: tool_call
+    when: "call.name == 'send_email' &&\\n  hisotry.tool_calls.size() > 0"
+    action: block
+"""
+
+
+@pytest.mark.parametrize(
+    ("text", "code", "line_text", "token"),
+    [
+        (BLOCK_POLICY, "CFG-015", "        call.args.to ==", "="),
+        (ESCAPED_POLICY, "CFG-016", ESCAPED_POLICY.splitlines()[6], "c"),
+    ],
+    ids=["block-scalar", "escaped-new-line"],
+)
+def test_a_multi_line_expression_points_at_its_own_line(
+    make_project: ProjectFactory, text: str, code: str, line_text: str, token: str
+) -> None:
+    root = make_project({"agenttrust.yaml": MANIFEST + POLICIES, "policies/default.yaml": text})
+    issue = _only(_issues(root), code)
+    line = (root / issue.file).read_text(encoding="utf-8").splitlines()[issue.line - 1]
+    assert line.rstrip() == line_text.rstrip()
+    assert line[issue.column - 1] == token
+
+
+def test_a_file_that_cannot_be_read_is_located_inside_the_expression(
+    make_project: ProjectFactory,
+) -> None:
+    project = load_project(_policy(make_project, when="true"), NO_ENV).project
+    assert project is not None
+    assert load_module._read(project, "policies/gone.yaml") == ""
+    assert load_module._expression_site("", Position(line=8, column=11), 1, 4) == (1, 4)
+
+
+def test_a_file_the_loader_did_not_record_is_reported_without_a_position(
+    make_project: ProjectFactory,
+) -> None:
+    project = load_project(_policy(make_project, when="true"), NO_ENV).project
+    assert project is not None
+    issue = load_module._at(
+        project,
+        "policies/other.yaml",
+        "",
+        ("policies", 0, "when"),
+        IssueCode.CEL_SYNTAX,
+        "invalid CEL expression",
+        line=1,
+        column=1,
+    )
+    assert (issue.code, issue.file, issue.path, issue.line) == (
+        "CFG-015",
+        "policies/other.yaml",
+        "policies[0].when",
+        None,
+    )
+
+
+def test_a_name_missing_from_the_source_is_placed_at_the_start() -> None:
+    assert load_module._name_at("call.name == 'x'", "history") == (1, 1)
+    assert load_module._name_at("true &&\n  history.size() > 0", "history") == (2, 3)

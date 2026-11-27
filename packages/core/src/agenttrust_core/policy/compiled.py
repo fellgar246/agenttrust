@@ -25,6 +25,7 @@ from agenttrust_core.models.execution import PolicySetRef
 from agenttrust_core.policy.cel import (
     CEL_FUNCTIONS,
     FUNCTIONS,
+    Activation,
     CelEvaluationError,
     CelSyntaxError,
     CompiledExpression,
@@ -100,7 +101,7 @@ def applies(policy: CompiledPolicy, tool_name: str) -> bool:
     return match is None or tool_name in match.tool
 
 
-def judge(policy: CompiledPolicy, context: Mapping[str, JsonValue]) -> Outcome:
+def judge(policy: CompiledPolicy, context: Mapping[str, JsonValue] | Activation) -> Outcome:
     """Evaluate ``policy`` on ``context``. An error never carries values from ``context``."""
     try:
         violated = evaluate(policy.expression, context)

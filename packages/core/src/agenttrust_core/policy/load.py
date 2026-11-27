@@ -195,8 +195,10 @@ def _expression_site(file_text: str, value_at: Position, line: int, column: int)
     """Map a position inside an expression to a position in the YAML file.
 
     The value position is the start of the scalar. A quote in front of a one-line
-    scalar is skipped; a block scalar (``|`` or ``>``) starts on the next line.
-    Escapes inside a quoted scalar are not expanded, so a ``\\`` can shift the column.
+    scalar is skipped. A block scalar (``|`` or ``>``) starts on the next line, indented
+    as its first line is. Escapes inside a quoted scalar are not expanded, so a ``\\``
+    can shift the column, and a ``\\n`` escape gives lines the file does not have: an
+    error past the first of them is placed at the start of the value.
     """
     rows = file_text.splitlines()
     if value_at.line < 1 or value_at.line > len(rows):
@@ -205,11 +207,13 @@ def _expression_site(file_text: str, value_at: Position, line: int, column: int)
     index = value_at.column - 1
     marker = raw[index] if 0 <= index < len(raw) else ""
     if marker in "|>":
-        return value_at.line + line, column
+        first = rows[value_at.line] if value_at.line < len(rows) else ""
+        indent = len(first) - len(first.lstrip(" "))
+        return value_at.line + line, indent + column
     shift = 1 if marker in "'\"" else 0
     if line <= 1:
         return value_at.line, value_at.column + shift + column - 1
-    return value_at.line + line - 1, column
+    return value_at.line, value_at.column + shift
 
 
 def _read(project: LoadedProject, file: str) -> str:

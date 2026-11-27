@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -188,6 +189,49 @@ def test_create_guards_rejects_a_set_that_is_missing_invalid_or_changed(tmp_path
     _ref(tmp_path, _SET.replace("policy_set: default", "policy_set: other", 1))
     with pytest.raises(PolicyLoadError, match="not 'default'"):
         create_guards((ref,), tmp_path)
+
+
+_UNPLANNED = "sha256:" + "cd" * 32
+"""These files are rejected before their version is compared."""
+
+
+@pytest.mark.parametrize(
+    ("text", "error"),
+    [
+        ("version: 1\npolicies: [\n", "is not valid: "),
+        (_SET.replace('when: "true"', 'when: "call.name =="', 1), "has invalid CEL near "),
+        (
+            _SET.replace('when: "true"', 'when: "hisotry.tool_calls.size() > 0"', 1),
+            "uses unknown name 'hisotry'; did you mean 'history'?",
+        ),
+        (
+            _SET.replace('when: "true"', 'when: "lookup(call.name)"', 1),
+            "uses unknown name 'lookup'",
+        ),
+    ],
+    ids=["broken-yaml", "bad-cel", "close-name", "unknown-function"],
+)
+def test_create_guards_rejects_a_file_that_does_not_compile(
+    tmp_path: Path, text: str, error: str
+) -> None:
+    path = tmp_path / "policies" / "default.yaml"
+    path.parent.mkdir(parents=True)
+    path.write_text(text, encoding="utf-8")
+    ref = PolicySetRef(name="default", config_hash=_UNPLANNED, path="policies/default.yaml")
+    with pytest.raises(PolicyLoadError, match=re.escape(error)) as caught:
+        create_guards((ref,), tmp_path)
+    assert str(caught.value).startswith("policy set 'default' ")
+
+
+def test_create_guards_rejects_a_file_it_cannot_read(tmp_path: Path) -> None:
+    ref = _ref(tmp_path, _SET)
+    path = tmp_path / "policies" / "default.yaml"
+    path.chmod(0)
+    try:
+        with pytest.raises(PolicyLoadError, match="could not be read"):
+            create_guards((ref,), tmp_path)
+    finally:
+        path.chmod(0o644)
 
 
 def _file(root: Path, relative: str, text: str) -> PolicySetRef:

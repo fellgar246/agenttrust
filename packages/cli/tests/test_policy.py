@@ -123,3 +123,13 @@ def test_a_missing_project_exits_2(tmp_path: Path) -> None:
     code, output = _test("--project", str(tmp_path), "--no-color")
     assert code == 2
     assert "no agenttrust.yaml" in output
+
+
+def test_configuration_errors_in_json_are_the_validate_report(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    _edit(project / "agenttrust.yaml", "\nagent:\n", "\nagnet:\n")
+    code, output = _test("--project", str(project), "--format", "json")
+    assert code == 1
+    payload = json.loads(output)
+    assert payload["ok"] is False
+    assert any("unknown field 'agnet'" in issue["message"] for issue in payload["issues"])

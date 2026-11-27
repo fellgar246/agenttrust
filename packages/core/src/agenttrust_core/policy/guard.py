@@ -17,6 +17,7 @@ from agenttrust_core.guards import GuardAction, GuardDecision, ToolCallInfo
 from agenttrust_core.models.base import JsonValue
 from agenttrust_core.models.enums import PolicyAction
 from agenttrust_core.models.execution import PolicySetRef
+from agenttrust_core.policy.cel import Activation, activation
 from agenttrust_core.policy.compiled import (
     CompiledPolicy,
     Outcome,
@@ -43,19 +44,23 @@ class PolicyGuard:
         stop: Outcome | None = None
         policy_id: str | None = None
         action = GuardAction.ALLOW
+        # One converted context per policy set: sets differ only in their env.
+        contexts: dict[int, Activation] = {}
         for policy in self._policies:
             if not applies(policy, call.tool.name):
                 continue
-            outcome = judge(
-                policy,
-                tool_call_context(
-                    name=call.tool.name,
-                    args=call.args,
-                    tool=tool,
-                    history=history,
-                    env=policy.env,
-                ),
-            )
+            context = contexts.get(id(policy.env))
+            if context is None:
+                context = contexts[id(policy.env)] = activation(
+                    tool_call_context(
+                        name=call.tool.name,
+                        args=call.args,
+                        tool=tool,
+                        history=history,
+                        env=policy.env,
+                    )
+                )
+            outcome = judge(policy, context)
             checks.append(check_attributes(policy, outcome))
             if stop is None and outcome.stops:
                 stop = outcome

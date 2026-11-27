@@ -2,15 +2,23 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+from typing import Any
+
+import lark
 import pytest
+from celpy.evaluation import CELEvalError
 from hypothesis import given
 from hypothesis import strategies as st
 
+from agenttrust_core.policy import cel
 from agenttrust_core.policy.cel import (
     CEL_FUNCTIONS,
     FUNCTIONS,
+    Activation,
     CelEvaluationError,
     CelSyntaxError,
+    activation,
     compile_expression,
     domain_of,
     evaluate,
@@ -120,7 +128,7 @@ def test_domain_of_email_is_the_lowercase_host(local: str, host: str, tld: str) 
     assert domain_of(f"https://{local}@{domain}/inbox") == domain.lower()
 
 
-def test_the_function_allow_list_is_the_m1_set() -> None:
+def test_the_function_allow_list_is_this_set() -> None:
     assert {"domain_of", "in_allowlist"} == set(FUNCTIONS)
     assert (
         frozenset(
@@ -193,3 +201,103 @@ def test_allowlist_ignores_case_and_does_not_imply_subdomains(label: str) -> Non
     assert bool(in_allowlist(f"a.{label}.example.com", [f"*.{label}.example.com"])) is True
     assert bool(in_allowlist(f"{label}.example.com", [f"*.{label}.example.com"])) is False
     assert bool(in_allowlist(f"mail.{label}.example.com", [f"{label}.example.com"])) is False
+
+
+def test_a_converted_context_serves_many_expressions_unchanged() -> None:
+    context = {"history": {"tool_calls": [{"name": "verify_identity"}]}, "env": {"n": 1}}
+    prepared = activation(context)
+    assert isinstance(prepared, Activation)
+    macro = compile_expression("history.tool_calls.exists(c, c.name == 'verify_identity')")
+    plain = compile_expression("env.n == 1")
+    for _ in range(2):
+        assert evaluate(macro, prepared)
+        assert evaluate(plain, prepared)
+    assert evaluate(macro, context)  # a plain mapping is converted on the way in
+
+
+def test_a_context_that_is_not_json_cannot_be_converted() -> None:
+    with pytest.raises(CelEvaluationError, match="unexpected type"):
+        activation({"call": {"args": {"to": {1, 2}}}})  # type: ignore[dict-item]
+
+
+class _Runner:
+    """Stands in for ``cel-python``'s runner to reach the answers it rarely gives."""
+
+    def __init__(self, *, returns: object = None, raises: BaseException | None = None) -> None:
+        self._returns = returns
+        self._raises = raises
+
+    def evaluate(self, values: Any) -> object:
+        if self._raises is not None:
+            raise self._raises
+        return self._returns
+
+
+def test_an_error_value_and_an_error_without_text_are_short_errors() -> None:
+    compiled = compile_expression("true")
+    returned = replace(compiled, _runner=_Runner(returns=CELEvalError(f"bad {_HIDDEN}")))
+    with pytest.raises(CelEvaluationError, match=r"^bad …$"):
+        evaluate(returned, {"tokens": ["ab", _HIDDEN]})
+    silent = replace(compiled, _runner=_Runner(raises=RuntimeError()))
+    with pytest.raises(CelEvaluationError, match=r"^expression could not be evaluated$"):
+        evaluate(silent, {})
+
+
+def test_a_long_error_is_shortened() -> None:
+    name = "x" * 400
+    with pytest.raises(CelEvaluationError) as caught:
+        evaluate(compile_expression(f"call.args.{name} == 1"), {"call": {"args": {}}})
+    message = str(caught.value)
+    assert len(message) == 240
+    assert message.endswith("…")
+
+
+@pytest.mark.parametrize(
+    ("value", "allowlist", "error"),
+    [
+        (1, [], "in_allowlist() needs text"),
+        ("a@example.com", ["example.com", 1], "in_allowlist() entries must be text"),
+    ],
+)
+def test_in_allowlist_rejects_values_that_are_not_text(
+    value: object, allowlist: object, error: str
+) -> None:
+    answer = in_allowlist(value, allowlist)
+    assert isinstance(answer, CELEvalError)
+    assert answer.args[0] == error
+
+
+@pytest.mark.parametrize(
+    ("value", "domain"),
+    [
+        ("ops@[2001:db8::1]", "2001:db8::1"),
+        ("ops@Mail.Example.com:2525", "mail.example.com"),
+    ],
+)
+def test_domain_of_drops_brackets_and_ports(value: str, domain: str) -> None:
+    assert domain_of(value) == domain
+
+
+@pytest.mark.parametrize(
+    ("source", "variables"),
+    [
+        ("[1].exists(c.x, true)", {"c"}),  # the first argument is not a bare name
+        ("[1].exists(a + b, a > b)", {"a", "b"}),
+    ],
+)
+def test_a_macro_without_a_bare_binder_binds_nothing(source: str, variables: set[str]) -> None:
+    assert referenced_names(compile_expression(source)).variables == frozenset(variables)
+
+
+def test_name_collection_tolerates_nodes_the_grammar_does_not_produce() -> None:
+    # Defensive branches: the CEL grammar always gives these nodes a name token.
+    name = lark.Token("IDENT", "x")
+    variables: set[str] = set()
+    functions: set[str] = set()
+    cel._collect(lark.Tree("ident_arg", []), frozenset(), variables, functions)
+    method = lark.Tree("member_dot_arg", [lark.Tree("ident", [name]), lark.Tree("f", [])])
+    cel._collect(method, frozenset(), variables, functions)
+    cel._collect_macro(lark.Tree("exprlist", [name]), frozenset(), variables, functions)
+    assert (variables, functions) == ({"x"}, set())
+    assert cel._token(lark.Tree("ident", [])) is None
+    assert cel._token(lark.Tree("ident", [lark.Tree("x", [])])) is None
