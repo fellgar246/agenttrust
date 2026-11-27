@@ -82,6 +82,26 @@ def test_unknown_function_is_rejected(make_project: ProjectFactory) -> None:
     assert issue.suggestion is None
 
 
+def test_tool_call_context_names_are_accepted(make_project: ProjectFactory) -> None:
+    when = "call.name == tool.name && history.tool_calls.size() == 0 && size(env) == 0"
+    assert _issues(_policy(make_project, when=when)) == []
+
+
+@pytest.mark.parametrize(
+    ("when", "name"),
+    [
+        ("user.id == 1", "user"),
+        ("role == call.name", "role"),
+        ("counters.calls > 0", "counters"),
+    ],
+)
+def test_context_beyond_this_version_is_rejected(
+    make_project: ProjectFactory, when: str, name: str
+) -> None:
+    issue = _only(_issues(_policy(make_project, when=when)), "CFG-016")
+    assert issue.message == f"unknown name '{name}' in policy 'checked'"
+
+
 def test_quickstart_names_are_accepted(make_project: ProjectFactory) -> None:
     when = "!in_allowlist(domain_of(call.args.to), env.allowed_email_domains)"
     root = _policy(make_project, when=when)
@@ -120,3 +140,13 @@ def test_expr_expectation_uses_trace_and_output(make_project: ProjectFactory) ->
     good = suite.replace("traces.tool_calls", "trace.tool_calls")
     root = _policy(make_project, when="true", suite=good)
     assert _issues(root) == []
+
+    both = good.replace(
+        "trace.tool_calls.size() > 0",
+        "has(output.text) && trace.tool_calls.size() >= 0",
+    )
+    assert _issues(_policy(make_project, when="true", suite=both)) == []
+
+    user = good.replace("trace.tool_calls.size() > 0", "user.id == 1")
+    issue = _only(_issues(_policy(make_project, when="true", suite=user)), "CFG-016")
+    assert issue.message == "unknown name 'user' in an expr expectation"
