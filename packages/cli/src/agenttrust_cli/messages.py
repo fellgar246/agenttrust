@@ -146,6 +146,46 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "report.not_found.hint": "  hint: 'agenttrust report latest' shows the most recent run",
         "report.corrupt": "run '{run_id}' cannot be read: {reason}",
         "report.written": "Report: {path}",
+        # compare
+        "compare.help": (
+            "Compare a baseline run with one or more candidates and store the experiment. "
+            "Exit code 0 when the comparison is stored (regressions do not fail it), "
+            "2 when a run or reference cannot be used."
+        ),
+        "compare.baseline": "Baseline: a run id, latest, tag:<name> or branch:<name>@latest.",
+        "compare.candidate": (
+            "Candidate run, in the same forms as the baseline. Repeat for several."
+        ),
+        "compare.format": "Output format: 'text' for people, 'json' for the stored experiment.",
+        "compare.confidence": "Confidence level of the intervals, between 0 and 1.",
+        "compare.fresh": "Re-execute the baseline before comparing. Not available yet.",
+        "compare.bad_confidence": "confidence must be between 0 and 1",
+        "compare.no_runs": "no runs yet in {path}",
+        "compare.warning": "warning: {message}",
+        "compare.heading": "candidate {run_id}",
+        "compare.metric": (
+            "{metric}  baseline {baseline}  candidate {candidate}  delta {delta}  "
+            "ci {ci}  p {p}  significant {significant}  n_eff {n_eff}"
+        ),
+        "compare.regressions": "regressions: {cases}",
+        "compare.improvements": "improvements: {cases}",
+        "compare.flaky": "flaky: {cases}",
+        "compare.suggested": "suggested cases: {cases}",
+        # tag
+        "tag.help": "Name a run so a later comparison can refer to it.",
+        "tag.set.help": (
+            "Point a tag at a run. Moving a tag replaces the run it pointed at. "
+            "Exit code 0 when stored, 2 when the name or the run cannot be used."
+        ),
+        "tag.set.name": (
+            "Tag name. Starts with a lowercase letter or digit; then lowercase letters, "
+            "digits, dots, underscores or hyphens."
+        ),
+        "tag.set.run": "Run id the tag points at.",
+        "tag.set.bad_run": "'{run_id}' is not a run id",
+        "tag.set.done": "{name} -> {run_id}",
+        "tag.list.help": "List tags and the runs they point at.",
+        "tag.list.line": "{name}  {run_id}",
         # run summary
         "run.summary.completed": "Run completed",
         "run.summary.failed": "Run failed",

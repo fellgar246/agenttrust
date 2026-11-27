@@ -9,10 +9,12 @@ from rich.console import Console
 
 import agenttrust_core
 from agenttrust_cli import __version__
+from agenttrust_cli.commands.compare import compare
 from agenttrust_cli.commands.init import init
 from agenttrust_cli.commands.policy import policy_app
 from agenttrust_cli.commands.report import report
 from agenttrust_cli.commands.run import run
+from agenttrust_cli.commands.tag import tag_app
 from agenttrust_cli.commands.validate import validate
 from agenttrust_cli.logs import configure_logging
 from agenttrust_cli.messages import text
@@ -29,6 +31,8 @@ app.command("validate", help=text("validate.help"))(validate)
 app.add_typer(policy_app, name="policy", help=text("policy.help"))
 app.command("run", help=text("run.help"))(run)
 app.command("report", help=text("report.help"))(report)
+app.command("compare", help=text("compare.help"))(compare)
+app.add_typer(tag_app, name="tag", help=text("tag.help"))
 
 _console = Console()
 

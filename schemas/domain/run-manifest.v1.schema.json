@@ -390,6 +390,19 @@
           "title": "Core Version",
           "type": "string"
         },
+        "git_branch": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Branch the run started on. Empty when HEAD is detached and CI does not name one.",
+          "title": "Git Branch"
+        },
         "platform": {
           "minLength": 1,
           "title": "Platform",

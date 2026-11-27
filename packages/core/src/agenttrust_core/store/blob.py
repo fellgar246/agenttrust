@@ -15,11 +15,13 @@ from agenttrust_core.errors import (
     CorruptRecordError,
     ExperimentAlreadyExistsError,
     ExperimentNotFoundError,
+    InvalidObjectKeyError,
     LayoutVersionError,
     ObjectExistsError,
     ObjectNotFoundError,
     RunAlreadyExistsError,
     RunNotFoundError,
+    TagNotFoundError,
     TrialAlreadyExistsError,
 )
 from agenttrust_core.logging import get_logger
@@ -244,10 +246,34 @@ class BlobResultStore:
     # ------------------------------------------------------------------ tags
 
     def set_tag(self, tag: str, run_id: str) -> None:
-        raise NotImplementedError("run tags are not available yet in the result store")
+        key = layout.tag_key(tag)
+        self._require_run(run_id)
+        # Replacing a tag overwrites the previous run id. The file holds that id only.
+        self._objects.put(key, f"{run_id}\n".encode(), content_type="text/plain")
 
     def resolve_tag(self, tag: str) -> str:
-        raise NotImplementedError("run tags are not available yet in the result store")
+        key = layout.tag_key(tag)
+        try:
+            data = self._objects.get(key)
+        except ObjectNotFoundError:
+            raise TagNotFoundError(f"tag {tag!r} is not set") from None
+        run_id = data.decode("utf-8", errors="replace").strip()
+        if not is_valid_id(run_id, "run"):
+            raise CorruptRecordError(f"tag {tag!r} does not contain a run id")
+        return run_id
+
+    def list_tags(self) -> list[tuple[str, str]]:
+        found: list[tuple[str, str]] = []
+        for info in self._objects.list(layout.TAGS_PREFIX):
+            name = info.key.removeprefix(layout.TAGS_PREFIX)
+            if not name or "/" in name:
+                continue
+            try:
+                found.append((name, self.resolve_tag(name)))
+            except (CorruptRecordError, InvalidObjectKeyError, TagNotFoundError):
+                _log.warning("skipping unreadable tag %s", name)
+        found.sort()
+        return found
 
     # ------------------------------------------------------------------ experiments
 

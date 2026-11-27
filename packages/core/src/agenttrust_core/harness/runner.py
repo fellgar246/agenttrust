@@ -86,7 +86,7 @@ def start_run(
         trigger=options.trigger,
         started_at=started,
         heartbeat_at=started,
-        env=run_env(),
+        env=run_env(root=project.root),
     )
     manifest = RunManifest(
         run=run, agent_version=plan.agent_version, suites=plan.suites, config_snapshot=snapshot

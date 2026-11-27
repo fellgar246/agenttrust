@@ -98,6 +98,7 @@ def test_record_keys() -> None:
         f"runs/{run_id}/reports/report.html"
     )
     experiment_id = new_id("exp")
+    assert layout.tag_key("prod-current") == "tags/prod-current"
     assert layout.experiment_key(experiment_id) == f"experiments/{experiment_id}.json"
     assert layout.experiment_id_from_key(layout.experiment_key(experiment_id)) == experiment_id
     assert layout.run_id_from_manifest_key(layout.manifest_key(run_id)) == run_id

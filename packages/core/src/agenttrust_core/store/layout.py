@@ -6,6 +6,7 @@
     ├── LAYOUT                        "1"
     ├── .gitignore                    "*"
     ├── experiments/<exp_id>.json     Experiment, written once
+    ├── tags/<name>                   the run id the tag points at
     ├── runs/<run_id>/
     │   ├── manifest.json             RunManifest, rewritten atomically
     │   ├── config/…                  raw, uninterpolated configuration files
@@ -24,6 +25,7 @@ directory, so a run can be moved or uploaded without rewriting them.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Final
@@ -42,6 +44,7 @@ __all__ = [
     "MANIFEST_NAME",
     "RUNS_PREFIX",
     "STORE_DIR",
+    "TAGS_PREFIX",
     "TEMP_DIR",
     "artifact_key",
     "experiment_id_from_key",
@@ -50,6 +53,7 @@ __all__ = [
     "run_id_from_manifest_key",
     "run_prefix",
     "store_root",
+    "tag_key",
     "trace_key",
     "trace_ref",
     "trial_key",
@@ -65,6 +69,8 @@ HOME_ENV: Final = "AGENTTRUST_HOME"
 TEMP_DIR: Final = "tmp"
 RUNS_PREFIX: Final = "runs/"
 EXPERIMENTS_PREFIX: Final = "experiments/"
+TAGS_PREFIX: Final = "tags/"
+_TAG_NAME: Final = re.compile(r"[a-z0-9][a-z0-9._-]*\Z")
 MANIFEST_NAME: Final = "manifest.json"
 ARTIFACT_SECTIONS: Final = frozenset({"config", "artifacts", "reports", "logs"})
 """Run subdirectories that ``write_artifact`` may write to."""
@@ -135,6 +141,16 @@ def _experiment_id(experiment_id: str) -> str:
 
 def experiment_key(experiment_id: str) -> str:
     return f"{EXPERIMENTS_PREFIX}{_experiment_id(experiment_id)}.json"
+
+
+def tag_key(tag: str) -> str:
+    """Key of a tag file. The file holds the run id and a newline, nothing else."""
+    if _TAG_NAME.fullmatch(tag) is None:
+        raise InvalidObjectKeyError(
+            f"tag {tag[:60]!r} must start with a lowercase letter or digit and use only "
+            "lowercase letters, digits, dots, underscores and hyphens"
+        )
+    return f"{TAGS_PREFIX}{tag}"
 
 
 def experiment_id_from_key(key: str) -> str | None:

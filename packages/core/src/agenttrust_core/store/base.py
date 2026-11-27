@@ -184,6 +184,10 @@ class ResultStore(Protocol):
         """The run id a tag points at; ``TagNotFoundError`` if it is not set."""
         ...
 
+    def list_tags(self) -> list[tuple[str, str]]:
+        """``(name, run id)`` for every tag, by name. A corrupt tag is skipped."""
+        ...
+
     # ------------------------------------------------------------------ experiments
 
     def write_experiment(self, experiment: Experiment) -> None:

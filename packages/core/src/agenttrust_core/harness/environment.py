@@ -14,7 +14,7 @@ from agenttrust_core import __version__
 from agenttrust_core.models.base import ATModel
 from agenttrust_core.models.domain import RunEnv
 
-__all__ = ["CI_PROVIDERS", "GitInfo", "ci_provider", "git_info", "run_env"]
+__all__ = ["CI_PROVIDERS", "GitInfo", "ci_provider", "git_branch", "git_info", "run_env"]
 
 _GIT_TIMEOUT_S: Final = 5
 
@@ -61,6 +61,27 @@ def git_info(root: Path) -> GitInfo | None:
     return GitInfo(sha=sha.strip(), dirty=bool(status and status.strip()))
 
 
+def git_branch(root: Path, environ: Mapping[str, str] | None = None) -> str | None:
+    """The branch of ``root``, or a CI branch when HEAD is detached.
+
+    ``rev-parse --abbrev-ref HEAD`` names the branch. A detached checkout (the usual
+    CI checkout) uses ``GITHUB_HEAD_REF`` when set, otherwise ``GITHUB_REF_NAME``.
+    With neither, the result is ``None`` and the run does not answer
+    ``branch:<name>@latest``.
+    """
+    name = _git(root, "rev-parse", "--abbrev-ref", "HEAD")
+    if name is not None:
+        name = name.strip()
+    if name and name != "HEAD":
+        return name
+    env = os.environ if environ is None else environ
+    for variable in ("GITHUB_HEAD_REF", "GITHUB_REF_NAME"):
+        value = env.get(variable, "").strip()
+        if value:
+            return value
+    return None
+
+
 def ci_provider(environ: Mapping[str, str] | None = None) -> str | None:
     """The CI service running this process, ``generic`` for an unknown one with ``CI``."""
     env = os.environ if environ is None else environ
@@ -72,11 +93,12 @@ def ci_provider(environ: Mapping[str, str] | None = None) -> str | None:
     return None
 
 
-def run_env(environ: Mapping[str, str] | None = None) -> RunEnv:
-    """Versions and platform recorded with every run."""
+def run_env(environ: Mapping[str, str] | None = None, *, root: Path | None = None) -> RunEnv:
+    """Versions, platform and branch recorded with every run."""
     return RunEnv(
         core_version=__version__,
         python=platform.python_version(),
         platform=f"{platform.system().lower()}-{platform.machine().lower()}",
         ci_provider=ci_provider(environ),
+        git_branch=None if root is None else git_branch(root, environ),
     )

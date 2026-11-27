@@ -25,6 +25,7 @@ from agenttrust_core.errors import (
     ObjectNotFoundError,
     RunAlreadyExistsError,
     RunNotFoundError,
+    TagNotFoundError,
     TrialAlreadyExistsError,
 )
 from agenttrust_core.models.domain import (
@@ -440,11 +441,43 @@ def test_list_experiments_newest_first_and_skips_corrupt(
     assert "sk-leaked" not in caplog.text
 
 
-def test_tags_are_not_available_yet(store: BlobResultStore, run: RunManifest) -> None:
-    with pytest.raises(NotImplementedError, match="not available yet"):
-        store.set_tag("prod-current", run.run.id)
-    with pytest.raises(NotImplementedError, match="not available yet"):
+def test_a_tag_points_at_a_run_and_moving_it_replaces_that_run(
+    store: BlobResultStore, run: RunManifest
+) -> None:
+    other = make_manifest()
+    store.create_run(other)
+    store.set_tag("prod-current", run.run.id)
+    assert store.resolve_tag("prod-current") == run.run.id
+    stored = store.objects.get("tags/prod-current")
+    assert stored == f"{run.run.id}\n".encode()
+
+    store.set_tag("prod-current", other.run.id)
+    assert store.resolve_tag("prod-current") == other.run.id
+    assert store.objects.get("tags/prod-current") == f"{other.run.id}\n".encode()
+    assert store.list_tags() == [("prod-current", other.run.id)]
+
+
+def test_a_missing_tag_and_a_bad_name_are_rejected(
+    store: BlobResultStore, run: RunManifest
+) -> None:
+    with pytest.raises(TagNotFoundError, match="not set"):
         store.resolve_tag("prod-current")
+    with pytest.raises(InvalidObjectKeyError, match="lowercase"):
+        store.set_tag("Prod", run.run.id)
+    with pytest.raises(RunNotFoundError, match="no run"):
+        store.set_tag("prod-current", new_id("run"))
+
+
+def test_a_corrupt_tag_is_skipped_without_its_contents(
+    store: BlobResultStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    store.objects.put("tags/kept", b"sk-leaked-tag")
+    with caplog.at_level(logging.WARNING, logger="agenttrust.store"):
+        assert store.list_tags() == []
+    assert "kept" in caplog.text
+    assert "sk-leaked-tag" not in caplog.text
+    with pytest.raises(CorruptRecordError, match="does not contain a run id"):
+        store.resolve_tag("kept")
 
 
 # ---------------------------------------------------------------- configuration snapshot

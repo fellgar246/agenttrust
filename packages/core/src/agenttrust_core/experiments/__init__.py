@@ -1,4 +1,4 @@
-"""Compare stored runs: align their cases and measure each metric's difference."""
+"""Compare stored runs: align their cases, classify each one and measure the difference."""
 
 from __future__ import annotations
 
@@ -10,7 +10,9 @@ from pydantic import Field
 
 from agenttrust_core.errors import CompareError
 from agenttrust_core.experiments.alignment import align, comparison_seed
+from agenttrust_core.experiments.cases import case_diffs, suite_severities
 from agenttrust_core.experiments.metrics import metric_diffs
+from agenttrust_core.experiments.refs import resolve_run_ref
 from agenttrust_core.models.base import ATModel
 from agenttrust_core.models.domain import (
     Comparison,
@@ -24,7 +26,7 @@ from agenttrust_core.models.ids import new_id
 from agenttrust_core.stats import DEFAULT_CONFIDENCE, DEFAULT_PERMUTATIONS, DEFAULT_RESAMPLES
 from agenttrust_core.store.base import ResultStore
 
-__all__ = ["CompareOptions", "compare_runs"]
+__all__ = ["CompareOptions", "compare_runs", "resolve_run_ref"]
 
 _Confidence = Annotated[float, Field(gt=0, lt=1)]
 _PositiveInt = Annotated[int, Field(ge=1)]
@@ -75,6 +77,8 @@ def compare_runs(
         if manifest.run.project != baseline_manifest.run.project:
             raise CompareError("runs belong to different projects")
 
+    manifests = (baseline_manifest, *(manifest for manifest, _trials in loaded))
+    severities = suite_severities(store, manifests)
     comparisons: list[Comparison] = []
     for manifest, trials in loaded:
         alignment = align(baseline_manifest, manifest, baseline_trials, trials)
@@ -95,6 +99,7 @@ def compare_runs(
                 alignment=alignment,
                 metrics=metrics,
                 notes=notes,
+                cases=case_diffs(baseline_trials, trials, alignment, severities=severities),
             )
         )
     experiment = Experiment(

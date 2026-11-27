@@ -38,8 +38,11 @@ __all__ = [
     "ZeroToleranceCondition",
 ]
 
-BASELINE_PATTERN: Final = rf"^(tag:[a-z0-9][a-z0-9._-]*|run:{ID_PATTERNS['run'][1:-1]})$"
-"""``tag:<name>`` or ``run:<run id>``."""
+_TAG_REF: Final = r"tag:[a-z0-9][a-z0-9._-]*"
+_RUN_REF: Final = rf"run:{ID_PATTERNS['run'][1:-1]}"
+_BRANCH_REF: Final = r"branch:[A-Za-z0-9][A-Za-z0-9._/-]*@latest"
+BASELINE_PATTERN: Final = rf"^({_TAG_REF}|{_RUN_REF}|{_BRANCH_REF})$"
+"""``tag:<name>``, ``run:<run id>`` or ``branch:<name>@latest``."""
 
 ComparisonOp = Literal["==", "!=", "<", "<=", ">", ">="]
 MetricName = Annotated[

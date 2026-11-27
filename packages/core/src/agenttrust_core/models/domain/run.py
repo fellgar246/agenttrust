@@ -31,6 +31,8 @@ class RunEnv(ATModel):
     python: NonEmptyStr
     platform: NonEmptyStr
     ci_provider: str | None = None
+    git_branch: str | None = None
+    """Branch the run started on. Empty when HEAD is detached and CI does not name one."""
 
 
 class CostSummary(ATModel):

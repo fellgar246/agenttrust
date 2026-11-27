@@ -175,13 +175,31 @@ def test_baseline_comparison_with_a_gate_baseline() -> None:
     assert isinstance(gate.conditions[0], BaselineCondition)
 
 
-@pytest.mark.parametrize("baseline", ["tag:prod-current", "tag:v1.2_rc", f"run:{new_id('run')}"])
+@pytest.mark.parametrize(
+    "baseline",
+    [
+        "tag:prod-current",
+        "tag:v1.2_rc",
+        f"run:{new_id('run')}",
+        "branch:main@latest",
+        "branch:feature/login@latest",
+    ],
+)
 def test_baseline_reference_formats(baseline: str) -> None:
     assert GateFile.model_validate(_gate(baseline=baseline)).baseline == baseline
 
 
 @pytest.mark.parametrize(
-    "baseline", ["prod-current", "tag:", "tag:Prod", "run:run_123", f"run:{new_id('trl')}"]
+    "baseline",
+    [
+        "prod-current",
+        "tag:",
+        "tag:Prod",
+        "run:run_123",
+        f"run:{new_id('trl')}",
+        "branch:main",
+        "branch:@latest",
+    ],
 )
 def test_invalid_baseline_reference_rejected(baseline: str) -> None:
     with pytest.raises(ValidationError):

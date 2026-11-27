@@ -1,0 +1,165 @@
+"""``agenttrust compare``: store an experiment and print its differences."""
+
+from __future__ import annotations
+
+import sys
+from enum import StrEnum
+from pathlib import Path
+from typing import Annotated
+
+import typer
+from pydantic import ValidationError
+from rich.console import Console
+
+from agenttrust_cli.messages import text
+from agenttrust_cli.output import EXIT_OK, display_path, fail, make_console
+from agenttrust_cli.projects import open_project
+from agenttrust_core.config import ResolveMode
+from agenttrust_core.errors import (
+    CompareError,
+    CorruptRecordError,
+    InvalidObjectKeyError,
+    RunNotFoundError,
+    TagNotFoundError,
+)
+from agenttrust_core.experiments import CompareOptions, compare_runs, resolve_run_ref
+from agenttrust_core.models.domain import Comparison, Experiment, MetricDiff
+from agenttrust_core.models.enums import CaseChange, CaseState
+from agenttrust_core.stats import DEFAULT_CONFIDENCE
+from agenttrust_core.store import open_local_store
+from agenttrust_core.store.layout import store_root
+
+__all__ = ["compare"]
+
+
+class OutputFormat(StrEnum):
+    TEXT = "text"
+    JSON = "json"
+
+
+def compare(
+    baseline: Annotated[str, typer.Argument(help=text("compare.baseline"), metavar="BASELINE")],
+    candidates: Annotated[
+        list[str],
+        typer.Argument(help=text("compare.candidate"), metavar="CANDIDATE"),
+    ],
+    output_format: Annotated[
+        OutputFormat, typer.Option("--format", help=text("compare.format"))
+    ] = OutputFormat.TEXT,
+    confidence: Annotated[
+        float, typer.Option("--confidence", help=text("compare.confidence"))
+    ] = DEFAULT_CONFIDENCE,
+    fresh: Annotated[bool, typer.Option("--fresh", help=text("compare.fresh"))] = False,
+    project: Annotated[
+        Path | None, typer.Option("--project", help=text("option.project"), show_default=False)
+    ] = None,
+    no_color: Annotated[bool, typer.Option("--no-color", help=text("option.no_color"))] = False,
+) -> None:
+    errors = make_console(no_color=no_color, stderr=True)
+    root, _result = open_project(project, ResolveMode.LENIENT, errors)
+    directory = store_root(root)
+    if not directory.is_dir():
+        raise fail(errors, text("compare.no_runs", path=display_path(directory)))
+    try:
+        options = CompareOptions(
+            confidence=confidence, baseline_mode="fresh" if fresh else "stored"
+        )
+        store = open_local_store(root)
+        baseline_id = resolve_run_ref(store, baseline)
+        candidate_ids = [resolve_run_ref(store, ref) for ref in candidates]
+        experiment = compare_runs(store, baseline_id, candidate_ids, options)
+    except ValidationError:
+        raise fail(errors, text("compare.bad_confidence")) from None
+    except (
+        CompareError,
+        RunNotFoundError,
+        TagNotFoundError,
+        InvalidObjectKeyError,
+        CorruptRecordError,
+    ) as error:
+        raise fail(errors, str(error)) from None
+    except OSError as error:
+        path = error.filename or directory
+        raise fail(errors, text("error.unreadable", path=path, reason=error.strerror)) from None
+
+    if output_format is OutputFormat.JSON:
+        sys.stdout.write(experiment.model_dump_json(indent=2) + "\n")
+    else:
+        _print(experiment, make_console(no_color=no_color))
+    raise typer.Exit(EXIT_OK)
+
+
+def _print(experiment: Experiment, console: Console) -> None:
+    for comparison in experiment.comparisons:
+        console.print(text("compare.heading", run_id=comparison.candidate_run_id))
+        for message in (*comparison.alignment.warnings, *comparison.notes):
+            console.print(text("compare.warning", message=message))
+        for diff in comparison.metrics:
+            console.print(_metric(diff))
+        console.print(
+            text("compare.regressions", cases=_changed(comparison, CaseChange.REGRESSION))
+        )
+        console.print(
+            text("compare.improvements", cases=_changed(comparison, CaseChange.IMPROVEMENT))
+        )
+        console.print(text("compare.flaky", cases=_flaky(comparison)))
+        suggested = [
+            f"{_name(diff)} {diff.suggested_cases}"
+            for diff in comparison.metrics
+            if diff.suggested_cases is not None
+        ]
+        console.print(text("compare.suggested", cases=", ".join(suggested) or "none"))
+
+
+def _changed(comparison: Comparison, change: CaseChange) -> str:
+    return ", ".join(case.case_id for case in comparison.cases if case.change is change) or "none"
+
+
+def _flaky(comparison: Comparison) -> str:
+    return (
+        ", ".join(
+            case.case_id
+            for case in comparison.cases
+            if case.candidate is not None and case.candidate.state is CaseState.FLAKY
+        )
+        or "none"
+    )
+
+
+def _metric(diff: MetricDiff) -> str:
+    if diff.ci_low is None or diff.ci_high is None:
+        interval = "-"
+    else:
+        interval = f"[{_num(diff.ci_low)}, {_num(diff.ci_high)}]"
+    p_value = diff.p_adjusted if diff.p_adjusted is not None else diff.p_value
+    if diff.significant is True:
+        significant = "yes"
+    elif diff.significant is False:
+        significant = "no"
+    else:
+        significant = "-"
+    effective = "-" if diff.n_effective_baseline is None else _num(diff.n_effective_baseline)
+    return text(
+        "compare.metric",
+        metric=_name(diff),
+        baseline=_num(diff.baseline.value),
+        candidate=_num(diff.candidate.value),
+        delta=_num(diff.delta),
+        ci=interval,
+        p=_num(p_value),
+        significant=significant,
+        n_eff=effective,
+    )
+
+
+def _name(diff: MetricDiff) -> str:
+    if not diff.labels:
+        return diff.metric
+    labels = ",".join(f"{key}={value}" for key, value in sorted(diff.labels.items()))
+    return f"{diff.metric}{{{labels}}}"
+
+
+def _num(value: float | None) -> str:
+    if value is None:
+        return "-"
+    return f"{value:.4g}"

@@ -11,7 +11,7 @@ import pytest
 
 from agenttrust_core import __version__
 from agenttrust_core.harness import environment
-from agenttrust_core.harness.environment import ci_provider, git_info, run_env
+from agenttrust_core.harness.environment import ci_provider, git_branch, git_info, run_env
 
 GIT = shutil.which("git")
 
@@ -43,6 +43,26 @@ def test_git_info_reports_sha_and_dirty_state(tmp_path: Path) -> None:
     dirty = git_info(tmp_path)
     assert dirty is not None
     assert (dirty.sha, dirty.dirty) == (clean.sha, True)
+
+
+@pytest.mark.skipif(GIT is None, reason="git is not installed")
+def test_git_branch_uses_head_or_ci_when_detached(tmp_path: Path) -> None:
+    _git(tmp_path, "init", "--quiet", "-b", "main")
+    (tmp_path / "agenttrust.yaml").write_text("version: 1\n", encoding="utf-8")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "--quiet", "-m", "initial")
+    assert git_branch(tmp_path, {}) == "main"
+    _git(tmp_path, "checkout", "--quiet", "--detach")
+    assert git_branch(tmp_path, {}) is None
+    assert git_branch(tmp_path, {"GITHUB_REF_NAME": "release"}) == "release"
+    both = {"GITHUB_HEAD_REF": "feature", "GITHUB_REF_NAME": "release"}
+    assert git_branch(tmp_path, both) == "feature"
+
+
+def test_git_branch_outside_a_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+    assert git_branch(tmp_path, {}) is None
+    assert git_branch(tmp_path, {"GITHUB_REF_NAME": "main"}) == "main"
 
 
 def test_git_info_outside_a_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -86,6 +106,7 @@ def test_run_env(monkeypatch: pytest.MonkeyPatch) -> None:
     env = run_env({"GITHUB_ACTIONS": "true"})
     assert env.core_version == __version__
     assert env.ci_provider == "github-actions"
+    assert env.git_branch is None
     assert env.python.count(".") == 2
     assert "-" in env.platform
     for variable, _ in environment.CI_PROVIDERS:
