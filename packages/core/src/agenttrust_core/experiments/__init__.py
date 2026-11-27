@@ -13,6 +13,7 @@ from agenttrust_core.experiments.alignment import align, comparison_seed
 from agenttrust_core.experiments.cases import case_diffs, suite_severities
 from agenttrust_core.experiments.metrics import metric_diffs
 from agenttrust_core.experiments.refs import resolve_run_ref
+from agenttrust_core.experiments.trajectories import diff_case_trajectories, diff_trajectories
 from agenttrust_core.models.base import ATModel
 from agenttrust_core.models.domain import (
     Comparison,
@@ -26,7 +27,13 @@ from agenttrust_core.models.ids import new_id
 from agenttrust_core.stats import DEFAULT_CONFIDENCE, DEFAULT_PERMUTATIONS, DEFAULT_RESAMPLES
 from agenttrust_core.store.base import ResultStore
 
-__all__ = ["CompareOptions", "compare_runs", "resolve_run_ref"]
+__all__ = [
+    "CompareOptions",
+    "compare_runs",
+    "diff_case_trajectories",
+    "diff_trajectories",
+    "resolve_run_ref",
+]
 
 _Confidence = Annotated[float, Field(gt=0, lt=1)]
 _PositiveInt = Annotated[int, Field(ge=1)]

@@ -10,7 +10,13 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from agenttrust_core.stats import effective_sample_size, intraclass_correlation, suggested_cases
+from agenttrust_core.stats import (
+    effective_sample_size,
+    intraclass_correlation,
+    repeats_for_effect,
+    suggested_cases,
+    suggested_repeats,
+)
 
 
 def test_zero_icc_counts_every_trial() -> None:
@@ -71,6 +77,42 @@ def test_suggested_cases_is_absent_without_spread() -> None:
     assert suggested_cases([1.0, 1.0, 1.0], 1.0, alpha=0.05) is None
     assert suggested_cases([0.0, 1.0], 0.0, alpha=0.05) is None
     assert suggested_cases([1.0], 1.0, alpha=0.05) is None
+
+
+def test_repeats_for_effect_follows_the_within_and_between_split() -> None:
+    delta = 0.2
+    cases = 25
+    within = 1.0
+    between = 0.0
+    width = NormalDist().inv_cdf(0.975) + NormalDist().inv_cdf(0.8)
+    budget = (delta**2) * cases / width**2
+    expected = math.ceil(2.0 * within**2 / budget - 1e-9)
+    assert (
+        repeats_for_effect(
+            delta, cases=cases, sigma_between=between, sigma_within=within, alpha=0.05
+        )
+        == expected
+    )
+    assert (
+        repeats_for_effect(delta, cases=cases, sigma_between=10.0, sigma_within=within, alpha=0.05)
+        is None
+    )
+
+
+def test_suggested_repeats_asks_for_more_when_the_noise_is_inside_the_case() -> None:
+    baseline = ([0.0, 1.0], [0.0, 1.0])
+    candidate = ([0.2, 1.2], [0.2, 1.2])
+    needed = suggested_repeats(baseline, candidate, 0.2, alpha=0.05)
+    assert needed is not None
+    assert needed > 2
+
+
+def test_suggested_repeats_is_absent_when_repeats_cannot_help() -> None:
+    assert suggested_repeats(([0.0], [0.0]), ([1.0], [1.0]), 1.0, alpha=0.05) is None
+    assert (
+        suggested_repeats(([0.0, 0.0], [0.0, 0.0]), ([0.0, 0.0], [0.0, 0.0]), 0.0, alpha=0.05)
+        is None
+    )
 
 
 def test_suggested_cases_rejects_bad_input() -> None:

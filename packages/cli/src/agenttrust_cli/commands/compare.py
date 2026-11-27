@@ -22,7 +22,13 @@ from agenttrust_core.errors import (
     RunNotFoundError,
     TagNotFoundError,
 )
-from agenttrust_core.experiments import CompareOptions, compare_runs, resolve_run_ref
+from agenttrust_core.experiments import (
+    CompareOptions,
+    compare_runs,
+    diff_case_trajectories,
+    resolve_run_ref,
+)
+from agenttrust_core.experiments.trajectories import CaseTrajectoryDiff, StepView, TrajectoryEdit
 from agenttrust_core.models.domain import Comparison, Experiment, MetricDiff
 from agenttrust_core.models.enums import CaseChange, CaseState
 from agenttrust_core.stats import DEFAULT_CONFIDENCE
@@ -50,6 +56,9 @@ def compare(
         float, typer.Option("--confidence", help=text("compare.confidence"))
     ] = DEFAULT_CONFIDENCE,
     fresh: Annotated[bool, typer.Option("--fresh", help=text("compare.fresh"))] = False,
+    case: Annotated[
+        str | None, typer.Option("--case", help=text("compare.case"), show_default=False)
+    ] = None,
     project: Annotated[
         Path | None, typer.Option("--project", help=text("option.project"), show_default=False)
     ] = None,
@@ -68,6 +77,12 @@ def compare(
         baseline_id = resolve_run_ref(store, baseline)
         candidate_ids = [resolve_run_ref(store, ref) for ref in candidates]
         experiment = compare_runs(store, baseline_id, candidate_ids, options)
+        trajectory = None
+        if case is not None:
+            suite, case_id = _case(experiment, case)
+            trajectory = diff_case_trajectories(
+                store, baseline_id, candidate_ids[0], suite=suite, case_id=case_id
+            )
     except ValidationError:
         raise fail(errors, text("compare.bad_confidence")) from None
     except (
@@ -83,9 +98,13 @@ def compare(
         raise fail(errors, text("error.unreadable", path=path, reason=error.strerror)) from None
 
     if output_format is OutputFormat.JSON:
-        sys.stdout.write(experiment.model_dump_json(indent=2) + "\n")
+        payload = trajectory if trajectory is not None else experiment
+        sys.stdout.write(payload.model_dump_json(indent=2) + "\n")
     else:
-        _print(experiment, make_console(no_color=no_color))
+        console = make_console(no_color=no_color)
+        _print(experiment, console)
+        if trajectory is not None:
+            _print_trajectory(trajectory, console)
     raise typer.Exit(EXIT_OK)
 
 
@@ -108,7 +127,64 @@ def _print(experiment: Experiment, console: Console) -> None:
             for diff in comparison.metrics
             if diff.suggested_cases is not None
         ]
+        repeats = [
+            f"{_name(diff)} {diff.suggested_repeats}"
+            for diff in comparison.metrics
+            if diff.suggested_repeats is not None
+        ]
         console.print(text("compare.suggested", cases=", ".join(suggested) or "none"))
+        console.print(text("compare.repeats", repeats=", ".join(repeats) or "none"))
+
+
+def _case(experiment: Experiment, case: str) -> tuple[str, str]:
+    if "/" in case:
+        suite, case_id = case.split("/", 1)
+        return suite, case_id
+    found = {
+        (item.suite, item.case_id)
+        for comparison in experiment.comparisons
+        for item in comparison.cases
+        if item.case_id == case
+    }
+    if len(found) == 1:
+        return next(iter(found))
+    if not found:
+        raise CompareError(text("compare.case.missing", case_id=case))
+    suites = ", ".join(sorted(suite for suite, _case_id in found))
+    raise CompareError(text("compare.case.ambiguous", case_id=case, suites=suites))
+
+
+def _print_trajectory(diff: CaseTrajectoryDiff, console: Console) -> None:
+    for attempt in diff.attempts:
+        console.print(
+            text(
+                "compare.trajectory",
+                suite=diff.suite,
+                case_id=diff.case_id,
+                attempt=attempt.attempt,
+            )
+        )
+        if not attempt.edits:
+            console.print(text("compare.trajectory.empty"))
+            continue
+        for edit in attempt.edits:
+            console.print(_edit(edit))
+
+
+def _edit(edit: TrajectoryEdit) -> str:
+    mark = {"same": " ", "changed": "~", "only_baseline": "-", "only_candidate": "+"}[edit.change]
+    return text(
+        "compare.trajectory.step",
+        mark=mark,
+        baseline=_step(edit.baseline),
+        candidate=_step(edit.candidate),
+    )
+
+
+def _step(view: StepView | None) -> str:
+    if view is None:
+        return "-"
+    return f"{view.kind} {view.label}"
 
 
 def _changed(comparison: Comparison, change: CaseChange) -> str:

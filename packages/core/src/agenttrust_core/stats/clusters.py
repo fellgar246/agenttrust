@@ -9,6 +9,7 @@ correlation, truncated at 0.
 from __future__ import annotations
 
 import math
+import statistics
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -16,7 +17,13 @@ import numpy as np
 
 from agenttrust_core.stats.intervals import normal_quantile
 
-__all__ = ["effective_sample_size", "intraclass_correlation", "suggested_cases"]
+__all__ = [
+    "effective_sample_size",
+    "intraclass_correlation",
+    "repeats_for_effect",
+    "suggested_cases",
+    "suggested_repeats",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +96,110 @@ def suggested_cases(
     return math.ceil(needed)
 
 
+def repeats_for_effect(
+    delta: float,
+    *,
+    cases: int,
+    sigma_between: float,
+    sigma_within: float,
+    alpha: float,
+    power: float = 0.8,
+) -> int | None:
+    """Repeats per side that let ``cases`` detect ``delta`` at ``power``.
+
+    The variance of one case's mean difference is ``sigma_between**2 + 2 *
+    sigma_within**2 / repeats``. ``sigma_between`` is the spread of the case effect
+    and does not shrink as a case is repeated; ``sigma_within`` is the standard
+    deviation of one trial. Their ratio is the intraclass correlation
+    ``sigma_between**2 / (sigma_between**2 + sigma_within**2)``.
+
+    Returns ``None`` when the between-case spread alone is already larger than the
+    variance these cases can detect: more repeats cannot reach ``power``.
+
+    Raises:
+        ValueError: a parameter is not finite, a standard deviation is negative, or
+            ``alpha`` or ``power`` is outside (0, 1).
+    """
+    effect = _finite_number("delta", delta)
+    if effect == 0.0:
+        return None
+    count = _count("cases", cases)
+    if count < 1:
+        return None
+    between = _finite_number("sigma_between", sigma_between)
+    within = _finite_number("sigma_within", sigma_within)
+    if between < 0.0 or within < 0.0:
+        raise ValueError("standard deviations must be non-negative")
+    alpha = _open_unit("alpha", alpha)
+    power = _open_unit("power", power)
+    z_value = normal_quantile(1.0 - alpha / 2.0) + normal_quantile(power)
+    budget = (effect**2) * count / z_value**2
+    floor = between**2
+    if floor > budget:
+        return None
+    if within == 0.0 or budget == floor:
+        return 1
+    needed = 2.0 * within**2 / (budget - floor)
+    if not math.isfinite(needed):
+        return None
+    return max(1, math.ceil(needed - 1e-9))
+
+
+def suggested_repeats(
+    baseline: Sequence[Sequence[float]],
+    candidate: Sequence[Sequence[float]],
+    delta: float,
+    *,
+    alpha: float,
+    power: float = 0.8,
+) -> int | None:
+    """Repeats per case that would detect ``delta`` with the cases already run.
+
+    The within-trial deviation is pooled from cases that were repeated, and the
+    between-case deviation is what remains in the case-mean differences. Returns
+    ``None`` when that split cannot be seen, when more repeats cannot close the gap,
+    or when every case already has at least that many trials. ``delta`` is the
+    smallest effect to detect; the comparison passes the effect it observed.
+
+    Raises:
+        ValueError: a trial value or ``delta`` is not finite, or ``alpha`` or
+            ``power`` is outside (0, 1).
+    """
+    if len(baseline) != len(candidate):
+        raise ValueError("baseline and candidate must list the same cases")
+    within_variance, degrees = _pooled_within((*baseline, *candidate))
+    if degrees == 0:
+        return None
+    differences: list[float] = []
+    noises: list[float] = []
+    repeats: list[int] = []
+    for left, right in zip(baseline, candidate, strict=True):
+        left_values = _trial_values(left)
+        right_values = _trial_values(right)
+        if not left_values or not right_values:
+            raise ValueError("a case has no trials")
+        differences.append(
+            sum(right_values) / len(right_values) - sum(left_values) / len(left_values)
+        )
+        noises.append(within_variance * (1.0 / len(left_values) + 1.0 / len(right_values)))
+        repeats.append(min(len(left_values), len(right_values)))
+    if len(differences) < 2:
+        return None
+    observed = statistics.variance(differences)
+    between_variance = max(0.0, observed - statistics.fmean(noises))
+    needed = repeats_for_effect(
+        delta,
+        cases=len(differences),
+        sigma_between=math.sqrt(between_variance),
+        sigma_within=math.sqrt(within_variance),
+        alpha=alpha,
+        power=power,
+    )
+    if needed is None or needed <= min(repeats):
+        return None
+    return needed
+
+
 def _anova(values_per_case: Sequence[Sequence[float]]) -> _Anova:
     groups = _groups(values_per_case)
     n_cases = len(groups)
@@ -139,6 +250,42 @@ def _finite_values(differences: Sequence[float]) -> np.ndarray:
     if values.size and not np.all(np.isfinite(values)):
         raise ValueError("differences must be finite")
     return values
+
+
+def _pooled_within(groups: Sequence[Sequence[float]]) -> tuple[float, int]:
+    weighted = 0.0
+    degrees = 0
+    for group in groups:
+        values = _trial_values(group)
+        if len(values) < 2:
+            continue
+        weighted += statistics.variance(values) * (len(values) - 1)
+        degrees += len(values) - 1
+    if degrees == 0:
+        return 0.0, 0
+    return weighted / degrees, degrees
+
+
+def _trial_values(group: Sequence[float]) -> tuple[float, ...]:
+    values = tuple(float(value) for value in group)
+    if any(not math.isfinite(value) for value in values):
+        raise ValueError("trial values must be finite")
+    return values
+
+
+def _finite_number(name: str, value: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise ValueError(f"{name} must be finite")
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f"{name} must be finite")
+    return number
+
+
+def _count(name: str, value: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{name} must be a positive integer")
+    return value
 
 
 def _open_unit(name: str, value: float) -> float:

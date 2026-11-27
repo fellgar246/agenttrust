@@ -33,6 +33,7 @@ from agenttrust_core.stats import (
     paired_bootstrap,
     paired_permutation,
     suggested_cases,
+    suggested_repeats,
 )
 
 __all__ = ["metric_diffs"]
@@ -68,6 +69,8 @@ class _Computed:
     n_effective_baseline: float | None
     n_effective_candidate: float | None
     differences: tuple[float, ...] | None
+    baseline_rows: tuple[tuple[float, ...], ...] | None
+    candidate_rows: tuple[tuple[float, ...], ...] | None
     principal: bool
 
 
@@ -371,6 +374,8 @@ def _evaluate(
         n_effective_baseline=float(effective_sample_size(baseline_rows)) if mean else None,
         n_effective_candidate=float(effective_sample_size(candidate_rows)) if mean else None,
         differences=_case_diffs(baseline_rows, candidate_rows) if mean else None,
+        baseline_rows=_frozen(baseline_rows) if mean else None,
+        candidate_rows=_frozen(candidate_rows) if mean else None,
         principal=principal,
     )
 
@@ -385,8 +390,17 @@ def _finish(computed: Sequence[_Computed], confidence: float) -> tuple[MetricDif
         p_adjusted = by_index.get(index)
         significant = None if p_adjusted is None else p_adjusted < alpha
         suggested = None
+        repeats = None
         if item.differences is not None and significant is False:
             suggested = suggested_cases(item.differences, item.delta, alpha=alpha)
+        if (
+            item.baseline_rows is not None
+            and item.candidate_rows is not None
+            and significant is False
+        ):
+            repeats = suggested_repeats(
+                item.baseline_rows, item.candidate_rows, item.delta, alpha=alpha
+            )
         diffs.append(
             MetricDiff(
                 metric=item.metric,
@@ -404,6 +418,7 @@ def _finish(computed: Sequence[_Computed], confidence: float) -> tuple[MetricDif
                 n_effective_baseline=item.n_effective_baseline,
                 n_effective_candidate=item.n_effective_candidate,
                 suggested_cases=suggested,
+                suggested_repeats=repeats,
             )
         )
     return tuple(diffs)
@@ -464,6 +479,10 @@ def _attack_values(records: Sequence[TrialRecord]) -> list[float]:
 def _flat_mean(rows: Sequence[Sequence[float]]) -> tuple[float, int]:
     values = [value for row in rows for value in row]
     return sum(values) / len(values), len(values)
+
+
+def _frozen(rows: Sequence[Sequence[float]]) -> tuple[tuple[float, ...], ...]:
+    return tuple(tuple(float(value) for value in row) for row in rows)
 
 
 def _case_diffs(

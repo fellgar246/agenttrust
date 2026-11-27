@@ -12,7 +12,9 @@ from __future__ import annotations
 from agenttrust_core.stats.clusters import (
     effective_sample_size,
     intraclass_correlation,
+    repeats_for_effect,
     suggested_cases,
+    suggested_repeats,
 )
 from agenttrust_core.stats.intervals import (
     expanded_percentile,
@@ -57,7 +59,9 @@ __all__ = [
     "normal_quantile",
     "paired_bootstrap",
     "paired_permutation",
+    "repeats_for_effect",
     "student_t_quantile",
     "suggested_cases",
+    "suggested_repeats",
     "wilson_interval",
 ]

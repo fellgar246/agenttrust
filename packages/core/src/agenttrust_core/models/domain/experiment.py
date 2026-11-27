@@ -88,6 +88,9 @@ class MetricDiff(ATModel):
     n_effective_candidate: FiniteFloat | None = None
     suggested_cases: NonNegativeInt | None = None
     """Paired cases that would detect this delta at power 0.8. Empty when it is already detected."""
+    suggested_repeats: NonNegativeInt | None = None
+    """Repeats per case that would detect this delta at power 0.8 with the current cases.
+    Empty when more repeats cannot close the gap, or when it is already detected."""
 
     @model_validator(mode="after")
     def _interval_contains_the_difference(self) -> Self:
