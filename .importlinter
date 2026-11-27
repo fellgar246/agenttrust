@@ -62,3 +62,13 @@ source_modules =
 forbidden_modules =
     agenttrust_sandbox
     agenttrust_cli
+
+# numpy is loaded by agenttrust_core.stats. The runner process must not import it:
+# the runner image installs the core, and this keeps numpy off the startup path.
+[importlinter:contract:runner-does-not-import-stats]
+name = the agent runner does not import agenttrust_core.stats
+type = forbidden
+source_modules =
+    agenttrust.runner
+forbidden_modules =
+    agenttrust_core.stats

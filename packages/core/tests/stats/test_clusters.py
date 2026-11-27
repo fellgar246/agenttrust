@@ -1,0 +1,96 @@
+"""Effective sample size at the ICC extremes, and the suggested-case formula."""
+
+from __future__ import annotations
+
+import math
+import statistics
+from statistics import NormalDist
+
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+from agenttrust_core.stats import effective_sample_size, intraclass_correlation, suggested_cases
+
+
+def test_zero_icc_counts_every_trial() -> None:
+    values = [[0.0, 1.0], [1.0, 0.0], [0.5, 0.5]]
+    assert intraclass_correlation(values) == 0.0
+    assert effective_sample_size(values) == 6.0
+
+
+def test_perfect_icc_counts_cases() -> None:
+    balanced = [[1.0, 1.0], [2.0, 2.0], [3.0, 3.0]]
+    unbalanced = [[1.0, 1.0], [2.0, 2.0, 2.0]]
+    assert intraclass_correlation(balanced) == 1.0
+    assert effective_sample_size(balanced) == 3.0
+    assert effective_sample_size(unbalanced) == 2.0
+
+
+def test_no_variation_and_a_single_case_do_not_shrink_the_sample() -> None:
+    assert effective_sample_size([[1.0, 1.0], [1.0, 1.0]]) == 4.0
+    assert effective_sample_size([[1.0, 2.0, 3.0]]) == 3.0
+    assert effective_sample_size([[1.0], [2.0], [3.0]]) == 3.0
+
+
+def test_icc_matches_one_way_anova() -> None:
+    groups = ([1.0, 2.0, 3.0], [2.0, 2.0, 2.0], [3.0, 4.0, 5.0], [0.0, 2.0])
+    counts = [len(group) for group in groups]
+    n_cases = len(groups)
+    n_trials = sum(counts)
+    flat = [value for group in groups for value in group]
+    grand = statistics.fmean(flat)
+    means = [statistics.fmean(group) for group in groups]
+    between = sum(count * (mean - grand) ** 2 for count, mean in zip(counts, means, strict=True))
+    within = sum(
+        (value - mean) ** 2 for group, mean in zip(groups, means, strict=True) for value in group
+    )
+    mean_between = between / (n_cases - 1)
+    mean_within = within / (n_trials - n_cases)
+    group_size = (n_trials - sum(count * count for count in counts) / n_trials) / (n_cases - 1)
+    raw = (mean_between - mean_within) / (mean_between + (group_size - 1.0) * mean_within)
+    icc = min(1.0, max(0.0, raw))
+    mean_trials = n_trials / n_cases
+    assert intraclass_correlation(groups) == pytest.approx(icc)
+    assert effective_sample_size(groups) == pytest.approx(
+        n_trials / (1.0 + (mean_trials - 1.0) * icc)
+    )
+
+
+def test_suggested_cases_follows_the_power_formula() -> None:
+    differences = [0.0, 1.0, 2.0, 3.0]
+    delta = 0.5
+    deviation = statistics.stdev(differences)
+    width = NormalDist().inv_cdf(0.975) + NormalDist().inv_cdf(0.8)
+    expected = math.ceil((width * deviation / delta) ** 2)
+    assert suggested_cases(differences, delta, alpha=0.05) == expected
+    assert suggested_cases(differences, -delta, alpha=0.05) == expected
+
+
+def test_suggested_cases_is_absent_without_spread() -> None:
+    assert suggested_cases([1.0, 1.0, 1.0], 1.0, alpha=0.05) is None
+    assert suggested_cases([0.0, 1.0], 0.0, alpha=0.05) is None
+    assert suggested_cases([1.0], 1.0, alpha=0.05) is None
+
+
+def test_suggested_cases_rejects_bad_input() -> None:
+    with pytest.raises(ValueError, match="finite"):
+        suggested_cases([0.0, math.nan], 1.0, alpha=0.05)
+    with pytest.raises(ValueError, match="between 0 and 1"):
+        suggested_cases([0.0, 1.0], 1.0, alpha=0.0)
+
+
+trials = st.lists(
+    st.floats(min_value=-20, max_value=20, allow_nan=False, allow_infinity=False),
+    min_size=1,
+    max_size=5,
+)
+
+
+@settings(max_examples=40, deadline=None)
+@given(st.lists(trials, min_size=1, max_size=8))
+def test_effective_sample_size_lies_between_cases_and_trials(groups: list[list[float]]) -> None:
+    n_eff = effective_sample_size(groups)
+    n_cases = len(groups)
+    n_trials = sum(len(group) for group in groups)
+    assert n_cases - 1e-9 <= n_eff <= n_trials + 1e-9
