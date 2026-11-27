@@ -1,4 +1,4 @@
-"""The M1 context: call, tool, history and env, plus trace and output for expr."""
+"""The policy context: call, tool, history and env, plus trace and output for expr."""
 
 from __future__ import annotations
 

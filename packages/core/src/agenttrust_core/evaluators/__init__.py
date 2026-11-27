@@ -21,6 +21,7 @@ from agenttrust_core.evaluators.base import (
     Verdict,
     evaluator_id,
 )
+from agenttrust_core.evaluators.expression import Expression
 from agenttrust_core.evaluators.pending import NotEvaluated
 from agenttrust_core.evaluators.trajectory import TRAJECTORY_EVALUATORS
 from agenttrust_core.harness.ports import EvalContext, EvalOutcome, FailedExpectation
@@ -37,6 +38,7 @@ __all__ = [
     "CaseEvaluator",
     "EvaluatorKind",
     "ExpectationEvaluator",
+    "Expression",
     "FindingDraft",
     "NotEvaluated",
     "TrialView",
@@ -48,7 +50,7 @@ __all__ = [
 DEFAULT_EVALUATORS: Final[tuple[ExpectationEvaluator, ...]] = (
     *TRAJECTORY_EVALUATORS,
     NotEvaluated("llm_judge", EvaluatorKind.JUDGE),
-    NotEvaluated("expr", EvaluatorKind.TRAJECTORY),
+    Expression(),
 )
 """The built-in evaluators, one per expectation type."""
 
