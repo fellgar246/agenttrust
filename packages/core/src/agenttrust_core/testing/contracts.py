@@ -21,6 +21,8 @@ contract documents the fixtures it needs:
   ``CONTRACT_SECRET_VALUE`` and nothing named ``CONTRACT_MISSING_SECRET``.
 - ``TraceSourceContract``: ``trace_source``, serving exactly the traces of
   ``CONTRACT_OTLP_DOCUMENTS``.
+- ``ResultStoreContract``: ``result_store``, an empty result store. It covers run
+  tags and experiments.
 """
 
 from __future__ import annotations
@@ -35,12 +37,29 @@ import pytest
 from pydantic import JsonValue
 
 from agenttrust_core.errors import (
+    ExperimentAlreadyExistsError,
+    ExperimentNotFoundError,
     InvalidObjectKeyError,
     LeaseExpiredError,
     ObjectExistsError,
     ObjectNotFoundError,
+    RunNotFoundError,
     SecretNotFoundError,
+    TagNotFoundError,
 )
+from agenttrust_core.models.domain import (
+    AgentVersion,
+    Alignment,
+    Comparison,
+    Experiment,
+    ModelRef,
+    Run,
+    RunEnv,
+    RunManifest,
+    StatMethod,
+)
+from agenttrust_core.models.enums import RunStatus, RunTrigger, SandboxProfile
+from agenttrust_core.models.ids import new_id
 from agenttrust_core.providers.base import (
     MAX_OBJECT_KEY_LENGTH,
     MAX_OBJECT_KEY_SEGMENT_LENGTH,
@@ -49,6 +68,7 @@ from agenttrust_core.providers.base import (
     SecretStore,
     TraceSource,
 )
+from agenttrust_core.store.base import ResultStore
 
 __all__ = [
     "CONTRACT_MISSING_SECRET",
@@ -59,6 +79,7 @@ __all__ = [
     "INVALID_OBJECT_KEYS",
     "JobQueueContract",
     "ObjectStoreContract",
+    "ResultStoreContract",
     "SecretStoreContract",
     "TraceSourceContract",
 ]
@@ -491,3 +512,124 @@ class TraceSourceContract:
         assert later.isdisjoint(earlier)
         assert later | earlier == set(CONTRACT_TRACE_IDS)
         assert list(trace_source.iter_traces(since=pivot, until=pivot)) == []
+
+
+# --------------------------------------------------------------------------- result store
+
+_CONTRACT_STARTED = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+
+
+def _contract_run() -> RunManifest:
+    agent = AgentVersion(
+        id="agv_" + "c" * 16,
+        agent_id="contract-agent",
+        config_hash="sha256:" + "c" * 64,
+        model=ModelRef(provider="contract", name="contract-model"),
+        created_at=_CONTRACT_STARTED,
+    )
+    run = Run(
+        id=new_id("run"),
+        project="contract",
+        agent_version_id=agent.id,
+        sandbox_profile=SandboxProfile.STANDARD,
+        seed=1,
+        status=RunStatus.COMPLETED,
+        trigger=RunTrigger.LOCAL,
+        started_at=_CONTRACT_STARTED,
+        env=RunEnv(core_version="0.0.0", python="3.12.0", platform="contract"),
+    )
+    return RunManifest(run=run, agent_version=agent)
+
+
+def _contract_experiment() -> Experiment:
+    baseline, candidate = new_id("run"), new_id("run")
+    return Experiment(
+        id=new_id("exp"),
+        created_at=_CONTRACT_STARTED,
+        run_ids=(baseline, candidate),
+        baseline_run_id=baseline,
+        baseline_mode="stored",
+        confidence=0.95,
+        method=StatMethod(resamples=1, permutations=1, seed=1),
+        comparisons=(
+            Comparison(
+                candidate_run_id=candidate,
+                seed=1,
+                alignment=Alignment(paired_cases=(), baseline_only=(), candidate_only=()),
+            ),
+        ),
+    )
+
+
+class ResultStoreContract:
+    """Run tags and experiments, as every ``ResultStore`` implementation keeps them."""
+
+    @pytest.fixture
+    def result_store(self) -> ResultStore:
+        """Return an empty result store; implementations override this fixture."""
+        raise NotImplementedError("override the 'result_store' fixture to return an empty store")
+
+    def _stored_run(self, result_store: ResultStore) -> str:
+        manifest = _contract_run()
+        result_store.create_run(manifest)
+        return manifest.run.id
+
+    # ------------------------------------------------------------------ tags
+
+    def test_a_tag_resolves_to_its_run_and_moving_it_replaces_the_run(
+        self, result_store: ResultStore
+    ) -> None:
+        first, second = self._stored_run(result_store), self._stored_run(result_store)
+        result_store.set_tag("prod-current", first)
+        assert result_store.resolve_tag("prod-current") == first
+        result_store.set_tag("prod-current", second)
+        assert result_store.resolve_tag("prod-current") == second
+
+    def test_tags_are_listed_by_name(self, result_store: ResultStore) -> None:
+        run_id = self._stored_run(result_store)
+        assert result_store.list_tags() == []
+        for name in ("staging", "prod-current", "canary"):
+            result_store.set_tag(name, run_id)
+        assert result_store.list_tags() == [
+            ("canary", run_id),
+            ("prod-current", run_id),
+            ("staging", run_id),
+        ]
+
+    def test_a_missing_tag_and_a_missing_run_are_errors(self, result_store: ResultStore) -> None:
+        with pytest.raises(TagNotFoundError):
+            result_store.resolve_tag("prod-current")
+        with pytest.raises(RunNotFoundError):
+            result_store.set_tag("prod-current", new_id("run"))
+        with pytest.raises(TagNotFoundError):
+            result_store.resolve_tag("prod-current")
+
+    # ------------------------------------------------------------------ experiments
+
+    def test_an_experiment_reads_back_unchanged(self, result_store: ResultStore) -> None:
+        experiment = _contract_experiment()
+        result_store.write_experiment(experiment)
+        assert result_store.get_experiment(experiment.id) == experiment
+
+    def test_an_experiment_is_written_once(self, result_store: ResultStore) -> None:
+        experiment = _contract_experiment()
+        result_store.write_experiment(experiment)
+        changed = experiment.model_copy(update={"confidence": 0.9})
+        with pytest.raises(ExperimentAlreadyExistsError):
+            result_store.write_experiment(changed)
+        assert result_store.get_experiment(experiment.id) == experiment
+
+    def test_a_missing_experiment_is_an_error(self, result_store: ResultStore) -> None:
+        with pytest.raises(ExperimentNotFoundError):
+            result_store.get_experiment(new_id("exp"))
+
+    def test_experiments_are_listed_newest_first_up_to_the_limit(
+        self, result_store: ResultStore
+    ) -> None:
+        assert result_store.list_experiments() == []
+        stored = [_contract_experiment() for _ in range(3)]
+        for experiment in stored:
+            result_store.write_experiment(experiment)
+        newest_first = [experiment.id for experiment in reversed(stored)]
+        assert [item.id for item in result_store.list_experiments()] == newest_first
+        assert [item.id for item in result_store.list_experiments(limit=2)] == newest_first[:2]

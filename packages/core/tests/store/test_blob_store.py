@@ -42,12 +42,20 @@ from agenttrust_core.models.ids import new_id
 from agenttrust_core.store import (
     CORRUPT,
     BlobResultStore,
+    ResultStore,
     RunFilter,
     RunUpdate,
     config_snapshot,
     open_local_store,
     write_config_snapshot,
 )
+from agenttrust_core.testing.contracts import ResultStoreContract
+
+
+class TestBlobResultStoreContract(ResultStoreContract):
+    @pytest.fixture
+    def result_store(self, tmp_path: Path) -> ResultStore:
+        return open_local_store(tmp_path, environ={})
 
 
 @pytest.fixture
