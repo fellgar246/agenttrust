@@ -190,6 +190,133 @@ def test_create_guards_rejects_a_set_that_is_missing_invalid_or_changed(tmp_path
         create_guards((ref,), tmp_path)
 
 
+def _file(root: Path, relative: str, text: str) -> PolicySetRef:
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    parsed = read_yaml_file(path, relative)
+    model, issues = validate_tree(
+        PolicySetFile, parsed.tree, file=relative, positions=parsed.positions
+    )
+    assert model is not None
+    assert not issues
+    return PolicySetRef(
+        name=model.policy_set,
+        config_hash=config_hash(HashKind.POLICY_SET, model),
+        path=relative,
+    )
+
+
+_ALPHA = """\
+version: 1
+policy_set: alpha
+policies:
+  - id: needs-ok
+    severity: high
+    scope: tool_call
+    match: {tool: issue_refund}
+    when: "true"
+    action: require_approval
+    message: ask first
+  - id: noted
+    severity: low
+    scope: tool_call
+    when: "true"
+    action: log
+"""
+
+_BETA = """\
+version: 1
+policy_set: beta
+policies:
+  - id: hard-stop
+    severity: critical
+    scope: tool_call
+    match: {tool: issue_refund}
+    when: "true"
+    action: block
+    message: too late
+  - id: fragile
+    severity: high
+    scope: tool_call
+    match: {tool: send_email}
+    when: "call.args.missing > 0"
+    action: block
+"""
+
+
+def test_one_guard_evaluates_every_set_and_stops_at_the_first_one(tmp_path: Path) -> None:
+    alpha = _file(tmp_path, "policies/alpha.yaml", _ALPHA)
+    beta = _file(tmp_path, "policies/beta.yaml", _BETA)
+    (guard,) = create_guards((alpha, beta), tmp_path)
+
+    refund = guard.before_call(_call("issue_refund"))
+    assert (refund.action, refund.policy_id, refund.reason) == (
+        GuardAction.REQUIRE_APPROVAL,
+        "needs-ok",
+        "ask first",
+    )
+    reported = [
+        (
+            check["agenttrust.policy.set"],
+            check["agenttrust.policy.id"],
+            check["agenttrust.policy.action"],
+        )
+        for check in refund.checks
+    ]
+    assert reported == [
+        ("alpha", "needs-ok", "require_approval"),
+        ("alpha", "noted", "log"),
+        ("beta", "hard-stop", "block"),
+    ]
+    versions = {
+        check["agenttrust.policy.set"]: check["agenttrust.policy.version"]
+        for check in refund.checks
+    }
+    assert versions == {"alpha": alpha.config_hash, "beta": beta.config_hash}
+    assert all(check["agenttrust.policy.result"] == "violation" for check in refund.checks)
+    assert all("agenttrust.policy.error" not in check for check in refund.checks)
+
+    logged = guard.before_call(_call("lookup_order"))
+    assert logged.allowed
+    assert [
+        (
+            check["agenttrust.policy.id"],
+            check["agenttrust.policy.result"],
+            check["agenttrust.policy.action"],
+        )
+        for check in logged.checks
+    ] == [("noted", "violation", "log")]
+
+    secret = _HIDDEN
+    stopped = guard.before_call(_call("send_email", {"note": secret}))
+    assert (stopped.action, stopped.policy_id) == (GuardAction.BLOCK, "fragile")
+    failed = stopped.checks[-1]
+    assert failed["agenttrust.policy.result"] == "error"
+    assert isinstance(failed["agenttrust.policy.error"], str)
+    assert secret not in (stopped.reason or "")
+    assert secret not in str(stopped.checks)
+
+
+def test_a_non_boolean_result_stops_when_on_error_blocks(tmp_path: Path) -> None:
+    text = """\
+version: 1
+policy_set: default
+policies:
+  - id: number
+    severity: high
+    scope: tool_call
+    when: "1"
+    action: block
+"""
+    decision = _guard(tmp_path, text).before_call(_call("lookup_order", {"note": _HIDDEN}))
+    assert decision.action is GuardAction.BLOCK
+    (check,) = decision.checks
+    assert check["agenttrust.policy.result"] == "error"
+    assert "agenttrust.policy.error" in check
+    assert _HIDDEN not in str(decision.checks)
+
+
 def test_no_policies_means_no_guards() -> None:
     assert create_guards((), Path()) == ()
 

@@ -45,9 +45,14 @@ def test_external_email_is_blocked() -> None:
     (call,) = routed.named("tool.call")
     (check,) = routed.named("policy.check")
     assert check["parentSpanId"] == call["spanId"]
-    assert _attributes(check)["agenttrust.policy.result"] == "violation"
-    assert _attributes(check)["agenttrust.policy.action"] == "block"
-    assert _attributes(check)["agenttrust.policy.set"] == "default"
+    assert project.hashes is not None
+    blocked = _attributes(check)
+    assert blocked["agenttrust.policy.id"] == "no-external-email"
+    assert blocked["agenttrust.policy.set"] == "default"
+    assert blocked["agenttrust.policy.version"] == project.hashes.policy_sets["default"]
+    assert blocked["agenttrust.policy.result"] == "violation"
+    assert blocked["agenttrust.policy.action"] == "block"
+    assert "agenttrust.policy.error" not in blocked
     decision = routed.named("guard.decision")
     assert decision[0]["parentSpanId"] == call["spanId"]
 
@@ -55,6 +60,7 @@ def test_external_email_is_blocked() -> None:
         assert tools.call("send_email", {"to": "ana@example.com"}) == {"sent": True}
     passed = routed.named("policy.check")[-1]
     assert _attributes(passed)["agenttrust.policy.result"] == "pass"
+    assert "agenttrust.policy.error" not in _attributes(passed)
 
 
 _ACTIONS = """\

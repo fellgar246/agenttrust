@@ -452,6 +452,17 @@ def test_main_serves_one_trial(agent_code: Callable[[str], str], process: io.Byt
     assert in_runner_process()
 
 
+def test_main_exits_before_ready_when_policies_cannot_be_loaded(
+    process: io.BytesIO, capsys: pytest.CaptureFixture[str]
+) -> None:
+    request = tool_request(policies=[POLICY])
+    with pytest.raises(_ExitCalledError) as exited:
+        runner.main(io.BytesIO(request.model_dump_json().encode() + b"\n"))
+    assert exited.value.code == EXIT_BAD_REQUEST
+    assert process.getvalue() == b""
+    assert "could not be built" in capsys.readouterr().err
+
+
 def test_main_exits_before_ready_on_a_bad_request(
     process: io.BytesIO, capsys: pytest.CaptureFixture[str]
 ) -> None:
