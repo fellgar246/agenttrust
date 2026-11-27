@@ -9,6 +9,7 @@ from agenttrust_core.models.base import ATModel, Sha256Digest, UtcDatetime
 from agenttrust_core.models.domain import (
     CostSummary,
     Experiment,
+    GateDecision,
     MetricValue,
     RunManifest,
     TrialCounts,
@@ -106,7 +107,7 @@ class RunSummary(ATModel):
 
 @runtime_checkable
 class ResultStore(Protocol):
-    """Persistent record of runs, trials, traces, artifacts and experiments.
+    """Persistent record of runs, trials, traces, artifacts, experiments and gate decisions.
 
     Each run has a single writer (the process that executes it). Records are
     immutable except the run manifest, which ``update_run`` rewrites atomically.
@@ -202,5 +203,22 @@ class ResultStore(Protocol):
         """Stored experiments, newest first, at most ``limit`` of them.
 
         A corrupt experiment is skipped.
+        """
+        ...
+
+    # ------------------------------------------------------------------ gate decisions
+
+    def write_gate_decision(self, decision: GateDecision) -> None:
+        """Store a gate decision once; ``GateDecisionAlreadyExistsError`` if the id is taken."""
+        ...
+
+    def get_gate_decision(self, decision_id: str) -> GateDecision:
+        """``GateDecisionNotFoundError`` if missing, ``CorruptRecordError`` if unreadable."""
+        ...
+
+    def list_gate_decisions(self, limit: int = 50) -> list[GateDecision]:
+        """Stored gate decisions, newest first, at most ``limit`` of them.
+
+        A corrupt decision is skipped.
         """
         ...

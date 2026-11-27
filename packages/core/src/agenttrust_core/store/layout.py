@@ -6,6 +6,7 @@
     ├── LAYOUT                        "1"
     ├── .gitignore                    "*"
     ├── experiments/<exp_id>.json     Experiment, written once
+    ├── gate-decisions/<gdc_id>.json  GateDecision, written once
     ├── tags/<name>                   the run id the tag points at
     ├── runs/<run_id>/
     │   ├── manifest.json             RunManifest, rewritten atomically
@@ -37,6 +38,7 @@ from agenttrust_core.providers.base import validate_object_key
 __all__ = [
     "ARTIFACT_SECTIONS",
     "EXPERIMENTS_PREFIX",
+    "GATE_DECISIONS_PREFIX",
     "GITIGNORE_FILE",
     "HOME_ENV",
     "LAYOUT_FILE",
@@ -49,6 +51,8 @@ __all__ = [
     "artifact_key",
     "experiment_id_from_key",
     "experiment_key",
+    "gate_decision_id_from_key",
+    "gate_decision_key",
     "manifest_key",
     "run_id_from_manifest_key",
     "run_prefix",
@@ -69,6 +73,7 @@ HOME_ENV: Final = "AGENTTRUST_HOME"
 TEMP_DIR: Final = "tmp"
 RUNS_PREFIX: Final = "runs/"
 EXPERIMENTS_PREFIX: Final = "experiments/"
+GATE_DECISIONS_PREFIX: Final = "gate-decisions/"
 TAGS_PREFIX: Final = "tags/"
 _TAG_NAME: Final = re.compile(r"[a-z0-9][a-z0-9._-]*\Z")
 MANIFEST_NAME: Final = "manifest.json"
@@ -151,6 +156,27 @@ def tag_key(tag: str) -> str:
             "lowercase letters, digits, dots, underscores and hyphens"
         )
     return f"{TAGS_PREFIX}{tag}"
+
+
+def _gate_decision_id(decision_id: str) -> str:
+    if not is_valid_id(decision_id, "gdc"):
+        raise InvalidObjectKeyError(f"{decision_id[:60]!r} is not a gate decision id")
+    return decision_id
+
+
+def gate_decision_key(decision_id: str) -> str:
+    return f"{GATE_DECISIONS_PREFIX}{_gate_decision_id(decision_id)}.json"
+
+
+def gate_decision_id_from_key(key: str) -> str | None:
+    """The decision id if ``key`` is a gate decision record, else ``None``."""
+    prefix = GATE_DECISIONS_PREFIX
+    if key.count("/") != 1 or not key.startswith(prefix) or not key.endswith(".json"):
+        return None
+    decision_id = key[len(prefix) : -len(".json")]
+    if is_valid_id(decision_id, "gdc"):
+        return decision_id
+    return None
 
 
 def experiment_id_from_key(key: str) -> str | None:

@@ -1,0 +1,249 @@
+{
+  "$defs": {
+    "ConditionOutcome": {
+      "description": "Result of a single gate condition.",
+      "enum": [
+        "pass",
+        "fail",
+        "warn",
+        "inconclusive",
+        "skipped"
+      ],
+      "title": "ConditionOutcome",
+      "type": "string"
+    },
+    "ConditionResult": {
+      "additionalProperties": false,
+      "properties": {
+        "ci_high": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ci High"
+        },
+        "ci_low": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ci Low"
+        },
+        "evidence_refs": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence Refs",
+          "type": "array"
+        },
+        "expected": {
+          "title": "Expected",
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "n": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "N"
+        },
+        "observed": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Observed"
+        },
+        "outcome": {
+          "$ref": "#/$defs/ConditionOutcome"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        }
+      },
+      "required": [
+        "id",
+        "expected",
+        "outcome"
+      ],
+      "title": "ConditionResult",
+      "type": "object"
+    },
+    "GateResult": {
+      "description": "Overall gate verdict. Uppercase on purpose: it is what users see in CI.",
+      "enum": [
+        "PASS",
+        "FAIL",
+        "WARN",
+        "INCONCLUSIVE"
+      ],
+      "title": "GateResult",
+      "type": "string"
+    }
+  },
+  "$id": "domain/gate-decision.v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "gate-decisions/<gdc_id>.json: the verdict of one gate on one stored run.",
+  "properties": {
+    "baseline_run_id": {
+      "anyOf": [
+        {
+          "pattern": "^run_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Baseline Run Id"
+    },
+    "blocked": {
+      "description": "Whether CI should stop. Independent of `result`: a failure can be a warning.",
+      "title": "Blocked",
+      "type": "boolean"
+    },
+    "conditions": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ConditionResult"
+      },
+      "title": "Conditions",
+      "type": "array"
+    },
+    "confidence": {
+      "exclusiveMaximum": 1,
+      "exclusiveMinimum": 0,
+      "title": "Confidence",
+      "type": "number"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "decision_mode": {
+      "enum": [
+        "interval",
+        "point"
+      ],
+      "title": "Decision Mode",
+      "type": "string"
+    },
+    "experiment_id": {
+      "anyOf": [
+        {
+          "pattern": "^exp_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Comparison used by `compare: baseline` conditions. Empty when there are none.",
+      "title": "Experiment Id"
+    },
+    "gate_id": {
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+      "title": "Gate Id",
+      "type": "string"
+    },
+    "gate_version": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "title": "Gate Version",
+      "type": "string"
+    },
+    "id": {
+      "pattern": "^gdc_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "title": "Id",
+      "type": "string"
+    },
+    "inputs_digest": {
+      "description": "Digest of the run, baseline, experiment and config hashes that decided this.",
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "title": "Inputs Digest",
+      "type": "string"
+    },
+    "result": {
+      "$ref": "#/$defs/GateResult"
+    },
+    "run_id": {
+      "pattern": "^run_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "title": "Run Id",
+      "type": "string"
+    },
+    "signature": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Empty until the decision is signed.",
+      "title": "Signature"
+    },
+    "warnings": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Warnings",
+      "type": "array"
+    }
+  },
+  "required": [
+    "id",
+    "gate_id",
+    "gate_version",
+    "run_id",
+    "result",
+    "blocked",
+    "decision_mode",
+    "confidence",
+    "inputs_digest",
+    "created_at"
+  ],
+  "title": "AgentTrust gate decision",
+  "type": "object"
+}

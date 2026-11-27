@@ -15,6 +15,8 @@ from agenttrust_core.errors import (
     CorruptRecordError,
     ExperimentAlreadyExistsError,
     ExperimentNotFoundError,
+    GateDecisionAlreadyExistsError,
+    GateDecisionNotFoundError,
     InvalidObjectKeyError,
     LayoutVersionError,
     ObjectExistsError,
@@ -26,7 +28,7 @@ from agenttrust_core.errors import (
 )
 from agenttrust_core.logging import get_logger
 from agenttrust_core.models.base import ATModel
-from agenttrust_core.models.domain import Experiment, Run, RunManifest, TrialRecord
+from agenttrust_core.models.domain import Experiment, GateDecision, Run, RunManifest, TrialRecord
 from agenttrust_core.models.ids import is_valid_id
 from agenttrust_core.providers.base import ObjectStore
 from agenttrust_core.providers.local.object_store import LocalFSObjectStore
@@ -312,6 +314,45 @@ class BlobResultStore:
                 continue
             except CorruptRecordError as error:
                 _log.warning("skipping experiment %s: %s", experiment_id, error)
+        return found
+
+    # ------------------------------------------------------------------ gate decisions
+
+    def write_gate_decision(self, decision: GateDecision) -> None:
+        key = layout.gate_decision_key(decision.id)
+        try:
+            self._objects.put(key, _encode(decision), content_type=_JSON, if_absent=True)
+        except ObjectExistsError:
+            raise GateDecisionAlreadyExistsError(
+                f"gate decision {decision.id!r} already exists"
+            ) from None
+
+    def get_gate_decision(self, decision_id: str) -> GateDecision:
+        key = layout.gate_decision_key(decision_id)
+        try:
+            data = self._objects.get(key)
+        except ObjectNotFoundError:
+            raise GateDecisionNotFoundError(
+                f"no gate decision {decision_id!r} in the result store"
+            ) from None
+        return _decode(GateDecision, data, key)
+
+    def list_gate_decisions(self, limit: int = 50) -> list[GateDecision]:
+        decision_ids = [
+            decision_id
+            for info in self._objects.list(layout.GATE_DECISIONS_PREFIX)
+            if (decision_id := layout.gate_decision_id_from_key(info.key)) is not None
+        ]
+        found: list[GateDecision] = []
+        for decision_id in sorted(decision_ids, reverse=True):
+            if len(found) >= limit:
+                break
+            try:
+                found.append(self.get_gate_decision(decision_id))
+            except GateDecisionNotFoundError:
+                continue
+            except CorruptRecordError as error:
+                _log.warning("skipping gate decision %s: %s", decision_id, error)
         return found
 
 

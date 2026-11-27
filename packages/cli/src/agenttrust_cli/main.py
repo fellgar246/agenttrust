@@ -11,6 +11,7 @@ import agenttrust_core
 from agenttrust_cli import __version__
 from agenttrust_cli.commands.compare import compare
 from agenttrust_cli.commands.drift import drift
+from agenttrust_cli.commands.gate import gate_app
 from agenttrust_cli.commands.init import init
 from agenttrust_cli.commands.policy import policy_app
 from agenttrust_cli.commands.report import report
@@ -34,6 +35,7 @@ app.command("run", help=text("run.help"))(run)
 app.command("report", help=text("report.help"))(report)
 app.command("compare", help=text("compare.help"))(compare)
 app.command("drift", help=text("drift.help"))(drift)
+app.add_typer(gate_app, name="gate", help=text("gate.help"))
 app.add_typer(tag_app, name="tag", help=text("tag.help"))
 
 _console = Console()

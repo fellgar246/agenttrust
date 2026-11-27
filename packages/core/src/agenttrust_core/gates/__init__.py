@@ -23,6 +23,7 @@ from agenttrust_core.gates.rules import (
     evaluate_absolute,
     is_blocked,
 )
+from agenttrust_core.gates.summary import render_gate_junit, render_summary, render_text
 from agenttrust_core.gates.values import observe
 from agenttrust_core.models.base import ATModel
 from agenttrust_core.models.config.gate import BaselineCondition, GateCondition, GateFile
@@ -31,7 +32,13 @@ from agenttrust_core.models.enums import RunStatus, Severity
 from agenttrust_core.models.ids import new_id
 from agenttrust_core.store.base import ResultStore
 
-__all__ = ["GateOptions", "check_gate"]
+__all__ = [
+    "GateOptions",
+    "check_gate",
+    "render_gate_junit",
+    "render_summary",
+    "render_text",
+]
 
 _PositiveInt = Annotated[int, Field(ge=1)]
 _CaseKey = tuple[str, str]

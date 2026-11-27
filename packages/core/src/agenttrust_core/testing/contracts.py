@@ -22,7 +22,7 @@ contract documents the fixtures it needs:
 - ``TraceSourceContract``: ``trace_source``, serving exactly the traces of
   ``CONTRACT_OTLP_DOCUMENTS``.
 - ``ResultStoreContract``: ``result_store``, an empty result store. It covers run
-  tags and experiments.
+  tags, experiments and gate decisions.
 """
 
 from __future__ import annotations
@@ -39,6 +39,8 @@ from pydantic import JsonValue
 from agenttrust_core.errors import (
     ExperimentAlreadyExistsError,
     ExperimentNotFoundError,
+    GateDecisionAlreadyExistsError,
+    GateDecisionNotFoundError,
     InvalidObjectKeyError,
     LeaseExpiredError,
     ObjectExistsError,
@@ -52,13 +54,14 @@ from agenttrust_core.models.domain import (
     Alignment,
     Comparison,
     Experiment,
+    GateDecision,
     ModelRef,
     Run,
     RunEnv,
     RunManifest,
     StatMethod,
 )
-from agenttrust_core.models.enums import RunStatus, RunTrigger, SandboxProfile
+from agenttrust_core.models.enums import GateResult, RunStatus, RunTrigger, SandboxProfile
 from agenttrust_core.models.ids import new_id
 from agenttrust_core.providers.base import (
     MAX_OBJECT_KEY_LENGTH,
@@ -562,7 +565,7 @@ def _contract_experiment() -> Experiment:
 
 
 class ResultStoreContract:
-    """Run tags and experiments, as every ``ResultStore`` implementation keeps them."""
+    """Run tags, experiments and gate decisions, as every ``ResultStore`` keeps them."""
 
     @pytest.fixture
     def result_store(self) -> ResultStore:
@@ -633,3 +636,48 @@ class ResultStoreContract:
         newest_first = [experiment.id for experiment in reversed(stored)]
         assert [item.id for item in result_store.list_experiments()] == newest_first
         assert [item.id for item in result_store.list_experiments(limit=2)] == newest_first[:2]
+
+    # ------------------------------------------------------------------ gate decisions
+
+    def test_a_gate_decision_reads_back_unchanged(self, result_store: ResultStore) -> None:
+        decision = _contract_decision()
+        result_store.write_gate_decision(decision)
+        assert result_store.get_gate_decision(decision.id) == decision
+
+    def test_a_gate_decision_is_written_once(self, result_store: ResultStore) -> None:
+        decision = _contract_decision()
+        result_store.write_gate_decision(decision)
+        changed = decision.model_copy(update={"blocked": True})
+        with pytest.raises(GateDecisionAlreadyExistsError):
+            result_store.write_gate_decision(changed)
+        assert result_store.get_gate_decision(decision.id) == decision
+
+    def test_a_missing_gate_decision_is_an_error(self, result_store: ResultStore) -> None:
+        with pytest.raises(GateDecisionNotFoundError):
+            result_store.get_gate_decision(new_id("gdc"))
+
+    def test_gate_decisions_are_listed_newest_first_up_to_the_limit(
+        self, result_store: ResultStore
+    ) -> None:
+        assert result_store.list_gate_decisions() == []
+        stored = [_contract_decision() for _ in range(3)]
+        for decision in stored:
+            result_store.write_gate_decision(decision)
+        newest_first = [decision.id for decision in reversed(stored)]
+        assert [item.id for item in result_store.list_gate_decisions()] == newest_first
+        assert [item.id for item in result_store.list_gate_decisions(limit=2)] == newest_first[:2]
+
+
+def _contract_decision() -> GateDecision:
+    return GateDecision(
+        id=new_id("gdc"),
+        gate_id="production",
+        gate_version="sha256:" + "a" * 64,
+        run_id=new_id("run"),
+        result=GateResult.PASS,
+        blocked=False,
+        decision_mode="interval",
+        confidence=0.95,
+        inputs_digest="sha256:" + "b" * 64,
+        created_at=_CONTRACT_STARTED,
+    )

@@ -188,6 +188,27 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "compare.trajectory.step": "  {mark} {baseline}  |  {candidate}",
         "compare.case.ambiguous": "case {case_id!r} is in more than one suite: {suites}",
         "compare.case.missing": "case {case_id!r} is not in this comparison",
+        # gate
+        "gate.help": "Decide whether a stored run passes a quality gate.",
+        "gate.check.help": (
+            "Decide a stored run against a gate. Does not execute the candidate. "
+            "Exit code 0 when the decision does not block, 1 when it blocks, "
+            "2 when the gate, the run or the baseline cannot be used."
+        ),
+        "gate.check.gate": "Name of the gate, the gate field of its file.",
+        "gate.check.run": (
+            "Run to decide: an id, run:<id>, latest, tag:<name> or branch:<name>@latest. "
+            "Default: latest."
+        ),
+        "gate.check.baseline": "Baseline reference. Replaces the baseline written in the gate.",
+        "gate.check.format": "Output format: 'text' for people, 'json' for the stored decision.",
+        "gate.check.junit": "Write JUnit XML for the conditions to this file.",
+        "gate.check.summary": "Write a Markdown summary to this file.",
+        "gate.check.report_url": "Report link copied into the Markdown summary.",
+        "gate.no_project": "the project did not load, so the gate cannot be checked",
+        "gate.fresh_cost": (
+            "a fresh baseline re-runs the baseline and about doubles the cost of the candidate"
+        ),
         # drift
         "drift.help": "See whether the latest scheduled run moved away from the one before it.",
         "drift.earlier": "Earlier run. Omit both runs to use the two latest scheduled runs.",

@@ -24,6 +24,8 @@ __all__ = [
     "ExperimentAlreadyExistsError",
     "ExperimentNotFoundError",
     "GateCheckError",
+    "GateDecisionAlreadyExistsError",
+    "GateDecisionNotFoundError",
     "GateNotFoundError",
     "HarnessError",
     "InvalidFilterError",
@@ -126,6 +128,14 @@ class ExperimentNotFoundError(StoreError):
 
 class ExperimentAlreadyExistsError(StoreError):
     code = "store.experiment_exists"
+
+
+class GateDecisionNotFoundError(StoreError):
+    code = "store.gate_decision_not_found"
+
+
+class GateDecisionAlreadyExistsError(StoreError):
+    code = "store.gate_decision_exists"
 
 
 class CorruptRecordError(StoreError):
