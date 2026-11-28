@@ -242,13 +242,17 @@ class SecretStore(Protocol):
 
 
 class TraceEnvelope(ATModel):
-    """One trace read from a trace source, before interpretation."""
+    """One trace read from a trace source, before interpretation.
+
+    The spans are raw. ``trajectory_from_envelope`` redacts them before a
+    trajectory is built, which is what an offline policy or evaluator reads.
+    """
 
     source_id: str
     trace_id: str
     received_at: UtcDatetime
     spans: tuple[JsonValue, ...]
-    """Spans in OpenTelemetry JSON form; untrusted until the trace module parses them."""
+    """Spans in OpenTelemetry JSON form; untrusted until they have been redacted."""
 
 
 @runtime_checkable

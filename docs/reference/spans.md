@@ -29,6 +29,19 @@ failed; `status.message` is the error text.
 `llm.call` and `eval.score` are names the trajectory reader understands. The
 current tracer does not emit them. Scores are stored on the trial record.
 
+## Logical trajectory
+
+The reader turns these spans into an ordered list of steps. Order is start time.
+A span with no start time stays at the end, in file order. A span whose name is
+not in the table above is ignored. `parentSpanId` is the parent link: a step
+whose parent is missing, or is the step itself, is a root. The children of a
+step are the steps that name it, in the same order.
+
+A span may include an `events` array. Each event keeps its name, its time
+(`timeUnixNano`) and its attributes, in the order written. An event without a
+name is dropped. Event attributes are redacted with the rest of the line.
+Entropy still applies only to the payload values below.
+
 An attribute that was shortened is listed in `agenttrust.truncated`. If a span
 cannot be made small enough by shortening, its attributes are replaced by
 `agenttrust.dropped_attributes`, the number that were dropped.

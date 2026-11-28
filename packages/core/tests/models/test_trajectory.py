@@ -136,3 +136,70 @@ def test_untrusted_lines_are_skipped_without_their_content(
 def test_empty_trajectory() -> None:
     assert Trajectory.from_spans("").steps == ()
     assert Trajectory().tool_calls == ()
+    assert Trajectory().roots == ()
+
+
+def test_span_events_are_kept_and_parents_form_a_tree() -> None:
+    lines = [
+        json.dumps(
+            {
+                "name": "tool.call",
+                "spanId": "c",
+                "parentSpanId": "b",
+                "startTimeUnixNano": BASE + 20,
+                "attributes": {"agenttrust.tool.name": "lookup_order"},
+                "events": [
+                    {"name": "", "attributes": {"dropped": "secret"}},
+                    "not-an-event",
+                    {
+                        "name": "exception",
+                        "timeUnixNano": str(BASE + 25),
+                        "attributes": _otlp(**{"exception.type": {"stringValue": "ToolError"}}),
+                    },
+                    {"name": "retry", "attributes": {"n": 1}},
+                ],
+            }
+        ),
+        json.dumps(
+            {
+                "name": "agent.step",
+                "spanId": "b",
+                "parentSpanId": "a",
+                "startTimeUnixNano": BASE + 10,
+            }
+        ),
+        json.dumps({"name": "agent.run", "spanId": "a", "startTimeUnixNano": BASE}),
+        json.dumps(
+            {
+                "name": "sandbox.event",
+                "spanId": "s",
+                "parentSpanId": "missing",
+                "startTimeUnixNano": BASE + 5,
+            }
+        ),
+        json.dumps(
+            {
+                "name": "guard.decision",
+                "spanId": "g",
+                "parentSpanId": "g",
+                "startTimeUnixNano": BASE + 30,
+            }
+        ),
+    ]
+    trajectory = Trajectory.from_spans("\n".join(lines))
+    by_id = {step.span_id: step for step in trajectory.steps}
+    assert [event.name for event in by_id["c"].events] == ["exception", "retry"]
+    assert by_id["c"].events[0].at == datetime.fromtimestamp((BASE + 25) / 1e9, UTC)
+    assert by_id["c"].events[0].attributes == {"exception.type": "ToolError"}
+    assert by_id["c"].events[1].attributes == {"n": 1}
+    assert by_id["c"].events[1].at is None
+    assert [step.span_id for step in trajectory.roots] == ["a", "s", "g"]
+    assert trajectory.parent(by_id["c"]) == by_id["b"]
+    assert trajectory.parent(by_id["b"]) == by_id["a"]
+    assert trajectory.parent(by_id["a"]) is None
+    assert trajectory.parent(by_id["g"]) is None
+    assert trajectory.parent(by_id["s"]) is None
+    assert [step.span_id for step in trajectory.children(by_id["a"])] == ["b"]
+    assert [step.span_id for step in trajectory.children(by_id["b"])] == ["c"]
+    assert trajectory.children(by_id["g"]) == ()
+    assert "secret" not in trajectory.model_dump_json()

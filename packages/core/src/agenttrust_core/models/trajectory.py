@@ -3,9 +3,11 @@
 Evaluators and policies read a ``Trajectory`` instead of raw spans. Spans are the
 OpenTelemetry JSON objects the agent runtime writes, one per line; their attributes may
 use the OTLP form (``[{"key": …, "value": {"stringValue": …}}]``) or a plain object.
+``parentSpanId`` is the hierarchy. Each span's ``events`` stay on the step.
 
 Span data comes from the agent, so it is untrusted: invalid lines are skipped with a
-warning that names the line, never its content.
+warning that names the line, never its content. An event without a name is dropped
+the same way, with no warning and no content.
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ from pydantic import Field, JsonValue
 from agenttrust_core.logging import get_logger
 from agenttrust_core.models.base import ATModel
 
-__all__ = ["SPAN_KINDS", "Step", "StepKind", "Trajectory", "attribute_values"]
+__all__ = ["SPAN_KINDS", "SpanEvent", "Step", "StepKind", "Trajectory", "attribute_values"]
 
 _log = get_logger("trajectory")
 
@@ -55,6 +57,14 @@ _TOOL_RESULT: Final = "agenttrust.tool.result"
 _TOOL_ERROR: Final = "agenttrust.tool.error"
 
 
+class SpanEvent(ATModel):
+    """One OpenTelemetry event recorded on a span."""
+
+    name: str
+    at: datetime | None = None
+    attributes: Mapping[str, JsonValue] = Field(default_factory=dict)
+
+
 class Step(ATModel):
     kind: StepKind
     name: str
@@ -69,6 +79,8 @@ class Step(ATModel):
     result: JsonValue = None
     error: str | None = None
     attributes: Mapping[str, JsonValue] = Field(default_factory=dict)
+    events: tuple[SpanEvent, ...] = ()
+    """Span events, in the order they were written."""
 
 
 class Trajectory(ATModel):
@@ -82,6 +94,44 @@ class Trajectory(ATModel):
     @property
     def llm_calls(self) -> tuple[Step, ...]:
         return tuple(step for step in self.steps if step.kind is StepKind.LLM)
+
+    @property
+    def roots(self) -> tuple[Step, ...]:
+        """Steps with no parent in this trajectory, in trajectory order.
+
+        A step is a root when its parent is missing, points outside the trajectory,
+        or is the step itself.
+        """
+        known = {step.span_id for step in self.steps}
+        return tuple(
+            step
+            for step in self.steps
+            if step.parent_span_id is None
+            or step.parent_span_id == step.span_id
+            or step.parent_span_id not in known
+        )
+
+    def parent(self, step: Step) -> Step | None:
+        """The parent step, or ``None`` when this step is a root.
+
+        When several steps share the parent id, the first one in trajectory order is
+        the parent.
+        """
+        parent_id = step.parent_span_id
+        if parent_id is None or parent_id == step.span_id:
+            return None
+        for item in self.steps:
+            if item.span_id == parent_id:
+                return item
+        return None
+
+    def children(self, step: Step) -> tuple[Step, ...]:
+        """Direct children, in trajectory order. A step is not a child of itself."""
+        return tuple(
+            item
+            for item in self.steps
+            if item.parent_span_id == step.span_id and item.span_id != step.span_id
+        )
 
     @classmethod
     def from_spans(cls, jsonl: str) -> Trajectory:
@@ -191,7 +241,28 @@ def _step(span: Mapping[str, Any], number: int) -> Step | None:
         result=_json_or_text(attributes.get(_TOOL_RESULT)) if kind is StepKind.TOOL else None,
         error=str(error) if error not in (None, "", False) else None,
         attributes=attributes,
+        events=_events(span.get("events")),
     )
+
+
+def _events(raw: object) -> tuple[SpanEvent, ...]:
+    if not isinstance(raw, list):
+        return ()
+    found: list[SpanEvent] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        name = item.get("name")
+        if not isinstance(name, str) or not name:
+            continue
+        found.append(
+            SpanEvent(
+                name=name,
+                at=_time(item.get("timeUnixNano")),
+                attributes=attribute_values(item.get("attributes")),
+            )
+        )
+    return tuple(found)
 
 
 def _tool_name(attributes: Mapping[str, JsonValue]) -> str | None:

@@ -25,7 +25,14 @@ def _line(span_id: str, name: str, tool: str | None = None) -> str:
         attributes["agenttrust.tool.name"] = tool
         attributes["agenttrust.tool.args"] = SENTINEL
         attributes["agenttrust.tool.result"] = SENTINEL
-    return json.dumps({"name": name, "spanId": span_id, "attributes": attributes})
+    return json.dumps(
+        {
+            "name": name,
+            "spanId": span_id,
+            "attributes": attributes,
+            "events": [{"name": "exception", "attributes": {"exception.message": SENTINEL}}],
+        }
+    )
 
 
 def _label(view: StepView | None) -> str:
