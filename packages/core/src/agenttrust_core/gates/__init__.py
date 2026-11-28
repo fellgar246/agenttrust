@@ -17,9 +17,11 @@ from agenttrust_core.errors import GateCheckError, GateNotFoundError
 from agenttrust_core.experiments.cases import suite_severities
 from agenttrust_core.gates.calibration import apply_judge_calibration, default_judge_name
 from agenttrust_core.gates.digest import inputs_digest
+from agenttrust_core.gates.interval import condition_interval, interval_seed, suggested_note
 from agenttrust_core.gates.relative import BaselineView, evaluate_relative, prepare_baseline
 from agenttrust_core.gates.rules import (
     POINT_MODE_WARNING,
+    RERUN_WARNING,
     aggregate_result,
     evaluate_absolute,
     is_blocked,
@@ -161,13 +163,14 @@ def check_gate(
         warnings.append(POINT_MODE_WARNING)
     if view is not None:
         warnings.extend(view.warnings)
+    version = _gate_version(project, gate_name, gate)
     stored_calibrations = tuple(store.list_judge_calibrations(limit=1000))
     judge_name = default_judge_name(project.manifest.judges)
     policy = gate.judge_calibration or JudgeCalibration()
     judged = [
         _condition(
             condition,
-            run_id,
+            manifest.run.id,
             records,
             severities,
             view,
@@ -176,15 +179,19 @@ def check_gate(
             judge=judge_name,
             policy=policy,
             calibrations=stored_calibrations,
+            gate_version=version,
         )
         for condition in gate.conditions
     ]
     results = tuple(item[0] for item in judged)
+    if gate.on_inconclusive.action == "rerun" and any(
+        item.outcome is ConditionOutcome.INCONCLUSIVE for item in results
+    ):
+        warnings.append(RERUN_WARNING)
     uses = tuple(item[1] for item in judged if item[1] is not None)
     blocked_requirements = _requirement_conditions(required)
     results = results + blocked_requirements
     result = aggregate_result(results, warnings)
-    version = _gate_version(project, gate_name, gate)
     baseline_id = None if view is None else view.baseline.run.id
     experiment_id = None if view is None else view.experiment.id
     blocks = is_blocked(result, gate) or any(item.blocked for item in required)
@@ -244,6 +251,7 @@ def _condition(
     judge: str | None,
     policy: JudgeCalibration,
     calibrations: tuple[JudgeCalibrationRecord, ...],
+    gate_version: str,
 ) -> tuple[ConditionResult, CalibrationUse | None]:
     if isinstance(condition, BaselineCondition):
         if view is None:
@@ -257,6 +265,16 @@ def _condition(
         )
     else:
         observed = observe(records, condition, severities)
+        interval = None
+        note = None
+        if observed is not None and gate.decision_mode == "interval":
+            interval, note = condition_interval(
+                observed,
+                condition,
+                confidence=gate.confidence,
+                resamples=options.resamples,
+                seed=interval_seed(run_id, gate_version, condition.id),
+            )
         result = evaluate_absolute(
             condition,
             run_id=run_id,
@@ -264,7 +282,13 @@ def _condition(
             n=None if observed is None else observed.n,
             cases=None if observed is None else observed.cases,
             hits=() if observed is None else observed.hits,
+            interval=interval,
+            note=note,
         )
+        if result.outcome is ConditionOutcome.INCONCLUSIVE and observed is not None:
+            extra = suggested_note(observed, condition, confidence=gate.confidence)
+            if extra is not None:
+                result = result.model_copy(update={"reason": f"{result.reason}; {extra}"})
     return apply_judge_calibration(
         result,
         condition,

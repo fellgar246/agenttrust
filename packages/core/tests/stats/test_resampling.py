@@ -14,8 +14,11 @@ from agenttrust_core.harness.metrics import percentile
 from agenttrust_core.stats import (
     EXACT_PERMUTATION_LIMIT,
     CaseData,
+    CaseMean,
+    CasePercentile,
     MeanDifference,
     PercentileDifference,
+    case_bootstrap,
     case_data,
     mcnemar_exact,
     paired_bootstrap,
@@ -259,3 +262,17 @@ def _enumerated_mean_p(baseline: list[list[float]], candidate: list[list[float]]
     tolerance = 1e-9 * max(1.0, observed) + 1e-12
     extreme = sum(abs(delta(mask)) + tolerance >= observed for mask in range(total))
     return extreme / total
+
+
+def test_case_bootstrap_is_deterministic_and_matches_the_pooled_statistic() -> None:
+    rows = [[1.0, 0.0], [1.0], [0.0, 0.0, 1.0]]
+    data = case_data(rows)
+    pooled = [value for row in rows for value in row]
+    assert CaseMean()(data) == pytest.approx(sum(pooled) / len(pooled))
+    assert CasePercentile(0.95)(data) == percentile(pooled, 0.95)
+    first = case_bootstrap(data, CaseMean(), seed=7, resamples=80)
+    second = case_bootstrap(data, CaseMean(), seed=7, resamples=80)
+    assert first == second
+    assert first.low <= first.estimate <= first.high
+    other = case_bootstrap(data, CaseMean(), seed=8, resamples=80)
+    assert other != first

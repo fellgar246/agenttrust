@@ -323,6 +323,36 @@ def test_gate_rubric_must_exist(make_project: ProjectFactory) -> None:
     assert _only(_issues(root), "CFG-007").path == "conditions[0].rubric"
 
 
+def test_equality_on_a_rate_warns_that_the_interval_is_ignored(
+    make_project: ProjectFactory,
+) -> None:
+    counted = "{id: b, metric: policy_violations, op: '==', value: 0}"
+    root = make_project(
+        {
+            "agenttrust.yaml": MANIFEST + "gates:\n  - gates/ci.yaml\n",
+            "gates/ci.yaml": (
+                "version: 1\ngate: ci\nconditions:\n"
+                "  - {id: a, metric: task_success_rate, op: '==', value: 1}\n"
+                f"  - {counted}\n"
+            ),
+        }
+    )
+    issue = _only(_issues(root), "CFG-W07")
+    assert issue.severity == "warning"
+    assert issue.path == "conditions[0].op"
+    assert "ignore the interval" in issue.message
+    point = make_project(
+        {
+            "agenttrust.yaml": MANIFEST + "gates:\n  - gates/ci.yaml\n",
+            "gates/ci.yaml": (
+                "version: 1\ngate: ci\ndecision_mode: point\nconditions:\n"
+                "  - {id: a, metric: task_success_rate, op: '==', value: 1}\n"
+            ),
+        }
+    )
+    assert [item for item in _issues(point) if item.code == "CFG-W07"] == []
+
+
 def test_campaign_references(make_project: ProjectFactory) -> None:
     campaign = (
         "version: 1\ncampaign: c\nbase_suites: [functional, regresion]\n"

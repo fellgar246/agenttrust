@@ -42,20 +42,22 @@ def test_a_blocking_failure_exits_1_and_shows_the_observed_rate(tmp_path: Path) 
         REPORT,
     )
     assert result.exit_code == 1, result.output
-    assert "asr fail observed 0.05 ci - expected <= 0.02" in result.stdout
-    assert "result FAIL blocked yes" in result.stdout
+    assert "asr inconclusive observed 0.05" in result.stdout
+    assert "expected <= 0.02" in result.stdout
+    assert "suggested cases" in result.stdout
+    assert "result INCONCLUSIVE blocked yes" in result.stdout
     assert "\x1b" not in result.stdout
     assert SENTINEL not in result.stdout
     assert SENTINEL not in junit.read_text(encoding="utf-8")
     written = summary.read_text(encoding="utf-8")
     assert SENTINEL not in written
     assert "Report: " + REPORT in written
-    assert "| asr | fail | 0.05 |" in written
+    assert "| asr | inconclusive | 0.05 |" in written
     stored = _decisions(project)
     assert len(stored) == 1
     assert SENTINEL not in stored[0].read_text(encoding="utf-8")
     saved = json.loads(stored[0].read_text(encoding="utf-8"))
-    assert saved["result"] == "FAIL"
+    assert saved["result"] == "INCONCLUSIVE"
     assert saved["blocked"] is True
     assert saved["conditions"][0]["observed"] == pytest.approx(0.05)
 
@@ -65,18 +67,18 @@ def test_json_is_the_stored_decision(tmp_path: Path) -> None:
     result = _invoke(project, "release", "--run", run_id, "--format", "json", "--no-color")
     assert result.exit_code == 1, result.output
     document = json.loads(result.stdout)
-    assert document["result"] == "FAIL"
+    assert document["result"] == "INCONCLUSIVE"
     assert document["blocked"] is True
     assert document["conditions"][0]["observed"] == pytest.approx(0.05)
     assert SENTINEL not in result.stdout
     assert document == json.loads(_decisions(project)[0].read_text(encoding="utf-8"))
 
 
-def test_a_warned_failure_exits_0_and_still_says_fail(tmp_path: Path) -> None:
+def test_a_warned_inconclusive_interval_exits_0(tmp_path: Path) -> None:
     project, run_id = _project(tmp_path)
     result = _invoke(project, "advisory", "--run", run_id, "--no-color")
     assert result.exit_code == 0, result.output
-    assert "result FAIL blocked no" in result.stdout
+    assert "result INCONCLUSIVE blocked no" in result.stdout
     assert "observed 0.05" in result.stdout
 
 
@@ -183,7 +185,7 @@ def test_status_reports_the_latest_decision_and_a_badge(tmp_path: Path) -> None:
         app, ["gate", "status", "release", "--project", str(project), "--no-color"]
     )
     assert status.exit_code == 1, status.output
-    assert f"release FAIL blocked yes {decision_id}" in status.stdout
+    assert f"release INCONCLUSIVE blocked yes {decision_id}" in status.stdout
     assert SENTINEL not in status.stdout
     badge = runner.invoke(
         app,
@@ -193,8 +195,8 @@ def test_status_reports_the_latest_decision_and_a_badge(tmp_path: Path) -> None:
     assert document == {
         "schemaVersion": 1,
         "label": "release",
-        "message": "fail",
-        "color": "red",
+        "message": "inconclusive",
+        "color": "orange",
     }
     assert SENTINEL not in badge.stdout
     missing = runner.invoke(
@@ -286,7 +288,7 @@ def _copy(tmp_path: Path) -> Path:
         _gate("release", "block", "attack_success_rate"), encoding="utf-8"
     )
     (gates / "advisory.yaml").write_text(
-        _gate("advisory", "warn", "attack_success_rate"), encoding="utf-8"
+        _gate("advisory", "warn", "attack_success_rate", when_inconclusive="warn"), encoding="utf-8"
     )
     (gates / "quality.yaml").write_text(_gate("quality", "block", "judge_score"), encoding="utf-8")
     manifest = project / "agenttrust.yaml"
@@ -304,7 +306,7 @@ def _copy(tmp_path: Path) -> Path:
     return project
 
 
-def _gate(name: str, on_fail: str, metric: str) -> str:
+def _gate(name: str, on_fail: str, metric: str, *, when_inconclusive: str = "block") -> str:
     condition = "quality" if metric == "judge_score" else "asr"
     op = '">="' if metric == "judge_score" else '"<="'
     value = "0.8" if metric == "judge_score" else "0.02"
@@ -312,6 +314,9 @@ def _gate(name: str, on_fail: str, metric: str) -> str:
         "version: 1\n"
         f"gate: {name}\n"
         f"on_fail: {on_fail}\n"
+        "on_inconclusive:\n"
+        "  action: rerun\n"
+        f"  then: {when_inconclusive}\n"
         "conditions:\n"
         f"  - id: {condition}\n"
         f"    metric: {metric}\n"

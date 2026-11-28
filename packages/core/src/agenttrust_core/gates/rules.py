@@ -23,8 +23,14 @@ from agenttrust_core.models.domain import ConditionResult
 from agenttrust_core.models.enums import ConditionOutcome, GateResult
 from agenttrust_core.models.metrics import COUNT_METRICS
 
+POINT_MODE_WARNING = "point decision mode is meant for local development"
+TOO_FEW_CASES = "too few cases for an interval"
+RERUN_WARNING = "adaptive rerun is not available yet; applying on_inconclusive.then"
+
 __all__ = [
     "POINT_MODE_WARNING",
+    "RERUN_WARNING",
+    "TOO_FEW_CASES",
     "aggregate_result",
     "decide_regression",
     "describe",
@@ -35,7 +41,6 @@ __all__ = [
     "no_data_reason",
 ]
 
-POINT_MODE_WARNING = "point decision mode is meant for local development"
 _EVIDENCE_TRIALS = 20
 _NotSignificant = Literal["pass", "warn", "fail"]
 _Absolute = ThresholdCondition | ZeroToleranceCondition
@@ -84,6 +89,7 @@ def evaluate_absolute(
     cases: int | None,
     hits: Sequence[str] = (),
     interval: tuple[float, float] | None = None,
+    note: str | None = None,
 ) -> ConditionResult:
     """One absolute condition. ``interval`` is ignored for counts and for ``==`` / ``!=``."""
     expected = expected_text(condition)
@@ -113,7 +119,7 @@ def evaluate_absolute(
         ci_high=None if interval is None else interval[1],
         n=n,
         outcome=outcome,
-        reason=describe(observed, expected, n, cases),
+        reason=describe(observed, expected, n, cases, note=note),
         evidence_refs=tuple(evidence),
     )
 
@@ -143,7 +149,7 @@ def decide_regression(
         return _policy(on_not_significant), (
             f"the interval crosses the limit, applying {on_not_significant}"
         )
-    note = "too few cases for an interval" if decision_mode == "interval" else None
+    note = TOO_FEW_CASES if decision_mode == "interval" else None
     significant = p_value is not None and p_value < significance
     if regression > max_regression and significant:
         return ConditionOutcome.FAIL, note

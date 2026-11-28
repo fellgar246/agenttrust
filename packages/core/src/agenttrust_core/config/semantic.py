@@ -28,7 +28,9 @@ from agenttrust_core.models.config import (
     ToolNotCalledExpectation,
     ToolOrderExpectation,
 )
+from agenttrust_core.models.config.gate import ThresholdCondition
 from agenttrust_core.models.enums import AttackVector
+from agenttrust_core.models.metrics import METRIC_CLASS
 
 __all__ = [
     "CORE_ADAPTERS",
@@ -272,7 +274,25 @@ def _gate_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
                 issue = _file_issue(project, file, (*path, "rubric"), condition.rubric)
                 if issue is not None:
                     yield issue
+            if _equality_ignores_interval(loaded.model.decision_mode, condition):
+                yield project.issue(
+                    IssueCode.INTERVAL_EQUALITY,
+                    file,
+                    (*path, "op"),
+                    "== and != on a rate, mean, or percentile ignore the interval",
+                    suggestion="use an ordering operator, or set decision_mode to point",
+                    severity="warning",
+                )
         yield from _requirement_rules(project, loaded.model.gate, file, loaded.model.requires)
+
+
+def _equality_ignores_interval(decision_mode: str, condition: object) -> bool:
+    if decision_mode != "interval" or not isinstance(condition, ThresholdCondition):
+        return False
+    if condition.op not in ("==", "!="):
+        return False
+    kind = METRIC_CLASS.get(condition.metric)
+    return kind in ("rate", "percentile") or condition.metric.startswith("x-")
 
 
 def _requirement_rules(

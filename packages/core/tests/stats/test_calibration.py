@@ -22,7 +22,9 @@ import pytest
 
 from agenttrust_core.stats import (
     CaseData,
+    CaseMean,
     MeanDifference,
+    case_bootstrap,
     case_data,
     paired_bootstrap,
     paired_permutation,
@@ -84,6 +86,22 @@ def test_a_hundred_cases_reject_at_alpha_and_cover_at_the_confidence_level() -> 
     assert 0.04 <= rates.false_positives <= 0.06, rates
     assert 0.94 <= rates.coverage <= 0.96, rates
     assert rates.trial_level_coverage < 0.94, rates
+
+
+def test_case_bootstrap_covers_the_mean_of_one_run() -> None:
+    rng = np.random.default_rng(SEED + 1)
+    statistic = CaseMean()
+    covered = 0
+    replicas = 2000
+    cases = 40
+    for replica in range(replicas):
+        probabilities = rng.uniform(0.3, 0.7, cases)
+        values = (rng.random((cases, TRIALS)) < probabilities[:, None]).astype(np.float64)
+        interval = case_bootstrap(case_data(values.tolist()), statistic, seed=replica)
+        covered += interval.low <= float(probabilities.mean()) <= interval.high
+    rate = covered / replicas
+    # The expanded percentile is slightly conservative for one run.
+    assert 0.94 <= rate <= 0.985, rate
 
 
 def test_twenty_cases_stay_close_and_the_test_is_not_liberal() -> None:

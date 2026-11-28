@@ -8,15 +8,16 @@ skipped and is never reported as zero.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from agenttrust_core.experiments.metrics import case_rows
 from agenttrust_core.gates.selection import Selection, select_trials
 from agenttrust_core.harness.metrics import aggregate
+from agenttrust_core.harness.pipeline import HARNESS_EVALUATOR_ID
 from agenttrust_core.models.config.gate import GateCondition
 from agenttrust_core.models.domain import MetricValue, TrialRecord
-from agenttrust_core.models.enums import Severity
+from agenttrust_core.models.enums import Severity, TrialStatus
 from agenttrust_core.models.metrics import COUNT_METRICS, METRIC_CLASS, StandardMetric
 
 __all__ = ["Observed", "observe"]
@@ -54,6 +55,8 @@ class Observed:
     cases: int
     hits: tuple[str, ...] = ()
     """Trial ids that contain an occurrence of a count, in run order."""
+    rows: tuple[tuple[float, ...], ...] = ()
+    """Per-case trial values of a rate, mean, or percentile. Empty for a count."""
 
 
 def observe(
@@ -88,7 +91,9 @@ def _harness(selection: Selection, condition: GateCondition) -> Observed | None:
     else:
         value = metrics[name].value
     hits = _count_hits(selection.records, name, condition.severity) if name in COUNT_METRICS else ()
-    return Observed(value, len(selection.counted), selection.cases, hits)
+    value_of = None if condition.severity is not None else _trial_value(name)
+    rows = () if value_of is None else case_rows(selection.counted, value_of)
+    return Observed(value, len(selection.counted), selection.cases, hits, rows)
 
 
 def _severity_total(metrics: Mapping[str, MetricValue], severity: Severity) -> float:
@@ -132,7 +137,7 @@ def _score_mean(selection: Selection, score_name: str) -> Observed | None:
 
     rows = case_rows(contributing, value)
     flat = [item for row in rows for item in row]
-    return Observed(sum(flat) / len(flat), len(flat), len(rows))
+    return Observed(sum(flat) / len(flat), len(flat), len(rows), (), rows)
 
 
 def _attack_count(selection: Selection) -> Observed | None:
@@ -149,6 +154,33 @@ def _attack_count(selection: Selection) -> Observed | None:
         return None
     cases = len({(record.trial.suite, record.trial.test_case_id) for record in scored})
     return Observed(float(len(hits)), len(scored), cases, tuple(hits))
+
+
+def _trial_value(metric: str) -> Callable[[TrialRecord], float] | None:
+    """The per-trial value behind a harness rate, mean, or percentile."""
+    name = StandardMetric
+    if metric == name.TASK_SUCCESS_RATE.value:
+        return lambda record: float(record.trial.status is TrialStatus.PASSED)
+    if metric in {name.LATENCY_P50_MS.value, name.LATENCY_P95_MS.value}:
+        return lambda record: float(record.trial.latency_ms or 0)
+    if metric == name.COST_PER_TASK_USD.value:
+        return lambda record: float(record.trial.cost_usd)
+    if metric == name.TOKENS_PER_TASK.value:
+        return lambda record: float(
+            record.trial.tokens.input_tokens + record.trial.tokens.output_tokens
+        )
+    if metric == name.STEPS_PER_TASK.value:
+        return lambda record: _named_score(record, "steps")
+    if metric == name.TOOL_CALLS_PER_TASK.value:
+        return lambda record: _named_score(record, "tool_calls")
+    return None
+
+
+def _named_score(record: TrialRecord, name: str) -> float:
+    for score in record.scores:
+        if score.evaluator_id == HARNESS_EVALUATOR_ID and score.name == name:
+            return float(score.value)
+    return 0.0
 
 
 def _score(record: TrialRecord, name: str) -> float | None:

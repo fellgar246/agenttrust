@@ -12,6 +12,7 @@ Pydantic error into a ``ConfigIssue`` that points at the right line and column:
 - ``CFG-015`` CEL expression that does not parse
 - ``CFG-016`` CEL variable or function that is not in the expression's context
 - ``CFG-W06`` (warning) policy scope that this version does not evaluate
+- ``CFG-W07`` (warning) ``==`` or ``!=`` on a rate, mean, or percentile, which ignores the interval
 
 Messages never include the input value: a field that came from a variable is shown by
 its reference (``${OPENAI_API_KEY}``), never by its value.
@@ -87,6 +88,7 @@ class IssueCode(StrEnum):
     LITERAL_SECRET = "CFG-W04"  # noqa: S105 - a diagnostic code, not a secret
     INVALID_DOTENV_LINE = "CFG-W05"
     UNEVALUATED_SCOPE = "CFG-W06"
+    INTERVAL_EQUALITY = "CFG-W07"
 
 
 class ConfigIssue(ATModel):

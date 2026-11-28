@@ -21,8 +21,10 @@ SENTINEL = "PROMPT-SECRET-do-not-leak"
 def test_text_shows_the_observed_rate_and_whether_the_gate_blocks(tmp_path: Path) -> None:
     decision = _attack_decision(tmp_path)
     text = render_text(decision)
-    assert "asr fail observed 0.05 ci - expected <= 0.02" in text
-    assert "result FAIL blocked yes" in text
+    assert "asr inconclusive observed 0.05" in text
+    assert "expected <= 0.02" in text
+    assert "suggested cases" in text
+    assert "result INCONCLUSIVE blocked yes" in text
     assert SENTINEL not in text
 
 

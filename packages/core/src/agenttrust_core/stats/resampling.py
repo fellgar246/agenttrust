@@ -1,8 +1,9 @@
-"""Paired bootstrap intervals and paired permutation p-values.
+"""Bootstrap intervals and paired permutation p-values.
 
-Cases are the resampling unit. A draw takes the same cases for both runs, and a
-permutation exchanges the two runs inside a case, trials and all. The seed fixes the
-draws, so the same runs always produce the same numbers.
+Cases are the resampling unit. A one-sample draw resamples the cases of a single run.
+A paired draw takes the same cases for both runs, and a permutation exchanges the two
+runs inside a case, trials and all. The seed fixes the draws, so the same runs always
+produce the same numbers.
 
 With at most 16 cases whose trials differ, the permutation p-value enumerates every
 exchange. With one binary trial per case the enumeration is McNemar's exact test, for
@@ -29,10 +30,14 @@ __all__ = [
     "DEFAULT_RESAMPLES",
     "EXACT_PERMUTATION_LIMIT",
     "CaseData",
+    "CaseMean",
+    "CasePercentile",
     "Interval",
     "MeanDifference",
+    "OneSampleStatistic",
     "PercentileDifference",
     "Statistic",
+    "case_bootstrap",
     "case_data",
     "paired_bootstrap",
     "paired_permutation",
@@ -189,6 +194,67 @@ class PercentileDifference:
         )
 
 
+class OneSampleStatistic(Protocol):
+    """A reduction of one run. ``resampled`` evaluates every draw at once."""
+
+    def __call__(self, data: CaseData) -> float:
+        """The statistic on the observed cases."""
+
+    def resampled(self, data: CaseData, indices: npt.NDArray[np.int64]) -> npt.NDArray[np.float64]:
+        """The statistic on each draw. ``indices`` has shape ``(draws, cases)``."""
+
+
+@dataclass(frozen=True, slots=True)
+class CaseMean:
+    """Trial-weighted mean of one run."""
+
+    def __call__(self, data: CaseData) -> float:
+        return _mean(data)
+
+    def resampled(self, data: CaseData, indices: npt.NDArray[np.int64]) -> npt.NDArray[np.float64]:
+        return _mean_of(data, indices)
+
+
+@dataclass(frozen=True, slots=True)
+class CasePercentile:
+    """Nearest-rank percentile of one run, pooled across the resampled cases' trials."""
+
+    fraction: float
+
+    def __post_init__(self) -> None:
+        if not 0.0 < self.fraction <= 1.0:
+            raise ValueError("fraction must be in (0, 1]")
+
+    def __call__(self, data: CaseData) -> float:
+        return _nearest_rank(data.values, self.fraction)
+
+    def resampled(self, data: CaseData, indices: npt.NDArray[np.int64]) -> npt.NDArray[np.float64]:
+        return _percentile_rows(data.values[indices], self.fraction)
+
+
+def case_bootstrap(
+    data: CaseData,
+    statistic: OneSampleStatistic,
+    *,
+    confidence: float = DEFAULT_CONFIDENCE,
+    resamples: int = DEFAULT_RESAMPLES,
+    seed: int,
+) -> Interval:
+    """Expanded-percentile interval for one run. Cases are drawn with replacement.
+
+    Every trial of a drawn case stays with it. ``seed`` fixes the draws.
+    """
+    if data.n_cases < 1:
+        raise ValueError("case bootstrap needs at least one case")
+    draws = _as_count("resamples", resamples)
+    rng = np.random.default_rng(_as_seed(seed))
+    estimate = _finite(float(statistic(data)))
+    indices = rng.integers(0, data.n_cases, size=(draws, data.n_cases), dtype=np.int64)
+    samples = _resampled_one(statistic, data, indices)
+    low, high = expanded_percentile(estimate, samples, confidence=confidence, cases=data.n_cases)
+    return Interval(estimate=estimate, low=low, high=high)
+
+
 def paired_bootstrap(
     baseline: CaseData,
     candidate: CaseData,
@@ -308,6 +374,23 @@ def _percentile_rows(values: npt.NDArray[np.float64], fraction: float) -> npt.ND
         count=int(counts.size),
     )
     return ordered[np.arange(ordered.shape[0]), ranks]
+
+
+def _resampled_one(
+    statistic: OneSampleStatistic,
+    data: CaseData,
+    indices: npt.NDArray[np.int64],
+) -> npt.NDArray[np.float64]:
+    resampled = getattr(statistic, "resampled", None)
+    if not callable(resampled):
+        return np.array(
+            [_finite(float(statistic(data.select(row)))) for row in indices],
+            dtype=np.float64,
+        )
+    samples = np.asarray(resampled(data, indices), dtype=np.float64)
+    if samples.shape != (indices.shape[0],) or not np.all(np.isfinite(samples)):
+        raise ValueError("statistic must be finite")
+    return samples
 
 
 def _resampled(

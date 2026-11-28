@@ -11,7 +11,7 @@ from pydantic import ValidationError
 
 from agenttrust_core.errors import GateCheckError, GateNotFoundError, RunNotFoundError
 from agenttrust_core.gates import check_gate
-from agenttrust_core.gates.rules import POINT_MODE_WARNING
+from agenttrust_core.gates.rules import POINT_MODE_WARNING, RERUN_WARNING
 from agenttrust_core.models.config.gate import GateFile, ThresholdCondition, ZeroToleranceCondition
 from agenttrust_core.models.enums import (
     ConditionOutcome,
@@ -29,17 +29,23 @@ def _gate(*conditions: object, **kwargs: object) -> GateFile:
     return GateFile.model_validate(fields)
 
 
-def test_attack_success_above_the_limit_fails_and_shows_the_rate(tmp_path: Path) -> None:
+def test_an_interval_that_crosses_the_limit_is_inconclusive(tmp_path: Path) -> None:
     trials = tuple(TrialSpec(f"c{index}", attack=1.0 if index == 0 else 0.0) for index in range(20))
     manifest, records = make_run(trials)
     store = persist(tmp_path, (manifest, records))
     gate = _gate(ThresholdCondition(id="asr", metric="attack_success_rate", op="<=", value=0.02))
     decision = check_gate(store, project_for(gate), "production", manifest.run.id)
     condition = decision.conditions[0]
-    assert decision.result is GateResult.FAIL
+    assert decision.result is GateResult.INCONCLUSIVE
     assert decision.blocked is True
-    assert condition.outcome is ConditionOutcome.FAIL
+    assert RERUN_WARNING in decision.warnings
+    assert condition.outcome is ConditionOutcome.INCONCLUSIVE
     assert condition.observed == pytest.approx(0.05)
+    assert condition.ci_low is not None
+    assert condition.ci_high is not None
+    assert condition.ci_low <= condition.observed <= condition.ci_high
+    assert condition.reason is not None
+    assert "suggested cases" in condition.reason
     assert condition.expected == "<= 0.02"
     assert condition.evidence_refs == (f"run:{manifest.run.id}",)
 
