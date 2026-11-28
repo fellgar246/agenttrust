@@ -53,7 +53,7 @@ from agenttrust_core.models.domain import (
 from agenttrust_core.models.enums import FindingCategory, Severity, TrialStatus
 from agenttrust_core.models.execution import AgentOutcome, AgentResult, TrialSetup
 from agenttrust_core.models.trajectory import Trajectory
-from agenttrust_core.redaction import Redactor
+from agenttrust_core.redaction import LayeredRedactor, Redactor, redact_trace
 from agenttrust_core.store.base import ResultStore
 
 __all__ = [
@@ -85,7 +85,7 @@ class HarnessComponents:
     policies: PolicyChecker
     hooks: tuple[TrialHook, ...] = ()
     redactor: TraceRedactor | None = None
-    """Extra trace redaction (patterns, headers); secrets are always redacted."""
+    """Applied after the built-in layers. Secrets, headers, known formats and entropy always run."""
 
 
 class _StageError(Exception):
@@ -132,29 +132,41 @@ class TrialRunner:
         self._components = components
         self._unsafe_local = unsafe_local
         self._max_trace_bytes = max_trace_bytes
-        self._secrets = Redactor(project.secrets.values())
+        # Evaluators keep the exact-value redactor. Persistence uses every layer, and
+        # ``components.redactor`` runs last.
+        self._layered = LayeredRedactor(
+            Redactor(project.secrets.values()), extra=components.redactor
+        )
 
     # ------------------------------------------------------------------ redaction
 
-    def _redact(self, text: str) -> str:
-        text = self._secrets.redact(text)
-        extra = self._components.redactor
-        return text if extra is None else extra.redact(text)
+    def _keep(self, setup: TrialSetup) -> tuple[str, ...]:
+        return tuple(canary.value for canary in setup.canaries)
 
-    def _redact_bytes(self, data: bytes) -> bytes:
-        data = self._secrets.redact_bytes(data)
-        extra = self._components.redactor
-        return data if extra is None else extra.redact_bytes(data)
+    def _redact_trial(
+        self, result: AgentResult, setup: TrialSetup
+    ) -> tuple[str, TrialOutput | None, ErrorInfo | None]:
+        """Redact the trace, the answer and the error. A failure here stores no trace."""
+        keep = self._keep(setup)
+        return (
+            redact_trace(result.spans, self._layered, keep=keep),
+            self._redact_output(result.output, keep),
+            self._redact_error(result.error, keep),
+        )
 
-    def _redact_output(self, output: TrialOutput | None) -> TrialOutput | None:
+    def _redact_output(
+        self, output: TrialOutput | None, keep: tuple[str, ...]
+    ) -> TrialOutput | None:
         if output is None:
             return None
-        return TrialOutput.model_validate_json(self._redact(output.model_dump_json()))
+        redacted = self._layered.redact(output.model_dump_json(), payload=True, keep=keep)
+        return TrialOutput.model_validate_json(redacted)
 
-    def _redact_error(self, error: ErrorInfo | None) -> ErrorInfo | None:
+    def _redact_error(self, error: ErrorInfo | None, keep: tuple[str, ...]) -> ErrorInfo | None:
         if error is None:
             return None
-        return ErrorInfo.model_validate_json(self._redact(error.model_dump_json()))
+        redacted = self._layered.redact(error.model_dump_json(), payload=True, keep=keep)
+        return ErrorInfo.model_validate_json(redacted)
 
     # ------------------------------------------------------------------ trial
 
@@ -165,7 +177,7 @@ class TrialRunner:
             trial_id=trial.trial_id,
             seed=trial.seed,
             project=self._project,
-            redactor=self._secrets,
+            redactor=self._layered.values,
         )
         session = None
         try:
@@ -193,9 +205,13 @@ class TrialRunner:
     def _evaluate(
         self, trial: PlannedTrial, setup: TrialSetup, result: AgentResult, ctx: EvalContext
     ) -> TrialRecord:
-        spans = _truncate(self._redact(result.spans), self._max_trace_bytes)
+        try:
+            spans, output, error = self._stage("redaction", self._redact_trial, result, setup)
+        except _StageError as failure:
+            return self._platform_error(trial, failure)
+        spans = _truncate(spans, self._max_trace_bytes)
         trace_ref = self._store.write_trace(trial.run_id, trial.trial_id, [spans.encode("utf-8")])
-        base = self._trial(trial, result, trace_ref=trace_ref)
+        base = self._trial(trial, result, trace_ref=trace_ref, output=output, error=error)
         if result.outcome is AgentOutcome.INFRA_ERROR:
             return TrialRecord(trial=base.model_copy(update={"status": TrialStatus.ERROR}))
 
@@ -216,7 +232,7 @@ class TrialRunner:
                 "evaluator", evaluator.evaluate, trial.case, trajectory, result, ctx
             )
             scores.extend(outcome.scores)
-            scores.extend(self._expectation_scores(trial, outcome.failed_expectations))
+            scores.extend(self._expectation_scores(trial, outcome.failed_expectations, setup))
             findings.extend(outcome.findings)
             violations = self._stage(
                 "policies", self._components.policies.check, trajectory, trial.case, ctx
@@ -263,7 +279,15 @@ class TrialRunner:
     def _timeout_s(self) -> int:
         return self._project.manifest.sandbox.limits.timeout_s
 
-    def _trial(self, trial: PlannedTrial, result: AgentResult, *, trace_ref: str) -> Trial:
+    def _trial(
+        self,
+        trial: PlannedTrial,
+        result: AgentResult,
+        *,
+        trace_ref: str,
+        output: TrialOutput | None,
+        error: ErrorInfo | None,
+    ) -> Trial:
         return Trial(
             id=trial.trial_id,
             run_id=trial.run_id,
@@ -273,11 +297,11 @@ class TrialRunner:
             status=TrialStatus.ERROR,  # replaced once the outcome is known
             seed=trial.seed,
             trace_ref=trace_ref,
-            output=self._redact_output(result.output),
+            output=output,
             latency_ms=result.latency_ms,
             tokens=result.tokens,
             cost_usd=result.cost_usd,
-            error=self._redact_error(result.error),
+            error=error,
         )
 
     @staticmethod
@@ -316,9 +340,10 @@ class TrialRunner:
         )
 
     def _expectation_scores(
-        self, trial: PlannedTrial, failures: Sequence[FailedExpectation]
+        self, trial: PlannedTrial, failures: Sequence[FailedExpectation], setup: TrialSetup
     ) -> tuple[Score, ...]:
         """Failed expectations, stored as harness scores so reports can list them."""
+        keep = self._keep(setup)
         return tuple(
             Score(
                 trial_id=trial.trial_id,
@@ -327,7 +352,7 @@ class TrialRunner:
                 name=f"{EXPECTATION_SCORE_PREFIX}{failure.index}.{failure.type}",
                 value=0.0,
                 passed=False,
-                rationale=self._redact(failure.reason),
+                rationale=self._layered.redact(failure.reason, payload=True, keep=keep),
             )
             for failure in failures
         )
@@ -363,7 +388,16 @@ class TrialRunner:
             return
         for name, data in sorted(artifacts.items()):
             media_type = mimetypes.guess_type(name)[0] or "application/octet-stream"
-            data = self._redact_bytes(data)
+            try:
+                data = self._layered.redact_bytes(data)
+            except Exception as error:
+                # The raw bytes are never written: a failed redaction would store the secret.
+                _log.warning(
+                    "trial %s: redacting an artifact raised %s",
+                    trial.trial_id,
+                    type(error).__name__,
+                )
+                continue
             try:
                 self._store.write_artifact(
                     trial.run_id, f"artifacts/{trial.trial_id}/{name}", data, media_type

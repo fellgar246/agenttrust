@@ -187,7 +187,13 @@ class BaseTrialHook:
 
 @runtime_checkable
 class TraceRedactor(Protocol):
-    """Removes secrets from span data before it is stored (``Redactor`` fits)."""
+    """Removes secrets from text before it is stored.
+
+    ``Redactor`` fits, and so does ``LayeredRedactor``: its ``redact`` and
+    ``redact_bytes`` use the defaults (no entropy), and the harness passes it where a
+    ``TraceRedactor`` is expected. Entropy runs only when a caller opts in with
+    ``payload=True``.
+    """
 
     def redact(self, text: str) -> str: ...
 

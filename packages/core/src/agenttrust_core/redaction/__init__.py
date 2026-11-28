@@ -14,6 +14,8 @@ from agenttrust_core.redaction.detectors import (
     redact_json_headers,
     redact_patterns,
 )
+from agenttrust_core.redaction.layered import LayeredRedactor
+from agenttrust_core.redaction.spans import redact_trace
 from agenttrust_core.redaction.values import MIN_REDACTED_LENGTH, REDACTED, Redactor, encoded_forms
 
 __all__ = [
@@ -22,10 +24,12 @@ __all__ = [
     "REDACTED_ENTROPY",
     "REDACTED_HEADER",
     "REDACTED_SECRET",
+    "LayeredRedactor",
     "Redactor",
     "encoded_forms",
     "redact_entropy",
     "redact_header_text",
     "redact_json_headers",
     "redact_patterns",
+    "redact_trace",
 ]

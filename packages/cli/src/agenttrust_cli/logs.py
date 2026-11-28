@@ -10,15 +10,19 @@ from contextlib import contextmanager
 from typing import Final, TextIO
 
 from agenttrust_core.logging import ROOT_LOGGER_NAME, RedactionFilter
-from agenttrust_core.redaction import Redactor
+from agenttrust_core.redaction import LayeredRedactor, Redactor
 
 __all__ = ["capture_log", "configure_logging", "redactor"]
 
 _FORMAT: Final = "%(levelname)s %(name)s: %(message)s"
 _FILE_FORMAT: Final = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 
-redactor = Redactor()
-"""Shared by every handler the CLI installs; commands add the secrets they load."""
+redactor = LayeredRedactor(Redactor())
+"""Shared by every handler the CLI installs; commands add the secrets they load.
+
+Known key formats and authentication headers are removed even before a project is
+loaded. Entropy is not: log lines mix run and trial ids with the message.
+"""
 
 
 class _StderrHandler(logging.StreamHandler[TextIO]):

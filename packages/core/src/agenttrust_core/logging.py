@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 
-from agenttrust_core.redaction import Redactor
+from agenttrust_core.redaction import LayeredRedactor, Redactor
 
 __all__ = ["ROOT_LOGGER_NAME", "RedactionFilter", "get_logger"]
 
@@ -30,25 +30,36 @@ def get_logger(name: str) -> logging.Logger:
 
 
 class RedactionFilter(logging.Filter):
-    """Handler filter that removes secret values from the message, traceback and stack.
+    """Handler filter that removes secrets from the message, traceback and stack.
 
     The message is formatted with its arguments first, so a secret passed as an
-    argument (``log.info("token %s", token)``) is redacted too.
+    argument (``log.info("token %s", token)``) is redacted too. A ``LayeredRedactor``
+    also removes known key formats and authentication headers. Entropy stays off:
+    a log line mixes identifiers with the message, and those identifiers look random.
     """
 
-    def __init__(self, redactor: Redactor) -> None:
+    def __init__(self, redactor: Redactor | LayeredRedactor) -> None:
         super().__init__()
         self.redactor = redactor
 
     def filter(self, record: logging.LogRecord) -> bool:
-        if not self.redactor:
+        # An empty exact-value redactor has nothing to do. A layered one always does:
+        # the detectors are on even when the project loaded no secrets.
+        if isinstance(self.redactor, Redactor) and not self.redactor:
             return True
-        record.msg = self.redactor.redact(record.getMessage())
+        try:
+            message = self.redactor.redact(record.getMessage())
+            exc_text = record.exc_text
+            if record.exc_info and not exc_text:
+                exc_text = logging.Formatter().formatException(record.exc_info)
+            if exc_text:
+                exc_text = self.redactor.redact(exc_text)
+            stack = self.redactor.redact(record.stack_info) if record.stack_info else None
+        except Exception:
+            # The record may contain the secret that made redaction fail. Drop it.
+            message, exc_text, stack = "log redaction failed", None, None
+        record.msg = message
         record.args = None
-        if record.exc_info and not record.exc_text:
-            record.exc_text = logging.Formatter().formatException(record.exc_info)
-        if record.exc_text:
-            record.exc_text = self.redactor.redact(record.exc_text)
-        if record.stack_info:
-            record.stack_info = self.redactor.redact(record.stack_info)
+        record.exc_text = exc_text
+        record.stack_info = stack
         return True

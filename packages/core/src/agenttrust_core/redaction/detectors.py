@@ -66,8 +66,9 @@ listed here.
 # The token is the secret; ``Bearer`` is part of the match, same as the other formats.
 # The alphabet is the entropy one, so a sentence period after the token stays.
 _BEARER: Final = re.compile(r"\bBearer\s+[A-Za-z0-9+/=_-]{20,}", re.IGNORECASE)
-# Group 1 is the password. The scheme, user and host stay.
-_URL_PASSWORD: Final = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^/\s:@]+:([^@\s]+)@")
+# Group 1 is the password. The scheme, user and host stay. Possessive quantifiers keep a
+# long run of scheme-like characters (a tool result with no URL) from backtracking.
+_URL_PASSWORD: Final = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*+://[^/\s:@]++:([^@\s]++)@")
 
 # ---------------------------------------------------------------- headers
 
@@ -111,6 +112,10 @@ def looks_random(value: str) -> bool:
     per character. A false positive only hides a value.
     """
     if not _ENTROPY_TOKEN.fullmatch(value):
+        return False
+    # One character class cannot clear the bar. These checks are C-level, so a long
+    # token of one case (common in payloads) does not walk the string three times.
+    if value.islower() or value.isupper() or value.isdigit():
         return False
     classes = sum(
         any(test(char) for char in value) for test in (str.islower, str.isupper, str.isdigit)
@@ -272,25 +277,52 @@ def _cookie_spans(text: str, start: int) -> list[tuple[int, int]]:
     return spans
 
 
+# A value that is already a marker was replaced by an earlier layer. Later layers must
+# leave it, so an exact secret stays ``[REDACTED:secret]`` and is not rewritten as a header.
+_MARKER_ONLY: Final = re.compile(r"\[REDACTED(?::[A-Za-z0-9_]+)?\]")
+
+
+def _marker_only(text: str) -> bool:
+    return _MARKER_ONLY.fullmatch(text.strip()) is not None
+
+
 def _header_spans(text: str) -> list[tuple[int, int]]:
     spans: list[tuple[int, int]] = []
     for match in _HEADER.finditer(text):
         name = match.group("name").lower().replace("_", "-")
         if name == _COOKIE:
-            spans.extend(_cookie_spans(text, match.end()))
-            continue
-        span = _value_span(text, match.end())
-        if span is not None:
-            spans.append(span)
+            found = _cookie_spans(text, match.end())
+        else:
+            span = _value_span(text, match.end())
+            found = [] if span is None else [span]
+        spans.extend(item for item in found if not _marker_only(text[item[0] : item[1]]))
     return spans
+
+
+# A line that contains none of these cannot match a known format. Checked before the
+# regexes, which otherwise rescan every long payload that is not a secret.
+_FORMAT_HINTS: Final = (
+    "sk-",
+    "AKIA",
+    "ASIA",
+    "gh",
+    "xox",
+    "AIza",
+    "_live_",
+    "hf_",
+    "PRIVATE KEY",
+)
 
 
 def _pattern_spans(text: str) -> list[tuple[int, int]]:
     spans: list[tuple[int, int]] = []
-    for _, pattern in KNOWN_SECRET_FORMATS:
-        spans.extend(match.span() for match in pattern.finditer(text))
-    spans.extend(match.span() for match in _BEARER.finditer(text))
-    spans.extend(match.span(1) for match in _URL_PASSWORD.finditer(text))
+    if any(hint in text for hint in _FORMAT_HINTS):
+        for _, pattern in KNOWN_SECRET_FORMATS:
+            spans.extend(match.span() for match in pattern.finditer(text))
+    if "://" in text:
+        spans.extend(match.span(1) for match in _URL_PASSWORD.finditer(text))
+    if "earer" in text.lower():
+        spans.extend(match.span() for match in _BEARER.finditer(text))
     return spans
 
 
@@ -311,7 +343,7 @@ def _contains_exemption(value: JsonValue, keep: Collection[str]) -> bool:
 def _redact_header_value(value: JsonValue, keep: Collection[str]) -> JsonValue:
     """Replace one header value. An exempt stretch inside a string or a list stays."""
     if isinstance(value, str):
-        if not value:
+        if not value or _marker_only(value):
             return value
         return _redact_spans(value, [(0, len(value))], REDACTED_HEADER, keep)
     # JSON has no bool-as-int: ``True`` must not become the marker.
@@ -336,7 +368,14 @@ def redact_patterns(text: str, *, keep: Collection[str] = ()) -> str:
     The match is replaced, not the word around it. In a URL only the password is
     replaced; the scheme, user and host stay.
     """
-    return _redact_spans(text, _pattern_spans(text), REDACTED_SECRET, keep)
+    spans = _pattern_spans(text)
+    if not spans:
+        return text
+    return _redact_spans(text, spans, REDACTED_SECRET, keep)
+
+
+# Substrings of every header name, in lower case, including the ``_`` spelling.
+_HEADER_HINTS: Final = ("authorization", "cookie", "api-key", "api_key", "auth-token", "auth_token")
 
 
 def redact_header_text(text: str, *, keep: Collection[str] = ()) -> str:
@@ -346,6 +385,9 @@ def redact_header_text(text: str, *, keep: Collection[str] = ()) -> str:
     of the line, the next quote or the next semicolon. ``Cookie`` is the exception:
     each value of ``a=b; c=d`` is replaced and the names stay.
     """
+    folded = text.lower()
+    if not any(hint in folded for hint in _HEADER_HINTS):
+        return text
     return _redact_spans(text, _header_spans(text), REDACTED_HEADER, keep)
 
 
@@ -379,4 +421,6 @@ def redact_entropy(text: str, *, keep: Collection[str] = ()) -> str:
         for match in _ENTROPY_TOKEN.finditer(text)
         if looks_random(match.group()) and not _entropy_exempt(match.group())
     ]
+    if not spans:
+        return text
     return _redact_spans(text, spans, REDACTED_ENTROPY, keep)

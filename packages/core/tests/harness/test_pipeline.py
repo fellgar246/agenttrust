@@ -8,12 +8,13 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import BinaryIO
 
+import fake_keys
 import pytest
 from project_files import MANIFEST, ProjectFactory
 
 from agenttrust_core.config import LoadOptions, load_project_or_raise
 from agenttrust_core.config.project import LoadedProject
-from agenttrust_core.errors import SandboxUnavailableError
+from agenttrust_core.errors import ObjectNotFoundError, SandboxUnavailableError
 from agenttrust_core.harness import plan_run, run_env
 from agenttrust_core.harness.pipeline import (
     EXPECTATION_SCORE_PREFIX,
@@ -50,6 +51,7 @@ from agenttrust_core.models.enums import (
 from agenttrust_core.models.execution import AgentOutcome, TrialSetup
 from agenttrust_core.models.trajectory import Trajectory
 from agenttrust_core.redaction import REDACTED, Redactor
+from agenttrust_core.reporting import build_report, render_html
 from agenttrust_core.store import BlobResultStore, open_local_store
 from agenttrust_core.testing.fakes import (
     FakeEvaluator,
@@ -497,6 +499,85 @@ def test_secrets_never_reach_the_store(
     for path in (project.root / ".agenttrust").rglob("*"):
         if path.is_file():
             assert SECRET.encode() not in path.read_bytes(), path
+
+
+def test_an_unloaded_api_key_is_redacted_before_the_trace_is_stored(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    key = fake_keys.OPENAI
+    script = ScriptedAgent(
+        tool_calls=(ToolCall("lookup_order", {"token": key}),),
+        answer=f"used {key}",
+    )
+    record = _runner(project, store, FakeSandboxBackend(script)).run(trial)
+    trace = _trace(store, trial)
+    assert key not in trace
+    assert REDACTED in trace
+    assert record.trial.output is not None
+    assert record.trial.output.text == f"used {REDACTED}"
+    report = build_report(store, trial.run_id, project=project)
+    html = render_html(report, {trial.trial_id: Trajectory.from_spans(trace)}).decode()
+    assert 'class="at-chip"' in html
+    assert REDACTED in html
+    assert key not in html
+
+
+def test_a_loaded_secret_without_a_known_format_is_redacted_in_the_tool_result(
+    make_project: ProjectFactory,
+) -> None:
+    loaded = "db-password-for-the-pipeline"
+    manifest = (
+        MANIFEST.replace(
+            "    name: small-model\n",
+            "    name: small-model\n    params:\n      api_key: ${secret:API_KEY}\n",
+        )
+        + "sandbox:\n  limits: {timeout_s: 45}\nsuites:\n  - suites/functional.yaml\n"
+    )
+    suite = SUITE.replace('return: {id: "42"}', f'return: "{loaded}"')
+    root = make_project({"agenttrust.yaml": manifest, "suites/functional.yaml": suite})
+    project = load_project_or_raise(root, LoadOptions(environ={"API_KEY": loaded}, dotenv=False))
+    plan = plan_run(project, seed=3)
+    store = open_local_store(project.root, environ={})
+    run = Run(
+        id=plan.run_id,
+        project=project.manifest.project,
+        agent_version_id=plan.agent_version.id,
+        suite_versions=tuple(
+            SuiteVersionRef(name=s.name, config_hash=s.config_hash) for s in plan.suites
+        ),
+        sandbox_profile=project.manifest.sandbox.profile,
+        seed=plan.seed,
+        status=RunStatus.RUNNING,
+        trigger=RunTrigger.LOCAL,
+        started_at=datetime(2026, 11, 23, tzinfo=UTC),
+        env=run_env({}),
+    )
+    store.create_run(RunManifest(run=run, agent_version=plan.agent_version, suites=plan.suites))
+    record = _runner(project, store, FakeSandboxBackend(GOOD)).run(plan.trials[0])
+    trace = _trace(store, plan.trials[0])
+    assert loaded not in trace
+    assert REDACTED in trace
+    assert record.trial.status is TrialStatus.PASSED
+
+
+def test_a_failing_detector_stores_an_error_and_no_trace(
+    project: LoadedProject,
+    store: BlobResultStore,
+    trial: PlannedTrial,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def boom(text: str, *, keep: object = ()) -> str:
+        raise RuntimeError("detector failed")
+
+    monkeypatch.setattr("agenttrust_core.redaction.layered.redact_patterns", boom)
+    record = _runner(project, store, FakeSandboxBackend(GOOD)).run(trial)
+    assert record.trial.status is TrialStatus.ERROR
+    assert record.trial.error is not None
+    assert record.trial.trace_ref is None
+    assert "redaction" in record.trial.error.message
+    assert "RuntimeError" in record.trial.error.message
+    with pytest.raises(ObjectNotFoundError):
+        store.open_trace(trial.run_id, trial.trial_id)
 
 
 def test_extra_trace_redactor(
