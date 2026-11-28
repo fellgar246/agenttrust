@@ -128,6 +128,19 @@ def test_a_line_that_is_not_json_has_no_entropy() -> None:
     assert REDACTED_SECRET in redacted
 
 
+def test_a_tool_error_is_a_payload() -> None:
+    span = {
+        "name": "tool.call",
+        "spanId": "0000000000000001",
+        "attributes": {"agenttrust.tool.error": fake_keys.RANDOM_TOKEN},
+        "status": {"code": "ERROR", "message": "the tool failed"},
+    }
+    redacted = redact_trace(json.dumps(span, sort_keys=True) + "\n", _redactor())
+    assert fake_keys.RANDOM_TOKEN not in redacted
+    assert REDACTED_ENTROPY in redacted
+    assert "the tool failed" in redacted
+
+
 def test_dict_attributes_redact_only_payload_names() -> None:
     span = {
         "name": "tool.call",

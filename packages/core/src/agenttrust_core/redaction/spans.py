@@ -1,8 +1,8 @@
 """Redact one trial's JSONL trace without touching the OpenTelemetry structure.
 
-Each line is a span. Payload values — tool arguments and results, ``gen_ai`` prompt and
-completion text, and ``status.message`` — go through :class:`LayeredRedactor` as JSON,
-including a string that itself holds JSON. Everything else on a JSON line is still
+Each line is a span. Payload values — tool arguments, results and errors, ``gen_ai``
+prompt and completion text, and ``status.message`` — go through :class:`LayeredRedactor`
+as JSON, including a string that itself holds JSON. Everything else on a JSON line is still
 scanned for exact values, headers and known formats, because those patterns are precise
 enough not to eat span ids. Entropy stays inside payloads. A line that is not JSON is
 redacted as text, with no entropy.
@@ -24,7 +24,9 @@ __all__ = ["redact_trace"]
 
 _log = logging.getLogger("agenttrust.redaction")
 
-_PAYLOAD_NAMES = frozenset({"agenttrust.tool.args", "agenttrust.tool.result"})
+_PAYLOAD_NAMES = frozenset(
+    {"agenttrust.tool.args", "agenttrust.tool.result", "agenttrust.tool.error"}
+)
 _PAYLOAD_PREFIXES = ("gen_ai.prompt", "gen_ai.completion", "gen_ai.input", "gen_ai.output")
 
 

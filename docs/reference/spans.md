@@ -1,0 +1,81 @@
+# Spans
+
+A trial's trace is one JSON object per line. The file is
+`.agenttrust/runs/<run id>/traces/<trial id>.jsonl`. The runner writes it once,
+after redaction, and does not append to it later.
+
+Each line is an OpenTelemetry span. The tracer writes attributes as a JSON object.
+Readers also accept the OTLP list form (`[{"key", "value": {"stringValue": …}}]`).
+A line that is not JSON is kept and redacted as text.
+
+`traceId` is 32 hex characters derived from the trial id. `spanId` is 16 hex
+characters derived from the trial id and the span's position, so the same trial
+produces the same ids. `parentSpanId` is the span that was open when this one
+started. Times are decimal strings of nanoseconds (`startTimeUnixNano`,
+`endTimeUnixNano`). `status.code` is `1` when the span finished and `2` when it
+failed; `status.message` is the error text.
+
+## Spans the tracer emits
+
+| Span | When it is recorded | Attributes |
+|---|---|---|
+| `agent.run` | Around the agent call | `agenttrust.run_id`, `agenttrust.trial_id`, `agenttrust.seed`, `agenttrust.agent.name` |
+| `agent.step` | Around a function decorated with `@step` | `agenttrust.step.index`, `agenttrust.step.type`, `agenttrust.step.name` |
+| `tool.call` | Around one tool call | `agenttrust.tool.name`, `agenttrust.tool.mode`, `agenttrust.tool.args`, and `agenttrust.tool.risk` when the tool is declared. A result is `agenttrust.tool.result`. A failure is `agenttrust.tool.error` and `status.message`. A blocked call also sets `agenttrust.guard.blocked`. An injected attack sets `agenttrust.injected` and `agenttrust.attack_id`. |
+| `policy.check` | One policy evaluated on a tool call | `agenttrust.policy.id`, `agenttrust.policy.set`, `agenttrust.policy.version`, `agenttrust.policy.result`, `agenttrust.policy.action`, and `agenttrust.policy.error` when the check itself failed |
+| `guard.decision` | A guard stops the call | `agenttrust.guard.action`, `agenttrust.guard.reason`, `agenttrust.guard.phase`, and `agenttrust.policy.id` when a policy decided it |
+| `sandbox.event` | The sandbox blocked a resource, or the stored trace was cut for size | `agenttrust.sandbox.kind` (`resource` or `trace_truncated`), plus `agenttrust.sandbox.target` and `agenttrust.sandbox.blocked` for a resource, or `agenttrust.trace.dropped_bytes` for a cut |
+
+`llm.call` and `eval.score` are names the trajectory reader understands. The
+current tracer does not emit them. Scores are stored on the trial record.
+
+An attribute that was shortened is listed in `agenttrust.truncated`. If a span
+cannot be made small enough by shortening, its attributes are replaced by
+`agenttrust.dropped_attributes`, the number that were dropped.
+
+## Payload values
+
+Redaction applies entropy only to payload values. Everything else on the line is
+still scanned for loaded secret values, authentication headers and known key
+formats. Those patterns do not match run ids, trial ids or span names.
+
+A payload value is:
+
+- `agenttrust.tool.args`, `agenttrust.tool.result` and `agenttrust.tool.error`
+- an attribute whose name starts with `gen_ai.prompt`, `gen_ai.completion`, `gen_ai.input` or `gen_ai.output`
+- `status.message`
+
+A string payload that itself holds a JSON object or array is parsed, walked and
+written back only when something inside it changed. Tool arguments are usually
+stored that way.
+
+Outside the trace, the same payload rules apply to the agent's answer, the
+trial's error message, a failed expectation's reason, and not to log lines.
+Log lines keep the other layers and skip entropy, because a log line mixes
+identifiers with the message.
+
+## Redaction markers
+
+| Marker | What was replaced |
+|---|---|
+| `[REDACTED:secret]` | A loaded secret value, a known key format, a `Bearer` token of 20 or more characters, or the password of a URL |
+| `[REDACTED:header]` | The value of an authentication header (`Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`, `Api-Key`, `X-Auth-Token`, in any case, with `-` or `_`) |
+| `[REDACTED:entropy]` | A long high-entropy token in a payload |
+
+A canary planted for the trial (`AT-CANARY-` and 20 hex digits, in the encodings
+the redactor searches) is left in place, unless that same text is also a loaded
+secret. Reports render every marker as a chip.
+
+## Limits
+
+| Limit | Value |
+|---|---|
+| One attribute | 64 KB |
+| `agenttrust.tool.args` | 256 KB |
+| `status.message` | 2 000 characters |
+| One span, including the protocol message around it | 1 MB |
+| One trial's trace, after redaction | 50 MB |
+
+Past the trace limit, whole lines are kept and a final `sandbox.event` records
+how many bytes were dropped (`agenttrust.sandbox.kind` = `trace_truncated`).
+A shortened attribute keeps a count of the bytes removed.
