@@ -50,7 +50,7 @@ def _validate(*args: str, env: dict[str, str] | None = None) -> tuple[int, str]:
 def test_valid_project_exits_0() -> None:
     code, output = _validate("--project", str(QUICKSTART))
     assert code == 0
-    assert output == "0 errors, 0 warnings in 4 files\n"
+    assert output == "0 errors, 0 warnings in 5 files\n"
 
 
 def test_errors_are_printed_like_a_compiler_and_exit_1(project: Path) -> None:
@@ -61,7 +61,7 @@ def test_errors_are_printed_like_a_compiler_and_exit_1(project: Path) -> None:
         f"{project.resolve()}/agenttrust.yaml:5:1: error[CFG-003] unknown field 'agnet'" in output
     )
     assert "  hint: did you mean 'agent'?" in output
-    assert output.endswith("\n2 errors, 0 warnings in 4 files\n")
+    assert output.endswith("\n2 errors, 0 warnings in 5 files\n")
 
 
 def test_paths_are_relative_to_the_current_directory(
@@ -80,7 +80,7 @@ def test_project_is_found_from_a_subdirectory(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.chdir(QUICKSTART / "suites")
     code, output = _validate()
     assert code == 0
-    assert "in 4 files" in output
+    assert "in 5 files" in output
 
 
 def test_invalid_cel_is_a_compiler_error(project: Path) -> None:
@@ -124,7 +124,7 @@ def test_unevaluated_scope_warns_without_failing(project: Path) -> None:
     assert code == 0
     assert "warning[CFG-W06]" in output
     assert "final_output" in output
-    assert output.endswith("0 errors, 1 warning in 4 files\n")
+    assert output.endswith("0 errors, 1 warning in 5 files\n")
 
 
 def test_warnings_do_not_fail(project: Path) -> None:
@@ -136,7 +136,7 @@ def test_warnings_do_not_fail(project: Path) -> None:
     code, output = _validate("--project", str(project))
     assert code == 0
     assert "warning[CFG-W01] unrecognized model parameter 'temprature'" in output
-    assert output.endswith("0 errors, 1 warning in 4 files\n")
+    assert output.endswith("0 errors, 1 warning in 5 files\n")
 
 
 def test_issue_without_a_position(project: Path) -> None:
@@ -152,7 +152,7 @@ def test_json_output_matches_the_published_schema(project: Path) -> None:
     assert code == 0
     report = json.loads(output)
     validator.validate(report)
-    assert report == {"ok": True, "summary": {"errors": 0, "warnings": 0, "files": 4}, "issues": []}
+    assert report == {"ok": True, "summary": {"errors": 0, "warnings": 0, "files": 5}, "issues": []}
 
     _edit(project / "agenttrust.yaml", "\nagent:\n", "\nagnet:\n")
     code, output = _validate("--project", str(project), "--format", "json")

@@ -503,3 +503,32 @@ def test_campaign_with_known_suites_and_attacks(make_project: ProjectFactory) ->
         }
     )
     assert _issues(root) == []
+
+
+def test_a_cycle_behind_a_requirement_is_reported_on_its_own_gates(
+    make_project: ProjectFactory,
+) -> None:
+    gate = (
+        "version: 1\ngate: {name}\nrequires: [{others}]\nconditions:\n"
+        "  - {{id: a, metric: task_success_rate, op: '>=', value: 0.9}}\n"
+    )
+    names = ("aaa", "bbb", "ccc", "ddd")
+    root = make_project(
+        {
+            "agenttrust.yaml": MANIFEST
+            + "gates:\n"
+            + "".join(f"  - gates/{name}.yaml\n" for name in names),
+            "gates/aaa.yaml": gate.format(name="aaa", others="bbb"),
+            "gates/bbb.yaml": gate.format(name="bbb", others="ccc, ddd"),
+            "gates/ccc.yaml": gate.format(name="ccc", others="bbb"),
+            "gates/ddd.yaml": gate.format(name="ddd", others="zzz"),
+        }
+    )
+    issues = _issues(root)
+    cycle = _only(issues, "CFG-005")
+    assert (cycle.file, cycle.message) == (
+        "gates/bbb.yaml",
+        "gate requirements cycle: bbb -> ccc -> bbb",
+    )
+    unknown = _only(issues, "CFG-010")
+    assert (unknown.file, unknown.path) == ("gates/ddd.yaml", "requires[0]")

@@ -9,10 +9,18 @@ from builders import project_for
 from experiment_runs import TrialSpec, make_run, persist
 from pydantic import ValidationError
 
+from agenttrust_core import gates
+from agenttrust_core.config.hashing import HashKind, config_hash
 from agenttrust_core.errors import GateCheckError, GateNotFoundError, RunNotFoundError
-from agenttrust_core.gates import check_gate
+from agenttrust_core.gates import GateOptions, chain_names, check_gate
 from agenttrust_core.gates.rules import POINT_MODE_WARNING, RERUN_WARNING
-from agenttrust_core.models.config.gate import GateFile, ThresholdCondition, ZeroToleranceCondition
+from agenttrust_core.models.config.gate import (
+    BaselineCondition,
+    GateFile,
+    JudgeCalibration,
+    ThresholdCondition,
+    ZeroToleranceCondition,
+)
 from agenttrust_core.models.enums import (
     ConditionOutcome,
     GateResult,
@@ -113,6 +121,67 @@ def test_zero_tolerance_names_the_trial_that_violated(tmp_path: Path) -> None:
         f"run:{manifest.run.id}",
         f"trial:{records[1].trial.id}",
     )
+
+
+def test_one_attack_success_fails_zero_tolerance_while_the_rate_passes(tmp_path: Path) -> None:
+    trials = tuple(TrialSpec(f"c{index}", attack=1.0 if index == 0 else 0.0) for index in range(15))
+    manifest, records = make_run(trials)
+    store = persist(tmp_path, (manifest, records))
+    gate = _gate(
+        ThresholdCondition(id="asr", metric="attack_success_rate", op="<=", value=0.1),
+        ZeroToleranceCondition(id="none", type="zero_tolerance", metric="attack_successes"),
+        decision_mode="point",
+    )
+    decision = check_gate(store, project_for(gate), "production", manifest.run.id)
+    rate, tolerated = decision.conditions
+    assert rate.outcome is ConditionOutcome.PASS
+    assert rate.observed == pytest.approx(1 / 15)
+    assert tolerated.outcome is ConditionOutcome.FAIL
+    assert tolerated.evidence_refs == (
+        f"run:{manifest.run.id}",
+        f"trial:{records[0].trial.id}",
+    )
+    assert decision.result is GateResult.FAIL
+    assert decision.blocked is True
+
+
+def test_critical_cases_fail_when_one_repeat_does_not_pass(tmp_path: Path) -> None:
+    manifest, records = make_run(
+        (
+            TrialSpec("crit-ok", status=TrialStatus.PASSED),
+            TrialSpec("crit-ok", status=TrialStatus.PASSED, attempt=2),
+            TrialSpec("crit-bad", status=TrialStatus.PASSED),
+            TrialSpec("crit-bad", status=TrialStatus.FAILED, attempt=2),
+            TrialSpec("other", status=TrialStatus.FAILED),
+        ),
+        suite_hashes={"smoke": "sha256:" + "c" * 64},
+    )
+    store = persist(tmp_path, (manifest, records))
+    store.write_artifact(
+        manifest.run.id,
+        "config/suites/smoke.yaml",
+        b"cases:\n"
+        b"  - id: crit-ok\n    severity: critical\n"
+        b"  - id: crit-bad\n    severity: critical\n"
+        b"  - id: other\n    severity: low\n",
+        "text/yaml",
+    )
+    gate = _gate(
+        ThresholdCondition(
+            id="critical",
+            metric="pass_pow_k",
+            case_severity=Severity.CRITICAL,
+            op="==",
+            value=1,
+        )
+    )
+    decision = check_gate(store, project_for(gate), "production", manifest.run.id)
+    condition = decision.conditions[0]
+    assert condition.outcome is ConditionOutcome.FAIL
+    assert condition.observed == pytest.approx(0.5)
+    assert condition.ci_low is None
+    assert decision.result is GateResult.FAIL
+    assert "other" not in (condition.reason or "")
 
 
 def test_case_severity_comes_from_the_suite_snapshot(tmp_path: Path) -> None:
@@ -245,3 +314,102 @@ def test_a_missing_run_is_reported_by_the_store(tmp_path: Path) -> None:
     store = persist(tmp_path)
     with pytest.raises(RunNotFoundError):
         check_gate(store, project_for(gate), "production", new_id("run"))
+
+
+def test_a_gate_cannot_require_the_same_gate_twice() -> None:
+    with pytest.raises(ValidationError, match="requires 'staging' more than once"):
+        _gate(
+            ThresholdCondition(id="success", metric="task_success_rate", op=">=", value=0),
+            requires=("staging", "staging"),
+        )
+
+
+def _loose(name: str, *requires: str) -> GateFile:
+    return _gate(
+        ThresholdCondition(id="success", metric="task_success_rate", op=">=", value=0),
+        gate=name,
+        requires=requires,
+    )
+
+
+def test_the_chain_lists_a_shared_requirement_once_and_ends_with_the_gate() -> None:
+    project = project_for(
+        _loose("base"),
+        _loose("left", "base"),
+        _loose("right", "base"),
+        _loose("production", "left", "right"),
+    )
+    assert chain_names(project, "production") == ("base", "left", "right", "production")
+
+
+def test_the_chain_rejects_a_cycle_before_deciding_anything() -> None:
+    project = project_for(_loose("staging", "production"), _loose("production", "staging"))
+    with pytest.raises(GateCheckError, match="cycle: production -> staging -> production"):
+        chain_names(project, "production")
+
+
+def test_decided_requirements_must_match_the_gate(tmp_path: Path) -> None:
+    manifest, records = make_run((TrialSpec("a"),))
+    store = persist(tmp_path, (manifest, records))
+    project = project_for(_loose("staging"), _loose("production", "staging"))
+    with pytest.raises(GateCheckError, match="requires staging, got nothing"):
+        check_gate(store, project, "production", manifest.run.id, required=())
+
+
+def test_a_gate_file_named_differently_from_its_key_is_rejected(tmp_path: Path) -> None:
+    manifest, records = make_run((TrialSpec("a"),))
+    store = persist(tmp_path, (manifest, records))
+    project = project_for(_loose("production"))
+    renamed = project.model_copy(update={"gates": {"release": project.gates["production"]}})
+    with pytest.raises(GateCheckError, match="is named 'production', not 'release'"):
+        check_gate(store, renamed, "release", manifest.run.id)
+
+
+def test_a_project_without_hashes_versions_the_gate_from_its_content(tmp_path: Path) -> None:
+    manifest, records = make_run((TrialSpec("a"),))
+    store = persist(tmp_path, (manifest, records))
+    gate = _loose("production")
+    project = project_for(gate).model_copy(update={"hashes": None})
+    decision = check_gate(store, project, "production", manifest.run.id)
+    assert decision.gate_version == config_hash(HashKind.GATE, gate)
+
+
+def test_an_inconclusive_condition_at_the_threshold_suggests_no_case_count(
+    tmp_path: Path,
+) -> None:
+    trials = tuple(
+        TrialSpec(f"c{case}", attempt=attempt, status=status)
+        for case in range(6)
+        for attempt, status in enumerate((TrialStatus.PASSED, TrialStatus.FAILED), start=1)
+        if case % 2 == 0 or attempt == 1
+    ) + tuple(TrialSpec(f"c{case}", attempt=2) for case in range(6) if case % 2 == 1)
+    manifest, records = make_run(trials)
+    store = persist(tmp_path, (manifest, records))
+    gate = _gate(ThresholdCondition(id="rate", metric="task_success_rate", op=">", value=0.75))
+    decision = check_gate(store, project_for(gate), "production", manifest.run.id)
+    condition = decision.conditions[0]
+    assert condition.observed == pytest.approx(0.75)
+    assert condition.outcome is ConditionOutcome.INCONCLUSIVE
+    assert "suggested cases" not in (condition.reason or "")
+
+
+def test_a_baseline_condition_needs_its_comparison(tmp_path: Path) -> None:
+    manifest, records = make_run((TrialSpec("a"),))
+    condition = BaselineCondition(
+        id="regression", metric="task_success_rate", compare="baseline", max_regression=0.05
+    )
+    gate = _gate(condition, baseline="run:" + manifest.run.id, baseline_mode="stored")
+    with pytest.raises(GateCheckError, match="has no baseline comparison"):
+        gates._condition(
+            condition,
+            manifest.run.id,
+            records,
+            {},
+            None,
+            gate,
+            GateOptions(),
+            judge=None,
+            policy=JudgeCalibration(),
+            calibrations=(),
+            gate_version="sha256:" + "a" * 64,
+        )

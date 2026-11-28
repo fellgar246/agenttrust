@@ -737,3 +737,30 @@ def test_tag_listing_ignores_nested_keys(store: BlobResultStore, run: RunManifes
     store.set_tag("prod-current", run.run.id)
     store.objects.put("tags/old/prod-current", run.run.id.encode())
     assert store.list_tags() == [("prod-current", run.run.id)]
+
+
+def test_record_listings_skip_a_record_deleted_after_listing(
+    store: BlobResultStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    decision = _decision()
+    store.write_gate_decision(decision)
+    override = _override(decision.id)
+    store.write_gate_override(override)
+    calibration = _calibration()
+    store.write_judge_calibration(calibration)
+
+    def gone_decision(decision_id: str) -> GateDecision:
+        raise GateDecisionNotFoundError(decision_id)
+
+    def gone_override(override_id: str) -> GateOverride:
+        raise GateOverrideNotFoundError(override_id)
+
+    def gone_calibration(calibration_id: str) -> JudgeCalibrationRecord:
+        raise JudgeCalibrationNotFoundError(calibration_id)
+
+    monkeypatch.setattr(store, "get_gate_decision", gone_decision)
+    monkeypatch.setattr(store, "get_gate_override", gone_override)
+    monkeypatch.setattr(store, "get_judge_calibration", gone_calibration)
+    assert store.list_gate_decisions() == []
+    assert store.list_gate_overrides() == []
+    assert store.list_judge_calibrations() == []

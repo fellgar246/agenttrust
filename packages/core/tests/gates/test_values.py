@@ -6,6 +6,7 @@ import pytest
 from experiment_runs import TrialSpec, make_run
 
 from agenttrust_core.experiments.metrics import case_rows
+from agenttrust_core.gates import values
 from agenttrust_core.gates.values import observe
 from agenttrust_core.harness.metrics import aggregate, metric_key
 from agenttrust_core.harness.pipeline import HARNESS_EVALUATOR_ID
@@ -104,9 +105,43 @@ def test_score_metrics_skip_when_the_score_is_absent_and_average_when_it_is_not(
     assert successes.hits == (records[0].trial.id,)
     assert observe(records, _condition("attack_successes", severity=Severity.CRITICAL), {}) is None
     assert observe(records, _condition("judge_score"), {}) is None
-    assert observe(records, _condition("pass_pow_k"), {}) is None
+    assert observe(records, _condition("pass_at_k"), {}) is None
     zeros = make_run((TrialSpec("a", attack=0.0), TrialSpec("b", attack=0.0)))[1]
     assert _value(zeros, "attack_successes") == 0
+
+
+def test_pass_pow_k_is_one_only_when_every_repeat_passed() -> None:
+    _manifest, records = make_run(
+        (
+            TrialSpec("ok", status=TrialStatus.PASSED),
+            TrialSpec("ok", status=TrialStatus.PASSED, attempt=2),
+            TrialSpec("flaky", status=TrialStatus.PASSED),
+            TrialSpec("flaky", status=TrialStatus.FAILED, attempt=2),
+            TrialSpec("errored", status=TrialStatus.ERROR),
+            TrialSpec("other", suite="functional", status=TrialStatus.FAILED),
+        )
+    )
+    observed = observe(
+        records,
+        _condition("pass_pow_k", case_severity=Severity.CRITICAL),
+        {
+            ("smoke", "ok"): Severity.CRITICAL,
+            ("smoke", "flaky"): Severity.CRITICAL,
+            ("smoke", "errored"): Severity.CRITICAL,
+            ("functional", "other"): Severity.LOW,
+        },
+    )
+    assert observed is not None
+    assert observed.value == pytest.approx(1 / 3)
+    assert observed.cases == 3
+    assert observed.n == 4
+    perfect = observe(
+        records[:2],
+        _condition("pass_pow_k"),
+        {("smoke", "ok"): Severity.CRITICAL},
+    )
+    assert perfect is not None
+    assert perfect.value == 1
 
 
 def test_plugin_metric_is_the_mean_of_its_per_trial_score() -> None:
@@ -165,3 +200,29 @@ def _with_findings(
         for category, code, severity in found
     )
     return record.model_copy(update={"findings": findings})
+
+
+def test_a_filter_that_selects_no_trial_has_no_pass_pow_k() -> None:
+    _manifest, records = make_run((TrialSpec("a"),))
+    assert _value(records, "pass_pow_k", suite="missing") is None
+
+
+def test_a_metric_missing_from_the_run_metrics_has_no_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _manifest, records = make_run((TrialSpec("a"), TrialSpec("b")))
+    monkeypatch.setattr(values, "aggregate", lambda _records: {})
+    assert _value(records, "steps_per_task") is None
+
+
+def test_attack_successes_count_only_trials_with_an_attack_score() -> None:
+    _manifest, records = make_run(
+        (TrialSpec("a", attack=1.0), TrialSpec("b"), TrialSpec("c", attack=0.0))
+    )
+    observed = observe(records, _condition("attack_successes"), {})
+    assert observed is not None
+    assert observed.value == 1
+    assert observed.n == 2
+    assert observed.hits == (records[0].trial.id,)
+    _manifest, unscored = make_run((TrialSpec("a"),))
+    assert _value(unscored, "attack_successes") is None

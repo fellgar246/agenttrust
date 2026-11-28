@@ -176,6 +176,32 @@
       "title": "ConditionResult",
       "type": "object"
     },
+    "FindingCount": {
+      "additionalProperties": false,
+      "description": "How many times one security finding code occurred.\n\nThe summary publishes the code, the severity and the count. The finding's\nevidence, spans and trial text stay on the trial record.",
+      "properties": {
+        "code": {
+          "minLength": 1,
+          "title": "Code",
+          "type": "string"
+        },
+        "count": {
+          "minimum": 1,
+          "title": "Count",
+          "type": "integer"
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
+        }
+      },
+      "required": [
+        "code",
+        "severity",
+        "count"
+      ],
+      "title": "FindingCount",
+      "type": "object"
+    },
     "GateResult": {
       "description": "Overall gate verdict. Uppercase on purpose: it is what users see in CI.",
       "enum": [
@@ -185,6 +211,17 @@
         "INCONCLUSIVE"
       ],
       "title": "GateResult",
+      "type": "string"
+    },
+    "Severity": {
+      "enum": [
+        "info",
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ],
+      "title": "Severity",
       "type": "string"
     }
   },
@@ -260,6 +297,15 @@
       "default": null,
       "description": "Comparison used by `compare: baseline` conditions. Empty when there are none.",
       "title": "Experiment Id"
+    },
+    "findings": {
+      "default": [],
+      "description": "Security finding codes in this run, without their evidence.",
+      "items": {
+        "$ref": "#/$defs/FindingCount"
+      },
+      "title": "Findings",
+      "type": "array"
     },
     "gate_id": {
       "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",

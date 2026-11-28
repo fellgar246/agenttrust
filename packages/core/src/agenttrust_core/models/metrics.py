@@ -103,7 +103,7 @@ _CLASS: Final[Mapping[StandardMetric, MetricClass]] = {
 METRIC_CLASS: Final[Mapping[str, MetricClass]] = MappingProxyType(
     {metric.value: kind for metric, kind in _CLASS.items()}
 )
-"""Reduction class of each standard metric (GATE-FR-01.c)."""
+"""Reduction class of each standard metric."""
 
 COUNT_METRICS: Final = frozenset(name for name, kind in METRIC_CLASS.items() if kind == "count")
 """Counts are decided from the observed total, without a confidence interval."""

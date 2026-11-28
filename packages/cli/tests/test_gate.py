@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -11,10 +12,17 @@ from click.testing import Result
 from experiment_runs import TrialSpec, make_run, persist
 from typer.testing import CliRunner
 
+from agenttrust_cli.commands import gate as gate_command
 from agenttrust_cli.main import app
-from agenttrust_core.models.enums import RunStatus, Severity
+from agenttrust_cli.output import make_console
+from agenttrust_cli.projects import open_project
+from agenttrust_core.config import ResolveMode
+from agenttrust_core.errors import GateCheckError
+from agenttrust_core.models.config.gate import BaselineCondition, GateFile
+from agenttrust_core.models.domain import GateDecision
+from agenttrust_core.models.enums import GateResult, RunStatus, Severity
 from agenttrust_core.models.ids import new_id
-from agenttrust_core.store import BlobResultStore
+from agenttrust_core.store import BlobResultStore, open_local_store
 
 REPO = Path(__file__).resolve().parents[3]
 QUICKSTART = REPO / "examples" / "quickstart"
@@ -380,3 +388,189 @@ def _override(
             "--no-color",
         ],
     )
+
+
+def test_every_gate_command_needs_a_project_that_loads(tmp_path: Path) -> None:
+    project, run_id = _project(tmp_path)
+    (project / "agenttrust.yaml").write_text("version: 1\n", encoding="utf-8")
+    checked = _invoke(project, "release", "--run", run_id, "--no-color")
+    override = _override(project, new_id("gdc"), "2099-01-01")
+    status = runner.invoke(
+        app, ["gate", "status", "release", "--project", str(project), "--no-color"]
+    )
+    for result in (checked, override, status):
+        assert result.exit_code == 2, result.output
+        assert "the project did not load" in result.stderr
+
+
+def test_an_unreadable_store_exits_2(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project, run_id = _project(tmp_path)
+
+    def refuse(*_args: object, **_kwargs: object) -> BlobResultStore:
+        raise OSError(13, "Permission denied", str(project / ".agenttrust"))
+
+    monkeypatch.setattr("agenttrust_cli.commands.gate.open_local_store", refuse)
+    result = _invoke(project, "release", "--run", run_id, "--no-color")
+    assert result.exit_code == 2
+    assert "Permission denied" in result.stderr
+    status = runner.invoke(
+        app, ["gate", "status", "release", "--project", str(project), "--no-color"]
+    )
+    assert status.exit_code == 2
+    assert "Permission denied" in status.stderr
+
+
+def test_an_override_names_a_decision_id_and_a_readable_expiry(tmp_path: Path) -> None:
+    project, _run_id = _project(tmp_path)
+    bad_id = _override(project, "not-a-decision", "2099-01-01")
+    assert bad_id.exit_code == 2
+    assert "not-a-decision" in bad_id.stderr
+    bad_date = _override(project, new_id("gdc"), "next week")
+    assert bad_date.exit_code == 2
+    assert bad_date.stderr
+    assert _overrides(project) == []
+
+
+def test_an_override_prints_json_and_reports_a_store_it_cannot_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, run_id = _project(tmp_path)
+    _invoke(project, "release", "--run", run_id, "--no-color")
+    decision_id = json.loads(_decisions(project)[0].read_text(encoding="utf-8"))["id"]
+    printed = runner.invoke(
+        app,
+        [
+            "gate",
+            "override",
+            decision_id,
+            "--justification",
+            "accepted",
+            "--approver",
+            "ada",
+            "--expires",
+            "2099-01-01T12:00:00+02:00",
+            "--format",
+            "json",
+            "--project",
+            str(project),
+        ],
+    )
+    assert printed.exit_code == 0, printed.output
+    document = json.loads(printed.stdout)
+    assert document["decision_id"] == decision_id
+    assert document["expires_at"] == "2099-01-01T10:00:00Z"
+
+    def refuse(self: BlobResultStore, override: object) -> None:
+        raise OSError(28, "No space left on device", str(project / ".agenttrust"))
+
+    monkeypatch.setattr(BlobResultStore, "write_gate_override", refuse)
+    full = _override(project, decision_id, "2099-01-01T12:00:00")
+    assert full.exit_code == 2
+    assert "No space left on device" in full.stderr
+
+
+def test_status_prints_json_and_rejects_an_unknown_gate(tmp_path: Path) -> None:
+    project, run_id = _project(tmp_path)
+    _invoke(project, "release", "--run", run_id, "--no-color")
+    decision = json.loads(_decisions(project)[0].read_text(encoding="utf-8"))
+    printed = runner.invoke(
+        app, ["gate", "status", "release", "--format", "json", "--project", str(project)]
+    )
+    assert printed.exit_code == 1, printed.output
+    assert json.loads(printed.stdout) == {
+        "blocked": True,
+        "created_at": decision["created_at"].replace("+00:00", "Z")[:19] + "Z",
+        "decision_id": decision["id"],
+        "gate": "release",
+        "result": "INCONCLUSIVE",
+    }
+    unknown = runner.invoke(
+        app, ["gate", "status", "releas", "--project", str(project), "--no-color"]
+    )
+    assert unknown.exit_code == 2
+    assert "did you mean 'release'?" in unknown.stderr
+
+
+@pytest.mark.parametrize(
+    ("result", "blocked", "color"),
+    [
+        (GateResult.FAIL, True, "red"),
+        (GateResult.INCONCLUSIVE, True, "orange"),
+        (GateResult.PASS, False, "green"),
+        (GateResult.WARN, False, "yellow"),
+        (GateResult.FAIL, False, "yellow"),
+    ],
+)
+def test_the_badge_color_follows_the_result_and_blocking(
+    result: GateResult, blocked: bool, color: str
+) -> None:
+    decision = GateDecision(
+        id=new_id("gdc"),
+        gate_id="release",
+        gate_version="sha256:" + "a" * 64,
+        run_id=new_id("run"),
+        result=result,
+        blocked=blocked,
+        decision_mode="interval",
+        confidence=0.95,
+        inputs_digest="sha256:" + "b" * 64,
+        created_at=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    assert json.loads(gate_command._badge(decision))["color"] == color
+
+
+def test_a_stored_baseline_gate_is_decided_without_running_anything(tmp_path: Path) -> None:
+    project, run_id = _project(tmp_path)
+    baseline, records = make_run(
+        tuple(_spec(f"c{index}", attack=0.0) for index in range(20)), project="quickstart"
+    )
+    persist(project, (baseline, records))
+    (project / "gates" / "drift.yaml").write_text(
+        "version: 1\n"
+        "gate: drift\n"
+        "baseline: tag:prod-current\n"
+        "baseline_mode: stored\n"
+        "conditions:\n"
+        "  - id: success\n"
+        "    metric: task_success_rate\n"
+        "    compare: baseline\n"
+        "    max_regression: 0.05\n",
+        encoding="utf-8",
+    )
+    manifest = project / "agenttrust.yaml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            "  - gates/quality.yaml\n", "  - gates/quality.yaml\n  - gates/drift.yaml\n"
+        ),
+        encoding="utf-8",
+    )
+    result = _invoke(
+        project, "drift", "--run", run_id, "--baseline", f"run:{baseline.run.id}", "--no-color"
+    )
+    assert result.exit_code == 0, result.output
+    assert "fresh" not in result.stderr
+    stored = json.loads(_decisions(project)[0].read_text(encoding="utf-8"))
+    assert stored["baseline_run_id"] == baseline.run.id
+
+
+def test_a_fresh_gate_without_a_baseline_reference_is_an_error(tmp_path: Path) -> None:
+    project, run_id = _project(tmp_path)
+    loaded = open_project(project, ResolveMode.LENIENT, make_console(no_color=True))[1].project
+    assert loaded is not None
+    condition = BaselineCondition(
+        id="success", metric="task_success_rate", compare="baseline", max_regression=0.05
+    )
+    gate = GateFile(version=1, gate="drift", baseline="tag:prod-current", conditions=(condition,))
+    unset = gate.model_copy(update={"baseline": None})
+    entry = loaded.gates["release"].model_copy(update={"model": unset})
+    project_model = loaded.model_copy(update={"gates": {"drift": entry}})
+    with pytest.raises(GateCheckError, match="the gate sets no baseline"):
+        gate_command._fresh_baseline(
+            make_console(no_color=True, stderr=True),
+            open_local_store(project),
+            project,
+            project_model,
+            "drift",
+            run_id,
+            None,
+        )

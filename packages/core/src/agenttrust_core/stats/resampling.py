@@ -242,10 +242,9 @@ def case_bootstrap(
 ) -> Interval:
     """Expanded-percentile interval for one run. Cases are drawn with replacement.
 
-    Every trial of a drawn case stays with it. ``seed`` fixes the draws.
+    Every trial of a drawn case stays with it. ``seed`` fixes the draws. ``data``
+    always has at least one case.
     """
-    if data.n_cases < 1:
-        raise ValueError("case bootstrap needs at least one case")
     draws = _as_count("resamples", resamples)
     rng = np.random.default_rng(_as_seed(seed))
     estimate = _finite(float(statistic(data)))

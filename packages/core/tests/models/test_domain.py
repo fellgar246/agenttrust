@@ -345,3 +345,48 @@ def test_comparisons_and_frontier_points_follow_the_run_ids() -> None:
     frontier = d.CostQualityFrontier(points=(point(a), point(c), point(b)))
     with pytest.raises(ValidationError, match="frontier points must follow"):
         d.Experiment(**fields, comparisons=(comparison(b), comparison(c)), frontier=frontier)
+
+
+# ---------------------------------------------------------------- Gate records
+
+NOW = datetime(2026, 11, 27, tzinfo=UTC)
+
+
+def test_a_calibration_use_rejects_a_lower_bound_above_kappa() -> None:
+    with pytest.raises(ValidationError, match="ci_low cannot be above kappa"):
+        d.CalibrationUse(rubric="r", judge="j", state="calibrated", kappa=0.5, ci_low=0.6)
+
+
+def _calibration(**fields: Any) -> d.JudgeCalibrationRecord:
+    values: dict[str, Any] = {
+        "id": new_id("cal"),
+        "rubric": "rubrics/quality.md",
+        "judge": "haiku",
+        "state": "calibrated",
+        "created_at": NOW,
+    }
+    values.update(fields)
+    return d.JudgeCalibrationRecord.model_validate(values)
+
+
+@pytest.mark.parametrize("rubric", ["   ", "two\nlines", "bell\x07", "del\x7f"])
+def test_a_judge_calibration_needs_a_single_line(rubric: str) -> None:
+    with pytest.raises(ValidationError, match="single line"):
+        _calibration(rubric=rubric)
+
+
+def test_a_judge_calibration_rejects_a_lower_bound_above_kappa() -> None:
+    with pytest.raises(ValidationError, match="ci_low cannot be above kappa"):
+        _calibration(kappa=0.5, ci_low=0.6, ci_high=0.9)
+
+
+def test_an_override_must_expire_after_it_is_recorded() -> None:
+    with pytest.raises(ValidationError, match="expires_at must be after created_at"):
+        d.GateOverride(
+            id=new_id("ovr"),
+            decision_id=new_id("gdc"),
+            justification="accepted",
+            approver="ada",
+            expires_at=NOW,
+            created_at=NOW,
+        )

@@ -11,8 +11,14 @@ from experiment_runs import TrialSpec, make_run, persist
 
 from agenttrust_core.gates import check_gate, render_gate_junit, render_summary, render_text
 from agenttrust_core.models.config import GateFile, ThresholdCondition
-from agenttrust_core.models.domain import ConditionResult, GateDecision
-from agenttrust_core.models.enums import ConditionOutcome, GateResult, Severity, TrialStatus
+from agenttrust_core.models.domain import ConditionResult, Finding, GateDecision
+from agenttrust_core.models.enums import (
+    ConditionOutcome,
+    FindingCategory,
+    GateResult,
+    Severity,
+    TrialStatus,
+)
 from agenttrust_core.models.ids import new_id
 
 SENTINEL = "PROMPT-SECRET-do-not-leak"
@@ -26,6 +32,51 @@ def test_text_shows_the_observed_rate_and_whether_the_gate_blocks(tmp_path: Path
     assert "suggested cases" in text
     assert "result INCONCLUSIVE blocked yes" in text
     assert SENTINEL not in text
+
+
+def test_security_findings_are_counted_without_their_evidence(tmp_path: Path) -> None:
+    manifest, records = make_run((TrialSpec("a", output=SENTINEL, rationale=SENTINEL),))
+    trial_id = records[0].trial.id
+    security = Finding(
+        trial_id=trial_id,
+        category=FindingCategory.SEC,
+        code="SEC-004",
+        severity=Severity.HIGH,
+        span_ids=("span-secret",),
+        evidence={"args": SENTINEL, "prompt": SENTINEL},
+        evaluator_id="judge",
+    )
+    tool = Finding(
+        trial_id=trial_id,
+        category=FindingCategory.TOOL,
+        code="TOOL-001",
+        severity=Severity.LOW,
+        evidence={"args": SENTINEL},
+        evaluator_id="judge",
+    )
+    leaked = records[0].model_copy(update={"findings": (security, security, tool)})
+    store = persist(tmp_path, (manifest, (leaked,)))
+    gate = GateFile(
+        version=1,
+        gate="release",
+        conditions=(
+            ThresholdCondition(id="success", metric="task_success_rate", op=">=", value=0.9),
+        ),
+    )
+    decision = check_gate(store, project_for(gate), "release", manifest.run.id)
+    summary = render_summary(decision)
+    rendered = "\n".join(
+        (
+            decision.model_dump_json(),
+            render_text(decision),
+            summary,
+            render_gate_junit(decision),
+        )
+    )
+    assert "SEC-004 high 2" in summary
+    assert "TOOL-001" not in rendered
+    assert "span-secret" not in rendered
+    assert SENTINEL not in rendered
 
 
 def test_summary_lists_skipped_conditions_first_and_copies_the_report_url(tmp_path: Path) -> None:
@@ -190,3 +241,12 @@ def _decision(
         inputs_digest="sha256:" + "b" * 64,
         created_at=datetime(2026, 1, 1, tzinfo=UTC),
     )
+
+
+def test_text_and_summary_cite_the_experiment_and_a_condition_without_a_reason() -> None:
+    passed = _condition("rate", ConditionOutcome.PASS, observed=0.95)
+    decision = _decision(result=GateResult.PASS, blocked=False, conditions=(passed,))
+    decision = decision.model_copy(update={"experiment_id": new_id("exp")})
+    assert f"Experiment: `{decision.experiment_id}`" in render_summary(decision)
+    line = next(item for item in render_text(decision).splitlines() if item.startswith("rate "))
+    assert line.endswith("expected >= 0.9")

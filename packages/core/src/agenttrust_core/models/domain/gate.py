@@ -8,7 +8,7 @@ from pydantic import Field, FiniteFloat, field_validator, model_validator
 
 from agenttrust_core.models.base import ATModel, Sha256Digest, Slug, UtcDatetime
 from agenttrust_core.models.domain._common import NonEmptyStr, NonNegativeInt, check_interval
-from agenttrust_core.models.enums import ConditionOutcome, GateResult
+from agenttrust_core.models.enums import ConditionOutcome, GateResult, Severity
 from agenttrust_core.models.ids import (
     CalibrationId,
     ExperimentId,
@@ -80,6 +80,18 @@ class JudgeCalibrationRecord(ATModel):
         return self
 
 
+class FindingCount(ATModel):
+    """How many times one security finding code occurred.
+
+    The summary publishes the code, the severity and the count. The finding's
+    evidence, spans and trial text stay on the trial record.
+    """
+
+    code: NonEmptyStr
+    severity: Severity
+    count: Annotated[int, Field(ge=1)]
+
+
 class GateDecision(ATModel):
     id: GateDecisionId
     gate_id: Slug
@@ -96,6 +108,8 @@ class GateDecision(ATModel):
     conditions: tuple[ConditionResult, ...] = ()
     calibrations: tuple[CalibrationUse, ...] = ()
     """Judge calibration consulted for each judge-based condition that had a score."""
+    findings: tuple[FindingCount, ...] = ()
+    """Security finding codes in this run, without their evidence."""
     warnings: tuple[str, ...] = ()
     inputs_digest: Sha256Digest
     """Digest of the run, baseline, experiment and config hashes that decided this."""

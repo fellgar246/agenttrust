@@ -1,7 +1,7 @@
 """Text, Markdown and JUnit for a gate decision.
 
-The three outputs carry states, numbers, thresholds and ids. They never carry a
-trial's input, output, rationale or error message.
+The three outputs carry states, numbers, thresholds, ids and security finding
+codes. They never carry a trial's input, output, rationale, evidence or error.
 """
 
 from __future__ import annotations
@@ -46,6 +46,12 @@ def render_summary(decision: GateDecision, *, report_url: str | None = None) -> 
     if decision.calibrations:
         lines.append("Calibration:")
         lines.extend(f"- {_calibration_line(item)}" for item in decision.calibrations)
+        lines.append("")
+    if decision.findings:
+        lines.append("Findings:")
+        lines.extend(
+            f"- {item.code} {item.severity.value} {item.count}" for item in decision.findings
+        )
         lines.append("")
     lines.append(f"Run: `{decision.run_id}`")
     if decision.experiment_id is not None:

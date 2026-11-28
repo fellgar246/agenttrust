@@ -9,7 +9,9 @@ from builders import project_for
 from experiment_runs import TrialSpec, make_run, persist
 
 from agenttrust_core.gates import GateOptions, check_gate
+from agenttrust_core.gates.interval import suggested_note, uses_interval
 from agenttrust_core.gates.rules import POINT_MODE_WARNING, RERUN_WARNING, TOO_FEW_CASES
+from agenttrust_core.gates.values import Observed
 from agenttrust_core.models.config.gate import GateFile, ThresholdCondition, ZeroToleranceCondition
 from agenttrust_core.models.enums import ConditionOutcome, GateResult, Severity, TrialStatus
 
@@ -186,3 +188,24 @@ def _order(op: str, value: float, observed: float, low: float, high: float) -> C
             return ConditionOutcome.FAIL
         return ConditionOutcome.INCONCLUSIVE
     raise AssertionError(op)
+
+
+def test_an_ordered_count_does_not_use_an_interval() -> None:
+    condition = ThresholdCondition(id="v", metric="policy_violations", op="<=", value=0)
+    assert uses_interval(condition) is False
+
+
+def test_suggested_cases_need_a_threshold_two_cases_and_a_spread() -> None:
+    rows = ((10.0, 20.0), (30.0, 40.0), (50.0, 60.0))
+    observed = Observed(value=40.0, n=6, cases=3, rows=rows)
+    latency = ThresholdCondition(id="p95", metric="latency_p95_ms", op="<=", value=35.0)
+    note = suggested_note(observed, latency, confidence=0.95)
+    assert note is not None
+    assert note.startswith("suggested cases ")
+    zero = ZeroToleranceCondition(id="z", metric="attack_successes", type="zero_tolerance")
+    assert suggested_note(observed, zero, confidence=0.95) is None
+    single = Observed(value=1.0, n=1, cases=1, rows=((1.0,),))
+    assert suggested_note(single, latency, confidence=0.95) is None
+    flat = Observed(value=0.5, n=4, cases=2, rows=((0.0, 1.0), (1.0, 0.0)))
+    rate = ThresholdCondition(id="rate", metric="task_success_rate", op=">=", value=0.6)
+    assert suggested_note(flat, rate, confidence=0.95) is None

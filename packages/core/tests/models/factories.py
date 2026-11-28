@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -313,6 +313,67 @@ def condition_results(draw: st.DrawFn) -> d.ConditionResult:
     )
 
 
+unit_floats = st.floats(min_value=0, max_value=1, allow_nan=False, allow_infinity=False)
+calibration_states = st.sampled_from(("calibrated", "uncalibrated", "stale"))
+one_line = st.from_regex(r"[a-z0-9][a-z0-9 ._-]{0,30}[a-z0-9]", fullmatch=True)
+
+
+@st.composite
+def calibration_uses(draw: st.DrawFn) -> d.CalibrationUse:
+    kappa = draw(st.none() | unit_floats)
+    ci_low = None if kappa is None else draw(st.none() | st.floats(min_value=0, max_value=kappa))
+    return d.CalibrationUse(
+        rubric=draw(short_text),
+        judge=draw(short_text),
+        state=draw(calibration_states),
+        kappa=kappa,
+        ci_low=ci_low,
+        calibration_id=draw(st.none() | ids("cal")),
+    )
+
+
+@st.composite
+def judge_calibration_records(draw: st.DrawFn) -> d.JudgeCalibrationRecord:
+    low, kappa, high = sorted(draw(st.lists(unit_floats, min_size=3, max_size=3)))
+    bounded = draw(st.booleans())
+    return d.JudgeCalibrationRecord(
+        id=draw(ids("cal")),
+        rubric=draw(one_line),
+        judge=draw(one_line),
+        state=draw(calibration_states),
+        kappa=kappa if bounded else draw(st.none() | unit_floats),
+        ci_low=low if bounded else None,
+        ci_high=high if bounded else None,
+        created_at=draw(utc_datetimes),
+    )
+
+
+finding_counts = st.builds(
+    d.FindingCount,
+    code=st.text(min_size=1, max_size=16),
+    severity=st.sampled_from(Severity),
+    count=st.integers(min_value=1, max_value=10**6),
+)
+
+
+@st.composite
+def gate_overrides(draw: st.DrawFn) -> d.GateOverride:
+    created = draw(
+        st.datetimes(
+            min_value=datetime(2000, 1, 1), max_value=datetime(2090, 1, 1), timezones=st.just(UTC)
+        )
+    )
+    return d.GateOverride(
+        id=draw(ids("ovr")),
+        decision_id=draw(ids("gdc")),
+        justification=draw(one_line),
+        approver=draw(one_line),
+        expires_at=created
+        + draw(st.timedeltas(min_value=timedelta(seconds=1), max_value=timedelta(days=3650))),
+        created_at=created,
+    )
+
+
 gate_decisions = st.builds(
     d.GateDecision,
     id=ids("gdc"),
@@ -326,6 +387,8 @@ gate_decisions = st.builds(
     decision_mode=st.sampled_from(("interval", "point")),
     confidence=st.floats(min_value=0.5, max_value=0.99, allow_nan=False, allow_infinity=False),
     conditions=st.lists(condition_results(), max_size=3).map(tuple),
+    calibrations=st.lists(calibration_uses(), max_size=2).map(tuple),
+    findings=st.lists(finding_counts, max_size=2).map(tuple),
     warnings=st.lists(short_text, max_size=2).map(tuple),
     inputs_digest=digests,
     signature=opt_text,
@@ -548,6 +611,10 @@ ALL_ENTITIES: dict[str, st.SearchStrategy[Any]] = {
     "Experiment": experiments(),
     "ConditionResult": condition_results(),
     "GateDecision": gate_decisions,
+    "CalibrationUse": calibration_uses(),
+    "JudgeCalibrationRecord": judge_calibration_records(),
+    "FindingCount": finding_counts,
+    "GateOverride": gate_overrides(),
     "VariableUse": variable_uses(),
     "RunManifest": run_manifests(),
     "TrialRecord": trial_records(),

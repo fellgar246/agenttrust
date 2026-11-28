@@ -143,6 +143,23 @@ def test_malformed_gate_decision_ids_are_rejected() -> None:
     with pytest.raises(InvalidObjectKeyError, match="not a gate decision id"):
         layout.gate_decision_key("gdc_lowercase")
     assert layout.gate_decision_id_from_key("gate-decisions/notes.txt") is None
+    assert layout.gate_decision_id_from_key("gate-decisions/not-an-id.json") is None
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["gate-overrides/notes.txt", "gate-overrides/a/b.json", "runs/x.json", "gate-overrides/x.json"],
+)
+def test_keys_that_are_not_gate_overrides(key: str) -> None:
+    assert layout.gate_override_id_from_key(key) is None
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["calibrations/notes.txt", "calibrations/a/b.json", "runs/x.json", "calibrations/x.json"],
+)
+def test_keys_that_are_not_judge_calibrations(key: str) -> None:
+    assert layout.calibration_id_from_key(key) is None
 
 
 def test_malformed_trial_ids_are_rejected() -> None:

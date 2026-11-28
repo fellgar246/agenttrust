@@ -117,7 +117,6 @@ def gate_check(
     try:
         run_id = resolve_run_ref(store, run)
         decided: dict[str, GateDecision] = {}
-        decision: GateDecision | None = None
         for name in chain_names(result.project, gate):
             model = result.project.gates[name].model
             fresh_id = _fresh_baseline(
@@ -130,7 +129,7 @@ def gate_check(
                 baseline if name == gate else None,
             )
             options = GateOptions(baseline=baseline) if name == gate else GateOptions()
-            decision = check_gate(
+            checked = check_gate(
                 store,
                 result.project,
                 name,
@@ -139,10 +138,9 @@ def gate_check(
                 baseline_run_id=fresh_id,
                 required=tuple(decided[item] for item in model.requires),
             )
-            store.write_gate_decision(decision)
-            decided[name] = decision
-        if decision is None:
-            raise GateCheckError(f"gate '{gate}' was not found")
+            store.write_gate_decision(checked)
+            decided[name] = checked
+        decision = decided[gate]  # the chain ends with the gate that was asked for
     except RunNotFoundError as error:
         raise fail(errors, _missing_run(store, error)) from None
     except (
@@ -342,10 +340,7 @@ def _fresh_baseline(
     run_id: str,
     baseline: str | None,
 ) -> str | None:
-    loaded = project.gates.get(gate_name)
-    if loaded is None or loaded.model.gate != gate_name:
-        return None
-    gate = loaded.model
+    gate = project.gates[gate_name].model  # chain_names checked the name
     if gate.baseline_mode != "fresh":
         return None
     if not any(isinstance(condition, BaselineCondition) for condition in gate.conditions):

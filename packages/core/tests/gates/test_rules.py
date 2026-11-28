@@ -6,6 +6,7 @@ import pytest
 
 from agenttrust_core.gates.rules import (
     POINT_MODE_WARNING,
+    TOO_FEW_CASES,
     aggregate_result,
     decide_regression,
     evaluate_absolute,
@@ -220,3 +221,35 @@ def test_an_insignificant_regression_follows_on_not_significant() -> None:
     assert not_significant is ConditionOutcome.PASS
     assert note is not None
     assert "not significant" in note
+
+
+def test_zero_tolerance_on_a_rate_cites_only_the_run() -> None:
+    condition = ZeroToleranceCondition(
+        id="none", metric="attack_success_rate", type="zero_tolerance"
+    )
+    failed = evaluate_absolute(
+        condition, run_id=RUN, observed=0.1, n=10, cases=10, hits=("t1", "t2")
+    )
+    assert failed.outcome is ConditionOutcome.FAIL
+    assert failed.evidence_refs == (f"run:{RUN}",)
+
+
+def test_a_regression_without_an_interval_is_decided_by_its_p_value() -> None:
+    def decide(p_value: float, action: str) -> tuple[ConditionOutcome, str | None]:
+        return decide_regression(
+            0.10,
+            low=None,
+            high=None,
+            max_regression=0.03,
+            decision_mode="interval",
+            p_value=p_value,
+            significance=0.05,
+            on_not_significant=action,  # type: ignore[arg-type]
+        )
+
+    failed, note = decide(0.01, "warn")
+    assert failed is ConditionOutcome.FAIL
+    assert note == TOO_FEW_CASES
+    blocked, reason = decide(0.4, "fail")
+    assert blocked is ConditionOutcome.FAIL
+    assert reason == f"{TOO_FEW_CASES}; the regression is not significant, applying fail"

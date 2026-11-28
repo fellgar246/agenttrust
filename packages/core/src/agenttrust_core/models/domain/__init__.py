@@ -29,6 +29,7 @@ from agenttrust_core.models.domain.experiment import (
 from agenttrust_core.models.domain.gate import (
     CalibrationUse,
     ConditionResult,
+    FindingCount,
     GateDecision,
     GateOverride,
     JudgeCalibrationRecord,
@@ -81,6 +82,7 @@ __all__ = [
     "ExpectationFailure",
     "Experiment",
     "Finding",
+    "FindingCount",
     "FindingEntry",
     "FrontierPoint",
     "GateDecision",

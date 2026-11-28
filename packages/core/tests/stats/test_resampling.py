@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
+import numpy.typing as npt
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -276,3 +277,37 @@ def test_case_bootstrap_is_deterministic_and_matches_the_pooled_statistic() -> N
     assert first.low <= first.estimate <= first.high
     other = case_bootstrap(data, CaseMean(), seed=8, resamples=80)
     assert other != first
+
+
+def test_a_python_one_sample_statistic_matches_the_vectorized_mean() -> None:
+    def plain(data: CaseData) -> float:
+        return CaseMean()(data)
+
+    data = case_data([[float(i), float(i % 3)] for i in range(6)])
+    assert case_bootstrap(data, plain, resamples=25, seed=3) == case_bootstrap(
+        data, CaseMean(), resamples=25, seed=3
+    )
+
+
+class _BrokenResample:
+    def __init__(self, samples: list[float]) -> None:
+        self._samples = samples
+
+    def __call__(self, data: CaseData) -> float:
+        return 0.0
+
+    def resampled(self, data: CaseData, indices: npt.NDArray[np.int64]) -> npt.NDArray[np.float64]:
+        return np.asarray(self._samples, dtype=np.float64)
+
+
+@pytest.mark.parametrize("samples", [[0.0], [math.inf, 0.0, 0.0]])
+def test_case_bootstrap_rejects_a_wrong_or_infinite_resample(samples: list[float]) -> None:
+    data = case_data([[0.0], [1.0]])
+    with pytest.raises(ValueError, match="must be finite"):
+        case_bootstrap(data, _BrokenResample(samples), resamples=3, seed=0)
+
+
+@pytest.mark.parametrize("fraction", [0.0, 1.5])
+def test_case_percentile_rejects_a_fraction_outside_the_unit_interval(fraction: float) -> None:
+    with pytest.raises(ValueError, match="fraction"):
+        CasePercentile(fraction)

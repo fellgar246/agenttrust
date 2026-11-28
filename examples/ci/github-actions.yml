@@ -80,10 +80,11 @@ jobs:
             const body = marker + '\n' + fs.readFileSync('gate-summary.md', 'utf8')
             const {owner, repo} = context.repo
             const issue_number = context.issue.number
-            const {data: comments} = await github.rest.issues.listComments({
+            const comments = await github.paginate(github.rest.issues.listComments, {
               owner,
               repo,
               issue_number,
+              per_page: 100,
             })
             const existing = comments.find((comment) => comment.body && comment.body.includes(marker))
             if (existing) {

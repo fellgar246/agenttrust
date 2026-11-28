@@ -71,7 +71,7 @@ def test_validate_cli_json_output_matches_schema(broken_copy: Path) -> None:
     assert result.returncode == 1
     report = json.loads(result.stdout)
     Draft202012Validator(json.loads(REPORT_SCHEMA.read_text(encoding="utf-8"))).validate(report)
-    assert report["summary"] == {"errors": 2, "warnings": 0, "files": 4}
+    assert report["summary"] == {"errors": 2, "warnings": 0, "files": 5}
 
 
 def test_validate_outside_a_project_exits_2(tmp_path: Path) -> None:

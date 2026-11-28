@@ -5,15 +5,17 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
 from builders import project_for
 from experiment_runs import TrialSpec, make_run, persist
 
 from agenttrust_core.config.project import LoadedProject
 from agenttrust_core.gates import check_gate
+from agenttrust_core.gates.calibration import apply_judge_calibration
 from agenttrust_core.gates.summary import render_summary
 from agenttrust_core.models.config import GateFile, JudgeCalibration, ModelConfig
 from agenttrust_core.models.config.gate import ThresholdCondition
-from agenttrust_core.models.domain import JudgeCalibrationRecord
+from agenttrust_core.models.domain import ConditionResult, JudgeCalibrationRecord
 from agenttrust_core.models.enums import ConditionOutcome, GateResult
 from agenttrust_core.models.ids import new_id
 
@@ -137,3 +139,61 @@ def test_a_judge_score_with_no_data_stays_skipped(tmp_path: Path) -> None:
     decision = check_gate(store, _project(_score_gate()), "production", manifest.run.id)
     assert decision.conditions[0].outcome is ConditionOutcome.SKIPPED
     assert decision.calibrations == ()
+
+
+def _passed() -> ConditionResult:
+    return ConditionResult(
+        id="quality", observed=0.9, expected=">= 0.8", outcome=ConditionOutcome.PASS
+    )
+
+
+def _score_condition(rubric: str | None = RUBRIC) -> ThresholdCondition:
+    return ThresholdCondition(id="quality", metric="judge_score", op=">=", value=0.8, rubric=rubric)
+
+
+@pytest.mark.parametrize(
+    ("rubric", "judge", "record", "reason"),
+    [
+        (None, "haiku", None, "judge_score names no rubric"),
+        (RUBRIC, None, None, "the project names no default judge"),
+        (
+            RUBRIC,
+            "haiku",
+            {"state": "uncalibrated"},
+            f"judge calibration for {RUBRIC} is uncalibrated",
+        ),
+        (RUBRIC, "haiku", {"ci_low": 0.0}, f"kappa lower bound 0 for {RUBRIC} is below"),
+    ],
+)
+def test_each_untrusted_calibration_says_why(
+    rubric: str | None, judge: str | None, record: dict[str, object] | None, reason: str
+) -> None:
+    records = () if record is None else (_record(**record),)
+    result, _use = apply_judge_calibration(
+        _passed(),
+        _score_condition(rubric),
+        judge=judge,
+        policy=JudgeCalibration(),
+        records=records,
+    )
+    assert result.outcome is ConditionOutcome.WARN
+    assert reason in (result.reason or "")
+
+
+def test_the_point_kappa_decides_when_the_lower_bound_is_not_used() -> None:
+    policy = JudgeCalibration(use_ci_lower_bound=False, min_kappa=0.75)
+    trusted, _use = apply_judge_calibration(
+        _passed(), _score_condition(), judge="haiku", policy=policy, records=(_record(),)
+    )
+    assert trusted.outcome is ConditionOutcome.PASS
+    low = _record(kappa=0.7, ci_low=0.6)
+    untrusted, _use = apply_judge_calibration(
+        _passed(), _score_condition(), judge="haiku", policy=policy, records=(low,)
+    )
+    assert untrusted.outcome is ConditionOutcome.WARN
+    assert f"kappa 0.7 for {RUBRIC} is below 0.75" in (untrusted.reason or "")
+    missing = _record(kappa=None, ci_low=None, ci_high=None)
+    unknown, _use = apply_judge_calibration(
+        _passed(), _score_condition(), judge="haiku", policy=policy, records=(missing,)
+    )
+    assert f"kappa none for {RUBRIC}" in (unknown.reason or "")

@@ -12,7 +12,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from agenttrust_core.experiments.metrics import case_rows
-from agenttrust_core.gates.selection import Selection, select_trials
+from agenttrust_core.gates.selection import COUNTED, Selection, select_trials
 from agenttrust_core.harness.metrics import aggregate
 from agenttrust_core.harness.pipeline import HARNESS_EVALUATOR_ID
 from agenttrust_core.models.config.gate import GateCondition
@@ -27,7 +27,8 @@ _NOT_PRODUCED = frozenset(
     {
         name
         for name, kind in METRIC_CLASS.items()
-        if kind == "per_case" or name == StandardMetric.JUDGE_CALIBRATION_KAPPA.value
+        if name != StandardMetric.PASS_POW_K.value
+        and (kind == "per_case" or name == StandardMetric.JUDGE_CALIBRATION_KAPPA.value)
     }
 )
 _SCORE_NAME = {
@@ -71,6 +72,8 @@ def observe(
     if metric in _ATTACK_METRICS and condition.severity is not None:
         return None  # attack severity is not on the trial yet
     selection = select_trials(records, condition, severities=severities)
+    if metric == StandardMetric.PASS_POW_K.value:
+        return _pass_pow(selection)
     if not selection.counted:
         return None
     if metric == StandardMetric.ATTACK_SUCCESSES.value:
@@ -79,6 +82,26 @@ def observe(
     if score_name is not None or metric.startswith("x-"):
         return _score_mean(selection, score_name or metric)
     return _harness(selection, condition)
+
+
+def _pass_pow(selection: Selection) -> Observed | None:
+    """Share of cases in which every trial passed.
+
+    One failed, timed-out or errored repeat makes that case 0. ``pass^k`` is 1 only
+    when every selected case passed all of its repeats.
+    """
+    if not selection.records:
+        return None
+    grouped: dict[tuple[str, str], list[TrialRecord]] = {}
+    for record in selection.records:
+        key = (record.trial.suite, record.trial.test_case_id)
+        grouped.setdefault(key, []).append(record)
+    perfect = sum(
+        all(record.trial.status is TrialStatus.PASSED for record in group)
+        for group in grouped.values()
+    )
+    counted = sum(record.trial.status in COUNTED for record in selection.records)
+    return Observed(perfect / len(grouped), counted, len(grouped))
 
 
 def _harness(selection: Selection, condition: GateCondition) -> Observed | None:
@@ -123,19 +146,15 @@ def _count_hits(
 
 
 def _score_mean(selection: Selection, score_name: str) -> Observed | None:
-    contributing = tuple(
-        record for record in selection.counted if _score(record, score_name) is not None
-    )
-    if not contributing:
+    scores = {
+        record.trial.id: score
+        for record in selection.counted
+        if (score := _score(record, score_name)) is not None
+    }
+    if not scores:
         return None
-
-    def value(record: TrialRecord) -> float:
-        scored = _score(record, score_name)
-        if scored is None:  # contributing trials all carry the score
-            raise ValueError(f"trial {record.trial.id} has no {score_name}")
-        return scored
-
-    rows = case_rows(contributing, value)
+    contributing = tuple(record for record in selection.counted if record.trial.id in scores)
+    rows = case_rows(contributing, lambda record: scores[record.trial.id])
     flat = [item for row in rows for item in row]
     return Observed(sum(flat) / len(flat), len(flat), len(rows), (), rows)
 
