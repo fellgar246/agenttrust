@@ -23,7 +23,7 @@ from store_records import make_manifest, make_trial
 from agenttrust_core.config import LoadOptions, load_project_or_raise
 from agenttrust_core.logging import RedactionFilter
 from agenttrust_core.models.domain import RunManifest, TrialCounts, TrialOutput, TrialRecord
-from agenttrust_core.redaction import Redactor
+from agenttrust_core.redaction import REDACTED, Redactor
 from agenttrust_core.store import (
     RunUpdate,
     config_snapshot,
@@ -158,7 +158,7 @@ def test_secret_env_value_absent_from_all_persisted_files(
         f"runs/{run_id}/reports/report.html",
         f"runs/{run_id}/logs/run.log",
     } <= written
-    assert "ConnectionError: database refused [REDACTED]" in log.getvalue()
+    assert f"ConnectionError: database refused {REDACTED}" in log.getvalue()
     assert _found(store_dir) == []
     assert not (store_dir / "config" / ".env").exists()
     assert not any(path.endswith(".env") for path in written)

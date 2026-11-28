@@ -133,7 +133,7 @@ def test_log_messages_arguments_tracebacks_and_stacks_are_redacted() -> None:
     output = "\n".join(handler.lines)
     assert SECRET not in output
     assert output.count(REDACTED) >= 3
-    assert "RuntimeError: failed with [REDACTED]" in output
+    assert f"RuntimeError: failed with {REDACTED}" in output
     assert "Stack (most recent call last)" in output
 
 

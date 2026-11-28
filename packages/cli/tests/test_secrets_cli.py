@@ -13,6 +13,7 @@ from typer.testing import CliRunner
 from agenttrust_cli.logs import capture_log, configure_logging
 from agenttrust_cli.main import app
 from agenttrust_core.logging import ROOT_LOGGER_NAME
+from agenttrust_core.redaction import REDACTED
 
 REPO = Path(__file__).resolve().parents[3]
 CANARY = "sk-proj-AT-CANARY-" + "cli4f7a9c2e81b3"
@@ -75,7 +76,7 @@ def test_logs_redact_the_secrets_a_command_loaded(
     assert _validate(project)[0] == 0
     logging.getLogger(f"{ROOT_LOGGER_NAME}.test").warning("request with key=%s", CANARY)
     captured = capsys.readouterr()
-    assert "WARNING agenttrust.test: request with key=[REDACTED]" in captured.err
+    assert f"WARNING agenttrust.test: request with key={REDACTED}" in captured.err
     assert CANARY not in captured.err + captured.out
 
 

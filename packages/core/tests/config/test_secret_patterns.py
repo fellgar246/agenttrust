@@ -55,3 +55,16 @@ def test_ordinary_values(value: str) -> None:
 def test_random_token_is_a_secret_but_not_a_known_format() -> None:
     assert find_known_secret(fake_keys.RANDOM_TOKEN) is None
     assert looks_like_secret(fake_keys.RANDOM_TOKEN)
+
+
+def test_bearer_and_url_passwords_are_not_configuration_warnings() -> None:
+    """Those two are redaction patterns only. ``CFG-W04`` keeps its old formats."""
+    assert find_known_secret("Bearer " + "a" * 20) is None
+    assert find_known_secret("https://user:s3cr3t@db.example.com") is None
+
+
+def test_known_formats_are_the_redaction_patterns() -> None:
+    from agenttrust_core.config import secret_patterns
+    from agenttrust_core.redaction import detectors
+
+    assert secret_patterns.KNOWN_SECRET_FORMATS is detectors.KNOWN_SECRET_FORMATS

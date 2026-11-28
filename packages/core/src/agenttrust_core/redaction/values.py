@@ -5,6 +5,9 @@ replaces every occurrence of them, also in the encodings a secret commonly takes
 travels inside other data: JSON string escaping (also twice, for JSON stored inside a
 JSON string such as tool arguments in a span), URL encoding and base64 (standard and
 URL-safe, at any alignment inside a longer encoded text).
+
+The default placeholder is ``[REDACTED:secret]``, so a reader can tell an exact value
+from a header or an entropy redaction.
 """
 
 from __future__ import annotations
@@ -17,9 +20,11 @@ from collections.abc import Iterable
 from typing import Final
 from urllib.parse import quote, quote_plus
 
+from agenttrust_core.redaction.detectors import REDACTED_SECRET
+
 __all__ = ["MIN_REDACTED_LENGTH", "REDACTED", "Redactor", "encoded_forms"]
 
-REDACTED: Final = "[REDACTED]"
+REDACTED: Final = REDACTED_SECRET
 MIN_REDACTED_LENGTH: Final = 4
 """Shorter values are not redacted: replacing them everywhere would garble the text."""
 
@@ -59,7 +64,8 @@ def encoded_forms(value: str) -> set[str]:
 class Redactor:
     """Replaces known secret values with ``placeholder``; safe to share between threads.
 
-    ``repr`` and ``len`` report how many values it knows, never the values.
+    ``repr`` and ``len`` report how many values it knows, never the values. The default
+    placeholder is ``[REDACTED:secret]``.
     """
 
     def __init__(self, values: Iterable[str] = (), *, placeholder: str = REDACTED) -> None:

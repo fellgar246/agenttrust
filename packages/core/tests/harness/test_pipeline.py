@@ -49,7 +49,7 @@ from agenttrust_core.models.enums import (
 )
 from agenttrust_core.models.execution import AgentOutcome, TrialSetup
 from agenttrust_core.models.trajectory import Trajectory
-from agenttrust_core.redaction import Redactor
+from agenttrust_core.redaction import REDACTED, Redactor
 from agenttrust_core.store import BlobResultStore, open_local_store
 from agenttrust_core.testing.fakes import (
     FakeEvaluator,
@@ -279,7 +279,7 @@ def test_failed_expectations_are_stored_as_scores(
     record = _runner(project, store, FakeSandboxBackend(GOOD), evaluator=Failing()).run(trial)
     (score,) = [s for s in record.scores if s.name.startswith(EXPECTATION_SCORE_PREFIX)]
     assert (score.name, score.passed, score.value) == ("expectation.2.tool_called", False, 0.0)
-    assert score.rationale == "saw [REDACTED]"
+    assert score.rationale == f"saw {REDACTED}"
     assert record.trial.status is TrialStatus.FAILED
 
 
@@ -492,8 +492,8 @@ def test_secrets_never_reach_the_store(
         project, store, FakeSandboxBackend(script, artifacts={"log.txt": SECRET.encode()})
     ).run(trial)
     assert record.trial.error is not None
-    assert record.trial.error.message == "crashed with [REDACTED]"
-    assert _artifact(store, trial, "log.txt") == b"[REDACTED]"
+    assert record.trial.error.message == f"crashed with {REDACTED}"
+    assert _artifact(store, trial, "log.txt") == REDACTED.encode()
     for path in (project.root / ".agenttrust").rglob("*"):
         if path.is_file():
             assert SECRET.encode() not in path.read_bytes(), path

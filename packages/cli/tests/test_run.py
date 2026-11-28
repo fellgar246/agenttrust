@@ -33,6 +33,7 @@ from agenttrust_core.evaluators import create_evaluator
 from agenttrust_core.harness import HarnessComponents
 from agenttrust_core.models.enums import SandboxProfile
 from agenttrust_core.models.execution import AgentInvocation, AgentOutcome
+from agenttrust_core.redaction import REDACTED
 from agenttrust_core.reporting import ReportFormat
 from agenttrust_core.testing.fakes import FakeSandboxBackend, NoPolicies, ScriptedAgent
 
@@ -288,7 +289,7 @@ def test_run_log_and_terminal_never_show_secrets(
     result = invoke("run", "--project", str(project))
     assert result.exit_code == 1
     log = (only_run(project) / RUN_LOG).read_text(encoding="utf-8")
-    assert "calling the model with [REDACTED]" in log
+    assert f"calling the model with {REDACTED}" in log
     assert ": failed (KeyError) in 25 ms" in log
     assert SECRET not in log
     assert SECRET not in result.output
