@@ -19,6 +19,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 PRECOMMIT_CONFIG = REPO_ROOT / ".pre-commit-config.yaml"
 GITLEAKS_CONFIG = REPO_ROOT / ".gitleaks.toml"
 CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
+GATE_TEMPLATE = REPO_ROOT / "examples" / "ci" / "github-actions.yml"
+_ACTION_FILES = (CI_WORKFLOW, GATE_TEMPLATE)
 
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 USES_RE = re.compile(r"^\s*(?:-\s*)?uses:\s*(?P<ref>\S+)", re.MULTILINE)
@@ -49,7 +51,9 @@ def test_every_remote_precommit_hook_is_pinned_by_sha() -> None:
 
 
 def test_every_ci_action_is_pinned_by_sha() -> None:
-    refs = USES_RE.findall(CI_WORKFLOW.read_text(encoding="utf-8"))
+    refs = [
+        ref for path in _ACTION_FILES for ref in USES_RE.findall(path.read_text(encoding="utf-8"))
+    ]
     assert refs, "the workflow is expected to use actions"
     unpinned = [ref for ref in refs if not SHA_RE.match(ref.rpartition("@")[2])]
     assert unpinned == []
@@ -59,7 +63,27 @@ def test_ci_token_is_read_only() -> None:
     workflow = _load_yaml(CI_WORKFLOW)
     assert workflow["permissions"] == {"contents": "read"}
     for name, job in workflow["jobs"].items():
-        assert "permissions" not in job, f"job {name!r} must not widen permissions"
+        permissions = job.get("permissions", {"contents": "read"})
+        if name == "gate-comment":
+            assert permissions == {"contents": "read", "pull-requests": "write"}
+        else:
+            assert permissions == {"contents": "read"}, name
+
+
+def test_the_gate_comment_uses_the_summary_and_no_secrets() -> None:
+    script = "actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3"
+    for path in _ACTION_FILES:
+        text = path.read_text(encoding="utf-8")
+        document = _load_yaml(path)
+        assert "secrets." not in text
+        assert script in text
+        assert 'if [ "$status" -eq 2 ]' in text
+        comment = document["jobs"]["gate-comment"]
+        assert comment["permissions"] == {"contents": "read", "pull-requests": "write"}
+        step = comment["steps"][-1]
+        assert step["continue-on-error"] is True
+        assert step["uses"].startswith("actions/github-script@")
+        assert "gate-summary.md" in step["with"]["script"]
 
 
 def _fake_github_token() -> str:

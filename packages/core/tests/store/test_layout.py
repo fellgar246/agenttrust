@@ -99,11 +99,14 @@ def test_record_keys() -> None:
     )
     experiment_id = new_id("exp")
     decision_id = new_id("gdc")
+    override_id = new_id("ovr")
     assert layout.tag_key("prod-current") == "tags/prod-current"
     assert layout.experiment_key(experiment_id) == f"experiments/{experiment_id}.json"
     assert layout.experiment_id_from_key(layout.experiment_key(experiment_id)) == experiment_id
     assert layout.gate_decision_key(decision_id) == f"gate-decisions/{decision_id}.json"
     assert layout.gate_decision_id_from_key(layout.gate_decision_key(decision_id)) == decision_id
+    assert layout.gate_override_key(override_id) == f"gate-overrides/{override_id}.json"
+    assert layout.gate_override_id_from_key(layout.gate_override_key(override_id)) == override_id
     assert layout.run_id_from_manifest_key(layout.manifest_key(run_id)) == run_id
 
 

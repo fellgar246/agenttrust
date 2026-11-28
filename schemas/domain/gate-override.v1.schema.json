@@ -1,0 +1,50 @@
+{
+  "$id": "domain/gate-override.v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "gate-overrides/<ovr_id>.json: an exception linked to one gate decision. It does not change that decision.",
+  "properties": {
+    "approver": {
+      "maxLength": 80,
+      "minLength": 1,
+      "title": "Approver",
+      "type": "string"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "decision_id": {
+      "pattern": "^gdc_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "title": "Decision Id",
+      "type": "string"
+    },
+    "expires_at": {
+      "format": "date-time",
+      "title": "Expires At",
+      "type": "string"
+    },
+    "id": {
+      "pattern": "^ovr_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "title": "Id",
+      "type": "string"
+    },
+    "justification": {
+      "maxLength": 500,
+      "minLength": 1,
+      "title": "Justification",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "decision_id",
+    "justification",
+    "approver",
+    "expires_at",
+    "created_at"
+  ],
+  "title": "AgentTrust gate override",
+  "type": "object"
+}

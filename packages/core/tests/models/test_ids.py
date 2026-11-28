@@ -12,6 +12,7 @@ from ulid import ULID
 from agenttrust_core.models import (
     ExperimentId,
     GateDecisionId,
+    GateOverrideId,
     IdKind,
     JobId,
     RunId,
@@ -26,6 +27,7 @@ ID_TYPES = {
     "trl": TrialId,
     "exp": ExperimentId,
     "gdc": GateDecisionId,
+    "ovr": GateOverrideId,
     "job": JobId,
 }
 

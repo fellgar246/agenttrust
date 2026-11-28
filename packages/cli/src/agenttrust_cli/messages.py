@@ -209,6 +209,24 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "gate.fresh_cost": (
             "a fresh baseline re-runs the baseline and about doubles the cost of the candidate"
         ),
+        "gate.override.help": (
+            "Record an override for a stored decision. The decision stays as it was. "
+            "The record says who approved it, why, and when it expires."
+        ),
+        "gate.override.decision": "Id of the stored gate decision.",
+        "gate.override.justification": "Why this decision is overridden. One line.",
+        "gate.override.approver": "Who approved the override. One line.",
+        "gate.override.expires": (
+            "When the override expires: YYYY-MM-DD (end of that UTC day) or an ISO timestamp."
+        ),
+        "gate.override.format": (
+            "Output format: 'text' for one line, 'json' for the stored override."
+        ),
+        "gate.override.bad_decision": "{decision} is not a gate decision id",
+        "gate.override.bad_text": "justification and approver must each be a single line",
+        "gate.override.bad_expires": "expires must be a date (YYYY-MM-DD) or an ISO timestamp",
+        "gate.override.past": "an override has to expire after it is recorded",
+        "gate.override.line": ("{id} decision {decision_id} approver {approver} expires {expires}"),
         # drift
         "drift.help": "See whether the latest scheduled run moved away from the one before it.",
         "drift.earlier": "Earlier run. Omit both runs to use the two latest scheduled runs.",

@@ -21,6 +21,7 @@ from agenttrust_core.models.config import (
 from agenttrust_core.models.domain import (
     Experiment,
     GateDecision,
+    GateOverride,
     RunManifest,
     RunReport,
     TrialRecord,
@@ -124,6 +125,14 @@ SCHEMA_TARGETS: Final[tuple[SchemaTarget, ...]] = (
         GateDecision,
         "AgentTrust gate decision",
         "gate-decisions/<gdc_id>.json: the verdict of one gate on one stored run.",
+        "serialization",
+    ),
+    SchemaTarget(
+        "domain/gate-override.v1.schema.json",
+        GateOverride,
+        "AgentTrust gate override",
+        "gate-overrides/<ovr_id>.json: an exception linked to one gate decision. "
+        "It does not change that decision.",
         "serialization",
     ),
     SchemaTarget(

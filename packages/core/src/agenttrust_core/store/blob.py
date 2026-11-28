@@ -17,6 +17,8 @@ from agenttrust_core.errors import (
     ExperimentNotFoundError,
     GateDecisionAlreadyExistsError,
     GateDecisionNotFoundError,
+    GateOverrideAlreadyExistsError,
+    GateOverrideNotFoundError,
     InvalidObjectKeyError,
     LayoutVersionError,
     ObjectExistsError,
@@ -28,7 +30,14 @@ from agenttrust_core.errors import (
 )
 from agenttrust_core.logging import get_logger
 from agenttrust_core.models.base import ATModel
-from agenttrust_core.models.domain import Experiment, GateDecision, Run, RunManifest, TrialRecord
+from agenttrust_core.models.domain import (
+    Experiment,
+    GateDecision,
+    GateOverride,
+    Run,
+    RunManifest,
+    TrialRecord,
+)
 from agenttrust_core.models.ids import is_valid_id
 from agenttrust_core.providers.base import ObjectStore
 from agenttrust_core.providers.local.object_store import LocalFSObjectStore
@@ -353,6 +362,46 @@ class BlobResultStore:
                 continue
             except CorruptRecordError as error:
                 _log.warning("skipping gate decision %s: %s", decision_id, error)
+        return found
+
+    # ------------------------------------------------------------------ gate overrides
+
+    def write_gate_override(self, override: GateOverride) -> None:
+        self.get_gate_decision(override.decision_id)
+        key = layout.gate_override_key(override.id)
+        try:
+            self._objects.put(key, _encode(override), content_type=_JSON, if_absent=True)
+        except ObjectExistsError:
+            raise GateOverrideAlreadyExistsError(
+                f"gate override {override.id!r} already exists"
+            ) from None
+
+    def get_gate_override(self, override_id: str) -> GateOverride:
+        key = layout.gate_override_key(override_id)
+        try:
+            data = self._objects.get(key)
+        except ObjectNotFoundError:
+            raise GateOverrideNotFoundError(
+                f"no gate override {override_id!r} in the result store"
+            ) from None
+        return _decode(GateOverride, data, key)
+
+    def list_gate_overrides(self, limit: int = 50) -> list[GateOverride]:
+        override_ids = [
+            override_id
+            for info in self._objects.list(layout.GATE_OVERRIDES_PREFIX)
+            if (override_id := layout.gate_override_id_from_key(info.key)) is not None
+        ]
+        found: list[GateOverride] = []
+        for override_id in sorted(override_ids, reverse=True):
+            if len(found) >= limit:
+                break
+            try:
+                found.append(self.get_gate_override(override_id))
+            except GateOverrideNotFoundError:
+                continue
+            except CorruptRecordError as error:
+                _log.warning("skipping gate override %s: %s", override_id, error)
         return found
 
 

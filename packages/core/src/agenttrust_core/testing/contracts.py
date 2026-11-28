@@ -22,7 +22,7 @@ contract documents the fixtures it needs:
 - ``TraceSourceContract``: ``trace_source``, serving exactly the traces of
   ``CONTRACT_OTLP_DOCUMENTS``.
 - ``ResultStoreContract``: ``result_store``, an empty result store. It covers run
-  tags, experiments and gate decisions.
+  tags, experiments, gate decisions and gate overrides.
 """
 
 from __future__ import annotations
@@ -41,6 +41,8 @@ from agenttrust_core.errors import (
     ExperimentNotFoundError,
     GateDecisionAlreadyExistsError,
     GateDecisionNotFoundError,
+    GateOverrideAlreadyExistsError,
+    GateOverrideNotFoundError,
     InvalidObjectKeyError,
     LeaseExpiredError,
     ObjectExistsError,
@@ -55,6 +57,7 @@ from agenttrust_core.models.domain import (
     Comparison,
     Experiment,
     GateDecision,
+    GateOverride,
     ModelRef,
     Run,
     RunEnv,
@@ -666,6 +669,61 @@ class ResultStoreContract:
         newest_first = [decision.id for decision in reversed(stored)]
         assert [item.id for item in result_store.list_gate_decisions()] == newest_first
         assert [item.id for item in result_store.list_gate_decisions(limit=2)] == newest_first[:2]
+
+    # ------------------------------------------------------------------ gate overrides
+
+    def test_an_override_reads_back_and_leaves_the_decision_unchanged(
+        self, result_store: ResultStore
+    ) -> None:
+        decision = _contract_decision()
+        result_store.write_gate_decision(decision)
+        override = _contract_override(decision.id)
+        result_store.write_gate_override(override)
+        assert result_store.get_gate_override(override.id) == override
+        assert result_store.get_gate_decision(decision.id) == decision
+
+    def test_an_override_is_written_once(self, result_store: ResultStore) -> None:
+        decision = _contract_decision()
+        result_store.write_gate_decision(decision)
+        override = _contract_override(decision.id)
+        result_store.write_gate_override(override)
+        changed = override.model_copy(update={"approver": "grace"})
+        with pytest.raises(GateOverrideAlreadyExistsError):
+            result_store.write_gate_override(changed)
+        assert result_store.get_gate_override(override.id) == override
+        assert result_store.get_gate_decision(decision.id) == decision
+
+    def test_an_override_requires_the_decision(self, result_store: ResultStore) -> None:
+        with pytest.raises(GateDecisionNotFoundError):
+            result_store.write_gate_override(_contract_override(new_id("gdc")))
+
+    def test_a_missing_gate_override_is_an_error(self, result_store: ResultStore) -> None:
+        with pytest.raises(GateOverrideNotFoundError):
+            result_store.get_gate_override(new_id("ovr"))
+
+    def test_gate_overrides_are_listed_newest_first_up_to_the_limit(
+        self, result_store: ResultStore
+    ) -> None:
+        decision = _contract_decision()
+        result_store.write_gate_decision(decision)
+        assert result_store.list_gate_overrides() == []
+        stored = [_contract_override(decision.id) for _ in range(3)]
+        for override in stored:
+            result_store.write_gate_override(override)
+        newest_first = [override.id for override in reversed(stored)]
+        assert [item.id for item in result_store.list_gate_overrides()] == newest_first
+        assert [item.id for item in result_store.list_gate_overrides(limit=2)] == newest_first[:2]
+
+
+def _contract_override(decision_id: str) -> GateOverride:
+    return GateOverride(
+        id=new_id("ovr"),
+        decision_id=decision_id,
+        justification="accepted for this release window",
+        approver="ada",
+        expires_at=datetime(2026, 2, 1, tzinfo=UTC),
+        created_at=_CONTRACT_STARTED,
+    )
 
 
 def _contract_decision() -> GateDecision:

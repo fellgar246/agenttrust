@@ -12,6 +12,7 @@ piece.
 - Architecture decisions: [`docs/adr/`](docs/adr/)
 - UI guidelines: [`docs/ui-guidelines.md`](docs/ui-guidelines.md)
 - Editor autocomplete for AgentTrust files: [`docs/guides/ide-autocomplete.md`](docs/guides/ide-autocomplete.md)
+- Gates in CI: [`docs/guides/ci-gate.md`](docs/guides/ci-gate.md)
 
 ## Create a project
 

@@ -120,6 +120,60 @@ def test_a_required_gate_that_blocks_is_saved_and_fails_the_later_gate(tmp_path:
     assert SENTINEL not in result.stdout
 
 
+def test_an_override_is_stored_and_the_decision_stays_blocked(tmp_path: Path) -> None:
+    project, run_id = _project(tmp_path)
+    checked = _invoke(project, "release", "--run", run_id, "--no-color")
+    assert checked.exit_code == 1, checked.output
+    decision_path = _decisions(project)[0]
+    before = decision_path.read_bytes()
+    decision_id = json.loads(before)["id"]
+    result = runner.invoke(
+        app,
+        [
+            "gate",
+            "override",
+            decision_id,
+            "--justification",
+            "accepted for this release window",
+            "--approver",
+            "ada",
+            "--expires",
+            "2099-01-01",
+            "--project",
+            str(project),
+            "--no-color",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert decision_path.read_bytes() == before
+    assert f"decision {decision_id} approver ada expires 2099-01-01T23:59:59Z" in result.stdout
+    assert "accepted for this release window" not in result.stdout
+    stored = json.loads(_overrides(project)[0].read_text(encoding="utf-8"))
+    assert stored["decision_id"] == decision_id
+    assert stored["justification"] == "accepted for this release window"
+    assert stored["approver"] == "ada"
+    again = _invoke(project, "release", "--run", run_id, "--no-color")
+    assert again.exit_code == 1, again.output
+    assert decision_path.read_bytes() == before
+
+
+def test_an_override_rejects_a_bad_record_and_writes_nothing(tmp_path: Path) -> None:
+    project, run_id = _project(tmp_path)
+    checked = _invoke(project, "release", "--run", run_id, "--no-color")
+    assert checked.exit_code == 1, checked.output
+    decision_id = json.loads(_decisions(project)[0].read_text(encoding="utf-8"))["id"]
+    past = _override(project, decision_id, "2020-01-01")
+    assert past.exit_code == 2, past.output
+    assert "expire after it is recorded" in past.stderr
+    missing = _override(project, new_id("gdc"), "2099-01-01")
+    assert missing.exit_code == 2, missing.output
+    assert "no gate decision" in missing.stderr
+    broken = _override(project, decision_id, "2099-01-01", justification="line\nbreak")
+    assert broken.exit_code == 2, broken.output
+    assert "single line" in broken.stderr
+    assert _overrides(project) == []
+
+
 def test_an_unknown_gate_suggests_the_nearest_name(tmp_path: Path) -> None:
     project, _run_id = _project(tmp_path)
     result = _invoke(project, "releas", "--no-color")
@@ -253,7 +307,41 @@ def _invoke(project: Path, *args: str) -> Result:
 
 
 def _decisions(project: Path) -> list[Path]:
-    directory = project / ".agenttrust" / "gate-decisions"
+    return _records(project, "gate-decisions")
+
+
+def _overrides(project: Path) -> list[Path]:
+    return _records(project, "gate-overrides")
+
+
+def _records(project: Path, name: str) -> list[Path]:
+    directory = project / ".agenttrust" / name
     if not directory.is_dir():
         return []
     return sorted(directory.glob("*.json"))
+
+
+def _override(
+    project: Path,
+    decision_id: str,
+    expires: str,
+    *,
+    justification: str = "accepted for this release window",
+) -> Result:
+    return runner.invoke(
+        app,
+        [
+            "gate",
+            "override",
+            decision_id,
+            "--justification",
+            justification,
+            "--approver",
+            "ada",
+            "--expires",
+            expires,
+            "--project",
+            str(project),
+            "--no-color",
+        ],
+    )

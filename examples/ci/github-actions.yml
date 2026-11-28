@@ -1,0 +1,98 @@
+# Copy this file to .github/workflows/gate.yml.
+# The repository's own CI runs the same jobs on examples/quickstart.
+# A failing suite (exit 1 from `agenttrust run`) does not fail the job; the gate decides.
+# Exit 2 does: the run did not finish. GitLab CI is not part of this template.
+name: Gate
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.9.9"
+          python-version: "3.12"
+          enable-cache: true
+      - run: uv sync
+      - name: Run the suites
+        run: |
+          set +e
+          uv run agenttrust run --project examples/quickstart
+          status=$?
+          set -e
+          if [ "$status" -eq 2 ]; then
+            exit 2
+          fi
+      - name: Check the production gate
+        run: |
+          uv run agenttrust gate check production \
+            --project examples/quickstart \
+            --no-color \
+            --summary gate-summary.md \
+            --junit gate-junit.xml \
+            --report-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+      - name: Publish the step summary
+        if: always()
+        run: |
+          if [ -f gate-summary.md ]; then
+            cat gate-summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: gate-summary
+          path: gate-summary.md
+          if-no-files-found: ignore
+          retention-days: 7
+
+  gate-comment:
+    needs: gate
+    if: always() && github.event_name == 'pull_request' && needs.gate.result != 'cancelled'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        continue-on-error: true
+        with:
+          name: gate-summary
+      - name: Comment on the pull request
+        if: hashFiles('gate-summary.md') != ''
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const fs = require('fs')
+            const marker = '<!-- agenttrust-gate -->'
+            const body = marker + '\n' + fs.readFileSync('gate-summary.md', 'utf8')
+            const {owner, repo} = context.repo
+            const issue_number = context.issue.number
+            const {data: comments} = await github.rest.issues.listComments({
+              owner,
+              repo,
+              issue_number,
+            })
+            const existing = comments.find((comment) => comment.body && comment.body.includes(marker))
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existing.id,
+                body,
+              })
+            } else {
+              await github.rest.issues.createComment({owner, repo, issue_number, body})
+            }

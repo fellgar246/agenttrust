@@ -26,7 +26,7 @@ from agenttrust_core.models.domain.experiment import (
     MetricDiff,
     StatMethod,
 )
-from agenttrust_core.models.domain.gate import ConditionResult, GateDecision
+from agenttrust_core.models.domain.gate import ConditionResult, GateDecision, GateOverride
 from agenttrust_core.models.domain.persistence import (
     ConfigSnapshot,
     RunManifest,
@@ -77,6 +77,7 @@ __all__ = [
     "FindingEntry",
     "FrontierPoint",
     "GateDecision",
+    "GateOverride",
     "MetricDiff",
     "MetricValue",
     "ModelRef",

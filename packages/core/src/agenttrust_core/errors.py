@@ -27,6 +27,8 @@ __all__ = [
     "GateDecisionAlreadyExistsError",
     "GateDecisionNotFoundError",
     "GateNotFoundError",
+    "GateOverrideAlreadyExistsError",
+    "GateOverrideNotFoundError",
     "HarnessError",
     "InvalidFilterError",
     "InvalidObjectKeyError",
@@ -136,6 +138,14 @@ class GateDecisionNotFoundError(StoreError):
 
 class GateDecisionAlreadyExistsError(StoreError):
     code = "store.gate_decision_exists"
+
+
+class GateOverrideNotFoundError(StoreError):
+    code = "store.gate_override_not_found"
+
+
+class GateOverrideAlreadyExistsError(StoreError):
+    code = "store.gate_override_exists"
 
 
 class CorruptRecordError(StoreError):

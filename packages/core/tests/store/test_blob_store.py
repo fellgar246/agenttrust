@@ -8,6 +8,7 @@ import logging
 import os
 import threading
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -23,6 +24,8 @@ from agenttrust_core.errors import (
     ExperimentNotFoundError,
     GateDecisionAlreadyExistsError,
     GateDecisionNotFoundError,
+    GateOverrideAlreadyExistsError,
+    GateOverrideNotFoundError,
     InvalidObjectKeyError,
     ObjectNotFoundError,
     RunAlreadyExistsError,
@@ -36,6 +39,7 @@ from agenttrust_core.models.domain import (
     CostSummary,
     Experiment,
     GateDecision,
+    GateOverride,
     RunManifest,
     StatMethod,
     TrialCounts,
@@ -472,6 +476,62 @@ def test_list_gate_decisions_newest_first_and_skips_corrupt(
     store.objects.put(f"gate-decisions/{broken}.json", b'{"leak": "sk-leaked"}')
     with caplog.at_level(logging.WARNING, logger="agenttrust.store"):
         listed = store.list_gate_decisions()
+    assert [item.id for item in listed] == [second.id, first.id]
+    assert broken in caplog.text
+    assert "sk-leaked" not in caplog.text
+
+
+def _override(decision_id: str) -> GateOverride:
+    return GateOverride(
+        id=new_id("ovr"),
+        decision_id=decision_id,
+        justification="accepted for this release window",
+        approver="ada",
+        expires_at=datetime(2026, 12, 31, 23, 59, 59, tzinfo=UTC),
+        created_at=STARTED,
+    )
+
+
+def test_write_and_get_gate_override_leaves_the_decision(store: BlobResultStore) -> None:
+    decision = _decision()
+    store.write_gate_decision(decision)
+    override = _override(decision.id)
+    store.write_gate_override(override)
+    assert store.get_gate_override(override.id) == override
+    assert store.get_gate_decision(decision.id) == decision
+    path = _store_dir(store) / "gate-overrides" / f"{override.id}.json"
+    assert path.is_file()
+    assert path.read_text(encoding="utf-8").endswith("}\n")
+    with pytest.raises(GateOverrideAlreadyExistsError, match="already exists"):
+        store.write_gate_override(override)
+    assert store.get_gate_decision(decision.id) == decision
+
+
+def test_an_override_requires_the_decision(store: BlobResultStore) -> None:
+    with pytest.raises(GateDecisionNotFoundError, match="no gate decision"):
+        store.write_gate_override(_override(new_id("gdc")))
+    assert not (_store_dir(store) / "gate-overrides").exists()
+
+
+def test_missing_gate_override(store: BlobResultStore) -> None:
+    with pytest.raises(GateOverrideNotFoundError, match="no gate override"):
+        store.get_gate_override(new_id("ovr"))
+    with pytest.raises(InvalidObjectKeyError, match="not a gate override id"):
+        store.get_gate_override("not-an-id")
+
+
+def test_list_gate_overrides_newest_first_and_skips_corrupt(
+    store: BlobResultStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    decision = _decision()
+    store.write_gate_decision(decision)
+    first, second = _override(decision.id), _override(decision.id)
+    store.write_gate_override(first)
+    store.write_gate_override(second)
+    broken = new_id("ovr")
+    store.objects.put(f"gate-overrides/{broken}.json", b'{"leak": "sk-leaked"}')
+    with caplog.at_level(logging.WARNING, logger="agenttrust.store"):
+        listed = store.list_gate_overrides()
     assert [item.id for item in listed] == [second.id, first.id]
     assert broken in caplog.text
     assert "sk-leaked" not in caplog.text

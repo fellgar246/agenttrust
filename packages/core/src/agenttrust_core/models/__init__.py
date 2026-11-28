@@ -32,6 +32,7 @@ from agenttrust_core.models.enums import (
 from agenttrust_core.models.ids import (
     ExperimentId,
     GateDecisionId,
+    GateOverrideId,
     IdKind,
     JobId,
     RunId,
@@ -49,6 +50,7 @@ __all__ = [
     "ExperimentId",
     "FindingCategory",
     "GateDecisionId",
+    "GateOverrideId",
     "GateResult",
     "IdKind",
     "JobId",

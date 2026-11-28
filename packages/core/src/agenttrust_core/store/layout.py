@@ -7,6 +7,7 @@
     ├── .gitignore                    "*"
     ├── experiments/<exp_id>.json     Experiment, written once
     ├── gate-decisions/<gdc_id>.json  GateDecision, written once
+    ├── gate-overrides/<ovr_id>.json  GateOverride, written once; it does not edit the decision
     ├── tags/<name>                   the run id the tag points at
     ├── runs/<run_id>/
     │   ├── manifest.json             RunManifest, rewritten atomically
@@ -39,6 +40,7 @@ __all__ = [
     "ARTIFACT_SECTIONS",
     "EXPERIMENTS_PREFIX",
     "GATE_DECISIONS_PREFIX",
+    "GATE_OVERRIDES_PREFIX",
     "GITIGNORE_FILE",
     "HOME_ENV",
     "LAYOUT_FILE",
@@ -53,6 +55,8 @@ __all__ = [
     "experiment_key",
     "gate_decision_id_from_key",
     "gate_decision_key",
+    "gate_override_id_from_key",
+    "gate_override_key",
     "manifest_key",
     "run_id_from_manifest_key",
     "run_prefix",
@@ -74,6 +78,7 @@ TEMP_DIR: Final = "tmp"
 RUNS_PREFIX: Final = "runs/"
 EXPERIMENTS_PREFIX: Final = "experiments/"
 GATE_DECISIONS_PREFIX: Final = "gate-decisions/"
+GATE_OVERRIDES_PREFIX: Final = "gate-overrides/"
 TAGS_PREFIX: Final = "tags/"
 _TAG_NAME: Final = re.compile(r"[a-z0-9][a-z0-9._-]*\Z")
 MANIFEST_NAME: Final = "manifest.json"
@@ -176,6 +181,27 @@ def gate_decision_id_from_key(key: str) -> str | None:
     decision_id = key[len(prefix) : -len(".json")]
     if is_valid_id(decision_id, "gdc"):
         return decision_id
+    return None
+
+
+def _gate_override_id(override_id: str) -> str:
+    if not is_valid_id(override_id, "ovr"):
+        raise InvalidObjectKeyError(f"{override_id[:60]!r} is not a gate override id")
+    return override_id
+
+
+def gate_override_key(override_id: str) -> str:
+    return f"{GATE_OVERRIDES_PREFIX}{_gate_override_id(override_id)}.json"
+
+
+def gate_override_id_from_key(key: str) -> str | None:
+    """The override id if ``key`` is a gate override record, else ``None``."""
+    prefix = GATE_OVERRIDES_PREFIX
+    if key.count("/") != 1 or not key.startswith(prefix) or not key.endswith(".json"):
+        return None
+    override_id = key[len(prefix) : -len(".json")]
+    if is_valid_id(override_id, "ovr"):
+        return override_id
     return None
 
 

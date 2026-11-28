@@ -10,6 +10,7 @@ from agenttrust_core.models.domain import (
     CostSummary,
     Experiment,
     GateDecision,
+    GateOverride,
     MetricValue,
     RunManifest,
     TrialCounts,
@@ -220,5 +221,27 @@ class ResultStore(Protocol):
         """Stored gate decisions, newest first, at most ``limit`` of them.
 
         A corrupt decision is skipped.
+        """
+        ...
+
+    # ------------------------------------------------------------------ gate overrides
+
+    def write_gate_override(self, override: GateOverride) -> None:
+        """Store an override once. The decision it names must already be stored.
+
+        ``GateOverrideAlreadyExistsError`` if the id is taken.
+        ``GateDecisionNotFoundError`` if the decision is missing.
+        The stored decision is left unchanged.
+        """
+        ...
+
+    def get_gate_override(self, override_id: str) -> GateOverride:
+        """``GateOverrideNotFoundError`` if missing, ``CorruptRecordError`` if unreadable."""
+        ...
+
+    def list_gate_overrides(self, limit: int = 50) -> list[GateOverride]:
+        """Stored overrides, newest first, at most ``limit`` of them.
+
+        A corrupt override is skipped.
         """
         ...

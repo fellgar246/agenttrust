@@ -1,4 +1,4 @@
-"""``agenttrust gate check``: decide a stored run and write the CI outputs.
+"""``agenttrust gate``: decide a stored run, and record an override without editing it.
 
 The command does not execute the candidate. A gate with ``baseline_mode: fresh``
 re-runs that baseline first, then decides. The decision is stored before anything
@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import difflib
 import sys
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
 
 import typer
+from pydantic import ValidationError
 from rich.console import Console
 
 from agenttrust_cli.components import ComponentUnavailableError, load_components
@@ -27,6 +29,8 @@ from agenttrust_core.errors import (
     CorruptRecordError,
     GateCheckError,
     GateDecisionAlreadyExistsError,
+    GateDecisionNotFoundError,
+    GateOverrideAlreadyExistsError,
     HarnessError,
     InvalidObjectKeyError,
     RunNotFoundError,
@@ -43,12 +47,13 @@ from agenttrust_core.gates import (
     render_text,
 )
 from agenttrust_core.models.config import BaselineCondition
-from agenttrust_core.models.domain import GateDecision
+from agenttrust_core.models.domain import GateDecision, GateOverride
+from agenttrust_core.models.ids import is_valid_id, new_id
 from agenttrust_core.store import open_local_store
 from agenttrust_core.store.base import CORRUPT, ResultStore
 from agenttrust_core.store.layout import store_root
 
-__all__ = ["gate_app", "gate_check"]
+__all__ = ["gate_app", "gate_check", "gate_override"]
 
 
 class OutputFormat(StrEnum):
@@ -154,6 +159,92 @@ def gate_check(
     else:
         make_console(no_color=no_color).print(render_text(decision), end="")
     raise typer.Exit(EXIT_ERRORS if decision.blocked else EXIT_OK)
+
+
+@gate_app.command("override", help=text("gate.override.help"))
+def gate_override(
+    decision: Annotated[
+        str, typer.Argument(help=text("gate.override.decision"), metavar="DECISION")
+    ],
+    justification: Annotated[
+        str, typer.Option("--justification", help=text("gate.override.justification"))
+    ],
+    approver: Annotated[str, typer.Option("--approver", help=text("gate.override.approver"))],
+    expires: Annotated[str, typer.Option("--expires", help=text("gate.override.expires"))],
+    output_format: Annotated[
+        OutputFormat, typer.Option("--format", help=text("gate.override.format"))
+    ] = OutputFormat.TEXT,
+    project: Annotated[
+        Path | None, typer.Option("--project", help=text("option.project"), show_default=False)
+    ] = None,
+    no_color: Annotated[bool, typer.Option("--no-color", help=text("option.no_color"))] = False,
+) -> None:
+    """Record who approved an exception, why, and when it expires. The decision stays."""
+    errors = make_console(no_color=no_color, stderr=True)
+    root, result = open_project(project, ResolveMode.LENIENT, errors)
+    if result.project is None:
+        raise fail(errors, text("gate.no_project"))
+    if not is_valid_id(decision, "gdc"):
+        raise fail(errors, text("gate.override.bad_decision", decision=decision[:60]))
+    try:
+        expires_at = _parse_expires(expires)
+    except ValueError:
+        raise fail(errors, text("gate.override.bad_expires")) from None
+    created_at = datetime.now(UTC)
+    if expires_at <= created_at:
+        raise fail(errors, text("gate.override.past"))
+    try:
+        override = GateOverride(
+            id=new_id("ovr"),
+            decision_id=decision,
+            justification=justification,
+            approver=approver,
+            expires_at=expires_at,
+            created_at=created_at,
+        )
+    except ValidationError:
+        raise fail(errors, text("gate.override.bad_text")) from None
+    directory = store_root(root)
+    try:
+        store = open_local_store(root)
+        store.write_gate_override(override)
+    except (
+        GateDecisionNotFoundError,
+        GateOverrideAlreadyExistsError,
+        InvalidObjectKeyError,
+    ) as error:
+        raise fail(errors, str(error)) from None
+    except OSError as error:
+        path = error.filename or directory
+        raise fail(errors, text("error.unwritable", path=path, reason=error.strerror)) from None
+    if output_format is OutputFormat.JSON:
+        sys.stdout.write(override.model_dump_json(indent=2) + "\n")
+    else:
+        make_console(no_color=no_color).print(
+            text(
+                "gate.override.line",
+                id=override.id,
+                decision_id=override.decision_id,
+                approver=override.approver,
+                expires=override.expires_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            )
+        )
+    raise typer.Exit(EXIT_OK)
+
+
+def _parse_expires(value: str) -> datetime:
+    """``YYYY-MM-DD`` ends that UTC day. A timestamp without a zone is UTC."""
+    raw = value.strip()
+    try:
+        if len(raw) == 10:
+            day = datetime.fromisoformat(raw).replace(tzinfo=UTC)
+            return day + timedelta(days=1) - timedelta(seconds=1)
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        raise ValueError(raw) from None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
 
 
 def _fresh_baseline(

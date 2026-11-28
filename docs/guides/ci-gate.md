@@ -1,0 +1,37 @@
+# Gates in continuous integration
+
+`agenttrust gate check` decides a run that is already stored. It does not run the
+candidate. A GitHub Actions workflow runs the suites, then asks the gate.
+
+Copy [`examples/ci/github-actions.yml`](../../examples/ci/github-actions.yml) to
+`.github/workflows/gate.yml`. This repository runs the same jobs on
+`examples/quickstart`.
+
+- `agenttrust run` exits 1 when cases fail and the run is stored. The workflow
+  continues, and the gate decides. Exit 2 stops the job: the run did not finish.
+- The gate writes a Markdown summary. The job appends that file to the step
+  summary. On a pull request, a second job comments with the same Markdown.
+- The comment job is the only one that can write to pull requests. Its script
+  reads the summary file and does not receive secrets. If GitHub refuses the
+  comment, as it does for a fork, that step does not fail the workflow.
+- Actions are pinned by commit SHA. The default token can read the repository.
+- GitLab CI is not included. It cannot be exercised by this repository's CI.
+
+The quickstart production gate requires the staging gate. A blocking requirement
+fails the later gate. The job checks `production`.
+
+## Overrides
+
+An override is a new record linked to a stored decision. It does not change the
+decision, and a later `gate check` still applies the conditions.
+
+```bash
+agenttrust gate override gdc_01J... \
+  --justification "accepted for this release window" \
+  --approver ada \
+  --expires 2099-01-01
+```
+
+A date expires at the end of that UTC day. The record is
+`.agenttrust/gate-overrides/<ovr_id>.json`. It keeps who approved it, when it was
+recorded, the justification and the expiry. Writing the same id twice is rejected.
