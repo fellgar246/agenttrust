@@ -1,8 +1,9 @@
 """Digest of the inputs a gate decision was computed from.
 
-The digest covers the run, the baseline, the experiment and the config hashes of
-the gate, the agent, the suites and the policy sets. It does not cover the
-decision's own id or the time it was written.
+The digest covers the run, the baseline, the experiment, the config hashes of
+the gate, the agent, the suites and the policy sets, and the digests of the
+gates this one requires. It does not cover the decision's own id or the time
+it was written.
 """
 
 from __future__ import annotations
@@ -25,14 +26,20 @@ def inputs_digest(
     agent_config_hash: str,
     suites: Mapping[str, str],
     policy_sets: Mapping[str, str],
+    requires: tuple[str, ...] = (),
 ) -> Sha256Digest:
-    """``sha256`` of the canonical JSON of the decision's inputs."""
+    """``sha256`` of the canonical JSON of the decision's inputs.
+
+    ``requires`` holds the ``inputs_digest`` of each gate this one requires, in
+    the order written in the gate. The signature of the decision is not an input.
+    """
     payload = {
         "agent_config_hash": agent_config_hash,
         "baseline_run_id": baseline_run_id,
         "experiment_id": experiment_id,
         "gate_version": gate_version,
         "policy_sets": dict(policy_sets),
+        "requires": list(requires),
         "run_id": run_id,
         "suites": dict(suites),
     }

@@ -36,6 +36,7 @@ from agenttrust_core.experiments import resolve_run_ref
 from agenttrust_core.experiments.baseline import fresh_baseline
 from agenttrust_core.gates import (
     GateOptions,
+    chain_names,
     check_gate,
     render_gate_junit,
     render_summary,
@@ -101,16 +102,33 @@ def gate_check(
         raise fail(errors, text("error.unreadable", path=path, reason=error.strerror)) from None
     try:
         run_id = resolve_run_ref(store, run)
-        fresh_id = _fresh_baseline(errors, store, root, result.project, gate, run_id, baseline)
-        decision = check_gate(
-            store,
-            result.project,
-            gate,
-            run_id,
-            GateOptions(baseline=baseline),
-            baseline_run_id=fresh_id,
-        )
-        store.write_gate_decision(decision)
+        decided: dict[str, GateDecision] = {}
+        decision: GateDecision | None = None
+        for name in chain_names(result.project, gate):
+            model = result.project.gates[name].model
+            fresh_id = _fresh_baseline(
+                errors,
+                store,
+                root,
+                result.project,
+                name,
+                run_id,
+                baseline if name == gate else None,
+            )
+            options = GateOptions(baseline=baseline) if name == gate else GateOptions()
+            decision = check_gate(
+                store,
+                result.project,
+                name,
+                run_id,
+                options,
+                baseline_run_id=fresh_id,
+                required=tuple(decided[item] for item in model.requires),
+            )
+            store.write_gate_decision(decision)
+            decided[name] = decision
+        if decision is None:
+            raise GateCheckError(f"gate '{gate}' was not found")
     except RunNotFoundError as error:
         raise fail(errors, _missing_run(store, error)) from None
     except (

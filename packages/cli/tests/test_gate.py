@@ -89,6 +89,37 @@ def test_a_skipped_condition_exits_0(tmp_path: Path) -> None:
     assert "result WARN blocked no" in result.stdout
 
 
+def test_a_required_gate_that_blocks_is_saved_and_fails_the_later_gate(tmp_path: Path) -> None:
+    project, run_id = _project(tmp_path)
+    (project / "gates" / "ship.yaml").write_text(
+        "version: 1\n"
+        "gate: ship\n"
+        "on_fail: warn\n"
+        "requires: [release]\n"
+        "conditions:\n"
+        "  - id: loose\n"
+        "    metric: task_success_rate\n"
+        '    op: ">="\n'
+        "    value: 0\n",
+        encoding="utf-8",
+    )
+    manifest = project / "agenttrust.yaml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            "  - gates/quality.yaml\n",
+            "  - gates/quality.yaml\n  - gates/ship.yaml\n",
+        ),
+        encoding="utf-8",
+    )
+    result = _invoke(project, "ship", "--run", run_id, "--no-color")
+    assert result.exit_code == 1, result.output
+    assert "requires-release fail" in result.stdout
+    assert "required gate release blocked" in result.stdout
+    assert "result FAIL blocked yes" in result.stdout
+    assert len(_decisions(project)) == 2
+    assert SENTINEL not in result.stdout
+
+
 def test_an_unknown_gate_suggests_the_nearest_name(tmp_path: Path) -> None:
     project, _run_id = _project(tmp_path)
     result = _invoke(project, "releas", "--no-color")

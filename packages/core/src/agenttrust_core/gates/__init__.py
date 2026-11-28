@@ -28,12 +28,13 @@ from agenttrust_core.gates.values import observe
 from agenttrust_core.models.base import ATModel
 from agenttrust_core.models.config.gate import BaselineCondition, GateCondition, GateFile
 from agenttrust_core.models.domain import ConditionResult, GateDecision, RunManifest, TrialRecord
-from agenttrust_core.models.enums import RunStatus, Severity
+from agenttrust_core.models.enums import ConditionOutcome, RunStatus, Severity
 from agenttrust_core.models.ids import new_id
 from agenttrust_core.store.base import ResultStore
 
 __all__ = [
     "GateOptions",
+    "chain_names",
     "check_gate",
     "render_gate_junit",
     "render_summary",
@@ -54,6 +55,35 @@ class GateOptions(ATModel):
     """Permutations of a baseline comparison. Absolute conditions do not use them."""
 
 
+def chain_names(project: LoadedProject, gate_name: str) -> tuple[str, ...]:
+    """Gates a check decides, requirements first, ending with ``gate_name``.
+
+    A gate is listed once. A cycle raises ``GateCheckError`` before any decision.
+
+    Raises:
+        GateNotFoundError: ``gate_name`` or a gate it requires is not in the project.
+        GateCheckError: the requirements form a cycle.
+    """
+    order: list[str] = []
+    visiting: list[str] = []
+
+    def walk(name: str) -> None:
+        if name in order:
+            return
+        if name in visiting:
+            cycle = [*visiting[visiting.index(name) :], name]
+            raise GateCheckError("gate requirements cycle: " + " -> ".join(cycle))
+        gate = _gate(project, name)
+        visiting.append(name)
+        for required in gate.requires:
+            walk(required)
+        visiting.pop()
+        order.append(name)
+
+    walk(gate_name)
+    return tuple(order)
+
+
 def check_gate(
     store: ResultStore,
     project: LoadedProject,
@@ -62,20 +92,42 @@ def check_gate(
     options: GateOptions | None = None,
     *,
     baseline_run_id: str | None = None,
+    required: tuple[GateDecision, ...] | None = None,
+    _stack: tuple[str, ...] = (),
 ) -> GateDecision:
     """Decide ``gate_name`` for a completed run.
 
     The same run and gate decide the same way. A second check reuses the stored
     experiment, so the decision matches aside from its id and ``created_at``.
+    ``signature`` stays empty.
+
+    Requirements are decided first. Pass ``required`` when the caller already
+    decided them, in the order written on the gate. A required gate that blocks
+    fails this one and blocks it, whichever ``on_fail`` says.
 
     Raises:
-        GateNotFoundError: the project has no gate with this name.
-        GateCheckError: the run is not completed, it belongs to another project, or
-            the baseline cannot be compared.
+        GateNotFoundError: the project has no gate with this name, or a requirement
+            names one that is missing.
+        GateCheckError: the run is not completed, it belongs to another project, the
+            baseline cannot be compared, or the requirements cycle.
         RunNotFoundError: ``run_id`` or the baseline id is not in the store.
     """
+    if gate_name in _stack:
+        cycle = (*_stack, gate_name)
+        raise GateCheckError("gate requirements cycle: " + " -> ".join(cycle))
     chosen = options or GateOptions()
     gate = _gate(project, gate_name)
+    if required is None:
+        child_options = GateOptions(resamples=chosen.resamples, permutations=chosen.permutations)
+        required = tuple(
+            check_gate(store, project, name, run_id, child_options, _stack=(*_stack, gate_name))
+            for name in gate.requires
+        )
+    elif tuple(item.gate_id for item in required) != gate.requires:
+        raise GateCheckError(
+            f"gate '{gate_name}' requires {', '.join(gate.requires) or 'nothing'}, "
+            f"got {', '.join(item.gate_id for item in required) or 'nothing'}"
+        )
     manifest = _run(store, project, run_id)
     records = tuple(store.iter_trials(run_id))
     severities = suite_severities(store, (manifest,))
@@ -100,10 +152,13 @@ def check_gate(
         _condition(condition, run_id, records, severities, view, gate, chosen)
         for condition in gate.conditions
     )
+    blocked_requirements = _requirement_conditions(required)
+    results = results + blocked_requirements
     result = aggregate_result(results, warnings)
     version = _gate_version(project, gate_name, gate)
     baseline_id = None if view is None else view.baseline.run.id
     experiment_id = None if view is None else view.experiment.id
+    blocks = is_blocked(result, gate) or any(item.blocked for item in required)
     return GateDecision(
         id=new_id("gdc"),
         gate_id=gate.gate,
@@ -112,7 +167,7 @@ def check_gate(
         baseline_run_id=baseline_id,
         experiment_id=experiment_id,
         result=result,
-        blocked=is_blocked(result, gate),
+        blocked=blocks,
         decision_mode=gate.decision_mode,
         confidence=gate.confidence,
         conditions=results,
@@ -125,8 +180,24 @@ def check_gate(
             agent_config_hash=manifest.agent_version.config_hash,
             suites={suite.name: suite.config_hash for suite in manifest.suites},
             policy_sets=dict(manifest.run.policy_set_versions),
+            requires=tuple(item.inputs_digest for item in required),
         ),
+        signature=None,
         created_at=datetime.now(UTC),
+    )
+
+
+def _requirement_conditions(required: tuple[GateDecision, ...]) -> tuple[ConditionResult, ...]:
+    return tuple(
+        ConditionResult(
+            id=f"requires-{item.gate_id}",
+            expected="not blocked",
+            outcome=ConditionOutcome.FAIL,
+            reason=f"required gate {item.gate_id} blocked",
+            evidence_refs=(f"gate:{item.gate_id}",),
+        )
+        for item in required
+        if item.blocked
     )
 
 

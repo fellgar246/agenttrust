@@ -277,6 +277,42 @@ def test_gate_references_unknown_suite_or_campaign(
     assert (issue.file, issue.path, issue.message) == ("gates/ci.yaml", path, message)
 
 
+def test_a_requirement_names_a_gate_in_the_project(make_project: ProjectFactory) -> None:
+    root = make_project(
+        {
+            "agenttrust.yaml": MANIFEST + "gates:\n  - gates/ci.yaml\n  - gates/later.yaml\n",
+            "gates/ci.yaml": "version: 1\ngate: ci\nconditions:\n"
+            "  - {id: a, metric: task_success_rate, op: '>=', value: 0.9}\n",
+            "gates/later.yaml": "version: 1\ngate: later\nrequires: [cii]\nconditions:\n"
+            "  - {id: a, metric: task_success_rate, op: '>=', value: 0.9}\n",
+        }
+    )
+    issue = _only(_issues(root), "CFG-010")
+    assert (issue.file, issue.path, issue.message) == (
+        "gates/later.yaml",
+        "requires[0]",
+        "gate 'cii' is not declared in the project gates",
+    )
+    assert issue.suggestion == "did you mean 'ci'?"
+
+
+def test_a_requirement_cycle_is_reported_once(make_project: ProjectFactory) -> None:
+    gate = (
+        "version: 1\ngate: {name}\nrequires: [{other}]\nconditions:\n"
+        "  - {{id: a, metric: task_success_rate, op: '>=', value: 0.9}}\n"
+    )
+    root = make_project(
+        {
+            "agenttrust.yaml": MANIFEST + "gates:\n  - gates/a.yaml\n  - gates/b.yaml\n",
+            "gates/a.yaml": gate.format(name="aaa", other="bbb"),
+            "gates/b.yaml": gate.format(name="bbb", other="aaa"),
+        }
+    )
+    issue = _only(_issues(root), "CFG-005")
+    assert issue.file == "gates/a.yaml"
+    assert issue.message == "gate requirements cycle: aaa -> bbb -> aaa"
+
+
 def test_gate_rubric_must_exist(make_project: ProjectFactory) -> None:
     root = make_project(
         {

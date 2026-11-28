@@ -26,6 +26,7 @@ def test_every_input_changes_the_digest() -> None:
         "agent_config_hash": "sha256:" + "f" * 64,
         "suites": {"smoke": "sha256:" + "1" * 64},
         "policy_sets": {},
+        "requires": ("sha256:" + "9" * 64,),
     }
     for key, value in replacements.items():
         changed = dict(_BASE)

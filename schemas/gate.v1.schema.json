@@ -563,6 +563,16 @@
     "on_inconclusive": {
       "$ref": "#/$defs/InconclusivePolicy"
     },
+    "requires": {
+      "default": [],
+      "description": "Gates that are decided on the same run first. One that blocks fails this gate.",
+      "items": {
+        "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+        "type": "string"
+      },
+      "title": "Requires",
+      "type": "array"
+    },
     "version": {
       "const": 1,
       "title": "Version",

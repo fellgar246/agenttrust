@@ -272,6 +272,44 @@ def _gate_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
                 issue = _file_issue(project, file, (*path, "rubric"), condition.rubric)
                 if issue is not None:
                     yield issue
+        yield from _requirement_rules(project, loaded.model.gate, file, loaded.model.requires)
+
+
+def _requirement_rules(
+    project: LoadedProject, gate_name: str, file: str, requires: tuple[str, ...]
+) -> Iterator[ConfigIssue]:
+    known = list(project.gates)
+    for index, name in enumerate(requires):
+        path: YamlPath = ("requires", index)
+        if name not in project.gates:
+            yield _unknown(project, file, path, "gate", name, "the project gates", known)
+            continue
+        cycle = _requirement_cycle(project, gate_name, name)
+        if cycle is not None and gate_name == min(cycle):
+            yield project.issue(
+                IssueCode.INVALID_VALUE,
+                file,
+                path,
+                "gate requirements cycle: " + " -> ".join((*cycle, cycle[0])),
+            )
+
+
+def _requirement_cycle(
+    project: LoadedProject, origin: str, name: str, stack: tuple[str, ...] = ()
+) -> tuple[str, ...] | None:
+    """The gates on a cycle from ``origin`` through ``name``, without the repeated close."""
+    if name == origin:
+        return (origin, *stack) if stack else (origin,)
+    if name in stack:
+        return None
+    loaded = project.gates.get(name)
+    if loaded is None:
+        return None
+    for nxt in loaded.model.requires:
+        found = _requirement_cycle(project, origin, nxt, (*stack, name))
+        if found is not None:
+            return found
+    return None
 
 
 _CANARY_PLACEHOLDER: Final = re.compile(r"\{\{\s*canary\.([a-z][a-z0-9_]*)\s*\}\}")

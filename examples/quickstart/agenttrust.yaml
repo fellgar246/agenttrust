@@ -41,6 +41,7 @@ policies:
   - policies/default.yaml
 gates:
   - gates/staging.yaml
+  - gates/production.yaml
 judges:
   default:
     provider: anthropic

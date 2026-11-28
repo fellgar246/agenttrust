@@ -21,6 +21,8 @@ from agenttrust_core.errors import (
     CorruptRecordError,
     ExperimentAlreadyExistsError,
     ExperimentNotFoundError,
+    GateDecisionAlreadyExistsError,
+    GateDecisionNotFoundError,
     InvalidObjectKeyError,
     ObjectNotFoundError,
     RunAlreadyExistsError,
@@ -33,11 +35,12 @@ from agenttrust_core.models.domain import (
     Comparison,
     CostSummary,
     Experiment,
+    GateDecision,
     RunManifest,
     StatMethod,
     TrialCounts,
 )
-from agenttrust_core.models.enums import RunStatus, RunTrigger
+from agenttrust_core.models.enums import GateResult, RunStatus, RunTrigger
 from agenttrust_core.models.ids import new_id
 from agenttrust_core.store import (
     CORRUPT,
@@ -422,6 +425,56 @@ def test_write_and_get_experiment(store: BlobResultStore) -> None:
     assert path.read_text(encoding="utf-8").endswith("}\n")
     with pytest.raises(ExperimentAlreadyExistsError, match="already exists"):
         store.write_experiment(experiment)
+
+
+def _decision() -> GateDecision:
+    return GateDecision(
+        id=new_id("gdc"),
+        gate_id="production",
+        gate_version="sha256:" + "a" * 64,
+        run_id=new_id("run"),
+        result=GateResult.PASS,
+        blocked=False,
+        decision_mode="interval",
+        confidence=0.95,
+        inputs_digest="sha256:" + "b" * 64,
+        signature=None,
+        created_at=STARTED,
+    )
+
+
+def test_write_and_get_gate_decision(store: BlobResultStore) -> None:
+    decision = _decision()
+    store.write_gate_decision(decision)
+    assert store.get_gate_decision(decision.id) == decision
+    assert decision.signature is None
+    path = _store_dir(store) / "gate-decisions" / f"{decision.id}.json"
+    assert path.is_file()
+    assert path.read_text(encoding="utf-8").endswith("}\n")
+    with pytest.raises(GateDecisionAlreadyExistsError, match="already exists"):
+        store.write_gate_decision(decision)
+
+
+def test_missing_gate_decision(store: BlobResultStore) -> None:
+    with pytest.raises(GateDecisionNotFoundError, match="no gate decision"):
+        store.get_gate_decision(new_id("gdc"))
+    with pytest.raises(InvalidObjectKeyError, match="not a gate decision id"):
+        store.get_gate_decision("not-an-id")
+
+
+def test_list_gate_decisions_newest_first_and_skips_corrupt(
+    store: BlobResultStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    first, second = _decision(), _decision()
+    store.write_gate_decision(first)
+    store.write_gate_decision(second)
+    broken = new_id("gdc")
+    store.objects.put(f"gate-decisions/{broken}.json", b'{"leak": "sk-leaked"}')
+    with caplog.at_level(logging.WARNING, logger="agenttrust.store"):
+        listed = store.list_gate_decisions()
+    assert [item.id for item in listed] == [second.id, first.id]
+    assert broken in caplog.text
+    assert "sk-leaked" not in caplog.text
 
 
 def test_missing_experiment(store: BlobResultStore) -> None:

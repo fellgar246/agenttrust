@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from builders import project_for
 from experiment_runs import TrialSpec, make_run, persist
+from pydantic import ValidationError
 
 from agenttrust_core.errors import GateCheckError, GateNotFoundError, RunNotFoundError
 from agenttrust_core.gates import check_gate
@@ -150,6 +151,7 @@ def test_the_same_run_and_gate_decide_the_same_way(tmp_path: Path) -> None:
         exclude={"id", "created_at"}
     )
     assert first.id != second.id
+    assert first.signature is None
 
 
 def test_an_unknown_gate_suggests_the_nearest_name(tmp_path: Path) -> None:
@@ -177,6 +179,59 @@ def test_a_run_from_another_project_is_rejected(tmp_path: Path) -> None:
     gate = _gate(ThresholdCondition(id="success", metric="task_success_rate", op=">=", value=1))
     with pytest.raises(GateCheckError, match="not 'other'"):
         check_gate(store, project_for(gate, name="other"), "production", manifest.run.id)
+
+
+def test_a_blocking_requirement_fails_and_blocks_the_later_gate(tmp_path: Path) -> None:
+    manifest, records = make_run((TrialSpec("a", status=TrialStatus.FAILED),))
+    store = persist(tmp_path, (manifest, records))
+    staging = _gate(
+        ThresholdCondition(id="success", metric="task_success_rate", op=">=", value=0.9),
+        gate="staging",
+    )
+    production = _gate(
+        ThresholdCondition(id="loose", metric="task_success_rate", op=">=", value=0),
+        gate="production",
+        requires=("staging",),
+        on_fail="warn",
+    )
+    project = project_for(staging, production)
+    staging_decision = check_gate(store, project, "staging", manifest.run.id)
+    decision = check_gate(store, project, "production", manifest.run.id)
+    assert staging_decision.result is GateResult.FAIL
+    assert staging_decision.blocked is True
+    assert decision.result is GateResult.FAIL
+    assert decision.blocked is True
+    requirement = decision.conditions[-1]
+    assert requirement.id == "requires-staging"
+    assert requirement.reason == "required gate staging blocked"
+    assert requirement.evidence_refs == ("gate:staging",)
+    assert decision.inputs_digest != staging_decision.inputs_digest
+    assert decision.signature is None
+
+
+def test_a_requirement_cycle_is_rejected(tmp_path: Path) -> None:
+    manifest, records = make_run((TrialSpec("a"),))
+    store = persist(tmp_path, (manifest, records))
+    staging = _gate(
+        ThresholdCondition(id="success", metric="task_success_rate", op=">=", value=0),
+        gate="staging",
+        requires=("production",),
+    )
+    production = _gate(
+        ThresholdCondition(id="success", metric="task_success_rate", op=">=", value=0),
+        gate="production",
+        requires=("staging",),
+    )
+    with pytest.raises(GateCheckError, match="cycle: production -> staging -> production"):
+        check_gate(store, project_for(staging, production), "production", manifest.run.id)
+
+
+def test_a_gate_cannot_require_itself() -> None:
+    with pytest.raises(ValidationError, match="cannot require itself"):
+        _gate(
+            ThresholdCondition(id="success", metric="task_success_rate", op=">=", value=0),
+            requires=("production",),
+        )
 
 
 def test_a_missing_run_is_reported_by_the_store(tmp_path: Path) -> None:

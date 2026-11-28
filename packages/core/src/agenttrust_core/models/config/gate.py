@@ -181,6 +181,8 @@ class GateFile(ATModel):
     on_fail: Literal["block", "warn"] = "block"
     on_inconclusive: InconclusivePolicy = Field(default_factory=InconclusivePolicy)
     conditions: NonEmptyTuple[GateCondition]
+    requires: tuple[Slug, ...] = ()
+    """Gates that are decided on the same run first. One that blocks fails this gate."""
     judge_calibration: JudgeCalibration | None = None
 
     @model_validator(mode="after")
@@ -202,4 +204,15 @@ class GateFile(ATModel):
                     f"condition '{condition.id}' compares against the baseline, "
                     "but the gate sets no 'baseline'"
                 )
+        return self
+
+    @model_validator(mode="after")
+    def _requirements_name_other_gates_once(self) -> Self:
+        seen: set[str] = set()
+        for name in self.requires:
+            if name == self.gate:
+                raise ValueError(f"gate '{self.gate}' cannot require itself")
+            if name in seen:
+                raise ValueError(f"gate '{self.gate}' requires '{name}' more than once")
+            seen.add(name)
         return self

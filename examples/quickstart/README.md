@@ -8,7 +8,8 @@ agenttrust.yaml           the agent under test, its tools, the sandbox and the f
 support_agent/            the agent: support_agent.main:run, and its tools
 suites/functional.yaml    test cases with mocked tools and expectations
 policies/default.yaml     runtime policies (refunds need a verified identity, no external email)
-gates/staging.yaml        conditions a run must meet before release
+gates/staging.yaml        conditions a run must meet before staging
+gates/production.yaml     production gate; it requires the staging gate
 fixtures/orders.json      data referenced by a test case
 rubrics/refund_quality.md rubric for the LLM judge
 .env.example              variables used by agenttrust.yaml (all have defaults)
