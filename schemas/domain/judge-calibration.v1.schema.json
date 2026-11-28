@@ -1,0 +1,90 @@
+{
+  "$id": "domain/judge-calibration.v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "calibrations/<cal_id>.json: how well one judge agrees with labels on one rubric.",
+  "properties": {
+    "ci_high": {
+      "anyOf": [
+        {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Ci High"
+    },
+    "ci_low": {
+      "anyOf": [
+        {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Ci Low"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "id": {
+      "pattern": "^cal_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "title": "Id",
+      "type": "string"
+    },
+    "judge": {
+      "maxLength": 80,
+      "minLength": 1,
+      "title": "Judge",
+      "type": "string"
+    },
+    "kappa": {
+      "anyOf": [
+        {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Kappa"
+    },
+    "rubric": {
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Rubric",
+      "type": "string"
+    },
+    "state": {
+      "enum": [
+        "calibrated",
+        "uncalibrated",
+        "stale"
+      ],
+      "title": "State",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "rubric",
+    "judge",
+    "state",
+    "created_at"
+  ],
+  "title": "AgentTrust judge calibration",
+  "type": "object"
+}

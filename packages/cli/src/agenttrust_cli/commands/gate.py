@@ -8,6 +8,7 @@ is printed or written: a decision that was not saved is not reported.
 from __future__ import annotations
 
 import difflib
+import json
 import sys
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -30,6 +31,7 @@ from agenttrust_core.errors import (
     GateCheckError,
     GateDecisionAlreadyExistsError,
     GateDecisionNotFoundError,
+    GateNotFoundError,
     GateOverrideAlreadyExistsError,
     HarnessError,
     InvalidObjectKeyError,
@@ -48,17 +50,24 @@ from agenttrust_core.gates import (
 )
 from agenttrust_core.models.config import BaselineCondition
 from agenttrust_core.models.domain import GateDecision, GateOverride
+from agenttrust_core.models.enums import GateResult
 from agenttrust_core.models.ids import is_valid_id, new_id
 from agenttrust_core.store import open_local_store
 from agenttrust_core.store.base import CORRUPT, ResultStore
 from agenttrust_core.store.layout import store_root
 
-__all__ = ["gate_app", "gate_check", "gate_override"]
+__all__ = ["gate_app", "gate_check", "gate_override", "gate_status"]
 
 
 class OutputFormat(StrEnum):
     TEXT = "text"
     JSON = "json"
+
+
+class StatusFormat(StrEnum):
+    TEXT = "text"
+    JSON = "json"
+    BADGE = "badge"
 
 
 gate_app = typer.Typer(
@@ -230,6 +239,83 @@ def gate_override(
             )
         )
     raise typer.Exit(EXIT_OK)
+
+
+@gate_app.command("status", help=text("gate.status.help"))
+def gate_status(
+    gate: Annotated[str, typer.Argument(help=text("gate.status.gate"), metavar="GATE")],
+    output_format: Annotated[
+        StatusFormat, typer.Option("--format", help=text("gate.status.format"))
+    ] = StatusFormat.TEXT,
+    project: Annotated[
+        Path | None, typer.Option("--project", help=text("option.project"), show_default=False)
+    ] = None,
+    no_color: Annotated[bool, typer.Option("--no-color", help=text("option.no_color"))] = False,
+) -> None:
+    """Print the latest stored decision for a gate. Does not decide again."""
+    errors = make_console(no_color=no_color, stderr=True)
+    root, result = open_project(project, ResolveMode.LENIENT, errors)
+    if result.project is None:
+        raise fail(errors, text("gate.no_project"))
+    directory = store_root(root)
+    try:
+        if gate not in result.project.gates:
+            raise GateNotFoundError(gate, known=tuple(result.project.gates))
+        store = open_local_store(root)
+        found = store.list_gate_decisions(limit=1, gate_id=gate)
+    except (GateCheckError, CorruptRecordError, InvalidObjectKeyError) as error:
+        raise fail(errors, str(error)) from None
+    except OSError as error:
+        path = error.filename or directory
+        raise fail(errors, text("error.unreadable", path=path, reason=error.strerror)) from None
+    if not found:
+        raise fail(errors, text("gate.status.none", gate=gate))
+    decision = found[0]
+    if output_format is StatusFormat.JSON:
+        sys.stdout.write(_status_json(decision))
+    elif output_format is StatusFormat.BADGE:
+        sys.stdout.write(_badge(decision))
+    else:
+        blocked = "yes" if decision.blocked else "no"
+        make_console(no_color=no_color).print(
+            text(
+                "gate.status.line",
+                gate=decision.gate_id,
+                result=decision.result.value,
+                blocked=blocked,
+                id=decision.id,
+            )
+        )
+    raise typer.Exit(EXIT_ERRORS if decision.blocked else EXIT_OK)
+
+
+def _status_json(decision: GateDecision) -> str:
+    payload = {
+        "blocked": decision.blocked,
+        "created_at": decision.created_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "decision_id": decision.id,
+        "gate": decision.gate_id,
+        "result": decision.result.value,
+    }
+    return json.dumps(payload) + "\n"
+
+
+def _badge(decision: GateDecision) -> str:
+    if decision.blocked and decision.result is GateResult.FAIL:
+        color = "red"
+    elif decision.blocked:
+        color = "orange"
+    elif decision.result is GateResult.PASS:
+        color = "green"
+    else:
+        color = "yellow"
+    payload = {
+        "schemaVersion": 1,
+        "label": decision.gate_id,
+        "message": decision.result.value.lower(),
+        "color": color,
+    }
+    return json.dumps(payload) + "\n"
 
 
 def _parse_expires(value: str) -> datetime:

@@ -44,6 +44,8 @@ from agenttrust_core.errors import (
     GateOverrideAlreadyExistsError,
     GateOverrideNotFoundError,
     InvalidObjectKeyError,
+    JudgeCalibrationAlreadyExistsError,
+    JudgeCalibrationNotFoundError,
     LeaseExpiredError,
     ObjectExistsError,
     ObjectNotFoundError,
@@ -58,6 +60,7 @@ from agenttrust_core.models.domain import (
     Experiment,
     GateDecision,
     GateOverride,
+    JudgeCalibrationRecord,
     ModelRef,
     Run,
     RunEnv,
@@ -713,6 +716,50 @@ class ResultStoreContract:
         newest_first = [override.id for override in reversed(stored)]
         assert [item.id for item in result_store.list_gate_overrides()] == newest_first
         assert [item.id for item in result_store.list_gate_overrides(limit=2)] == newest_first[:2]
+
+    # ------------------------------------------------------------------ judge calibration
+
+    def test_a_calibration_reads_back_unchanged(self, result_store: ResultStore) -> None:
+        record = _contract_calibration()
+        result_store.write_judge_calibration(record)
+        assert result_store.get_judge_calibration(record.id) == record
+
+    def test_a_calibration_is_written_once(self, result_store: ResultStore) -> None:
+        record = _contract_calibration()
+        result_store.write_judge_calibration(record)
+        changed = record.model_copy(update={"kappa": 0.9})
+        with pytest.raises(JudgeCalibrationAlreadyExistsError):
+            result_store.write_judge_calibration(changed)
+        assert result_store.get_judge_calibration(record.id) == record
+
+    def test_a_missing_calibration_is_an_error(self, result_store: ResultStore) -> None:
+        with pytest.raises(JudgeCalibrationNotFoundError):
+            result_store.get_judge_calibration(new_id("cal"))
+
+    def test_calibrations_are_listed_newest_first_up_to_the_limit(
+        self, result_store: ResultStore
+    ) -> None:
+        assert result_store.list_judge_calibrations() == []
+        stored = [_contract_calibration() for _ in range(3)]
+        for record in stored:
+            result_store.write_judge_calibration(record)
+        newest_first = [record.id for record in reversed(stored)]
+        assert [item.id for item in result_store.list_judge_calibrations()] == newest_first
+        limited = result_store.list_judge_calibrations(limit=2)
+        assert [item.id for item in limited] == newest_first[:2]
+
+
+def _contract_calibration() -> JudgeCalibrationRecord:
+    return JudgeCalibrationRecord(
+        id=new_id("cal"),
+        rubric="rubrics/refund_quality.md",
+        judge="haiku",
+        state="calibrated",
+        kappa=0.8,
+        ci_low=0.7,
+        ci_high=0.9,
+        created_at=_CONTRACT_STARTED,
+    )
 
 
 def _contract_override(decision_id: str) -> GateOverride:

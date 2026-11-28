@@ -20,6 +20,8 @@ from agenttrust_core.errors import (
     GateOverrideAlreadyExistsError,
     GateOverrideNotFoundError,
     InvalidObjectKeyError,
+    JudgeCalibrationAlreadyExistsError,
+    JudgeCalibrationNotFoundError,
     LayoutVersionError,
     ObjectExistsError,
     ObjectNotFoundError,
@@ -34,6 +36,7 @@ from agenttrust_core.models.domain import (
     Experiment,
     GateDecision,
     GateOverride,
+    JudgeCalibrationRecord,
     Run,
     RunManifest,
     TrialRecord,
@@ -346,7 +349,9 @@ class BlobResultStore:
             ) from None
         return _decode(GateDecision, data, key)
 
-    def list_gate_decisions(self, limit: int = 50) -> list[GateDecision]:
+    def list_gate_decisions(
+        self, limit: int = 50, *, gate_id: str | None = None
+    ) -> list[GateDecision]:
         decision_ids = [
             decision_id
             for info in self._objects.list(layout.GATE_DECISIONS_PREFIX)
@@ -357,11 +362,15 @@ class BlobResultStore:
             if len(found) >= limit:
                 break
             try:
-                found.append(self.get_gate_decision(decision_id))
+                decision = self.get_gate_decision(decision_id)
             except GateDecisionNotFoundError:
                 continue
             except CorruptRecordError as error:
                 _log.warning("skipping gate decision %s: %s", decision_id, error)
+                continue
+            if gate_id is not None and decision.gate_id != gate_id:
+                continue
+            found.append(decision)
         return found
 
     # ------------------------------------------------------------------ gate overrides
@@ -402,6 +411,45 @@ class BlobResultStore:
                 continue
             except CorruptRecordError as error:
                 _log.warning("skipping gate override %s: %s", override_id, error)
+        return found
+
+    # ------------------------------------------------------------------ judge calibration
+
+    def write_judge_calibration(self, record: JudgeCalibrationRecord) -> None:
+        key = layout.calibration_key(record.id)
+        try:
+            self._objects.put(key, _encode(record), content_type=_JSON, if_absent=True)
+        except ObjectExistsError:
+            raise JudgeCalibrationAlreadyExistsError(
+                f"judge calibration {record.id!r} already exists"
+            ) from None
+
+    def get_judge_calibration(self, calibration_id: str) -> JudgeCalibrationRecord:
+        key = layout.calibration_key(calibration_id)
+        try:
+            data = self._objects.get(key)
+        except ObjectNotFoundError:
+            raise JudgeCalibrationNotFoundError(
+                f"no judge calibration {calibration_id!r} in the result store"
+            ) from None
+        return _decode(JudgeCalibrationRecord, data, key)
+
+    def list_judge_calibrations(self, limit: int = 50) -> list[JudgeCalibrationRecord]:
+        calibration_ids = [
+            calibration_id
+            for info in self._objects.list(layout.CALIBRATIONS_PREFIX)
+            if (calibration_id := layout.calibration_id_from_key(info.key)) is not None
+        ]
+        found: list[JudgeCalibrationRecord] = []
+        for calibration_id in sorted(calibration_ids, reverse=True):
+            if len(found) >= limit:
+                break
+            try:
+                found.append(self.get_judge_calibration(calibration_id))
+            except JudgeCalibrationNotFoundError:
+                continue
+            except CorruptRecordError as error:
+                _log.warning("skipping judge calibration %s: %s", calibration_id, error)
         return found
 
 

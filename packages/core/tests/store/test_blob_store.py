@@ -27,6 +27,8 @@ from agenttrust_core.errors import (
     GateOverrideAlreadyExistsError,
     GateOverrideNotFoundError,
     InvalidObjectKeyError,
+    JudgeCalibrationAlreadyExistsError,
+    JudgeCalibrationNotFoundError,
     ObjectNotFoundError,
     RunAlreadyExistsError,
     RunNotFoundError,
@@ -40,6 +42,7 @@ from agenttrust_core.models.domain import (
     Experiment,
     GateDecision,
     GateOverride,
+    JudgeCalibrationRecord,
     RunManifest,
     StatMethod,
     TrialCounts,
@@ -535,6 +538,59 @@ def test_list_gate_overrides_newest_first_and_skips_corrupt(
     assert [item.id for item in listed] == [second.id, first.id]
     assert broken in caplog.text
     assert "sk-leaked" not in caplog.text
+
+
+def _calibration() -> JudgeCalibrationRecord:
+    return JudgeCalibrationRecord(
+        id=new_id("cal"),
+        rubric="rubrics/refund_quality.md",
+        judge="haiku",
+        state="calibrated",
+        kappa=0.8,
+        ci_low=0.7,
+        ci_high=0.9,
+        created_at=STARTED,
+    )
+
+
+def test_write_and_get_judge_calibration(store: BlobResultStore) -> None:
+    record = _calibration()
+    store.write_judge_calibration(record)
+    assert store.get_judge_calibration(record.id) == record
+    path = _store_dir(store) / "calibrations" / f"{record.id}.json"
+    assert path.read_text(encoding="utf-8").endswith("}\n")
+    with pytest.raises(JudgeCalibrationAlreadyExistsError, match="already exists"):
+        store.write_judge_calibration(record)
+
+
+def test_missing_judge_calibration(store: BlobResultStore) -> None:
+    with pytest.raises(JudgeCalibrationNotFoundError, match="no judge calibration"):
+        store.get_judge_calibration(new_id("cal"))
+    with pytest.raises(InvalidObjectKeyError, match="not a judge calibration id"):
+        store.get_judge_calibration("not-an-id")
+
+
+def test_list_judge_calibrations_skips_corrupt(
+    store: BlobResultStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    record = _calibration()
+    store.write_judge_calibration(record)
+    broken = new_id("cal")
+    store.objects.put(f"calibrations/{broken}.json", b'{"leak": "sk-leaked"}')
+    with caplog.at_level(logging.WARNING, logger="agenttrust.store"):
+        listed = store.list_judge_calibrations()
+    assert [item.id for item in listed] == [record.id]
+    assert broken in caplog.text
+    assert "sk-leaked" not in caplog.text
+
+
+def test_list_gate_decisions_can_keep_one_gate(store: BlobResultStore) -> None:
+    production = _decision()
+    staging = _decision().model_copy(update={"id": new_id("gdc"), "gate_id": "staging"})
+    store.write_gate_decision(production)
+    store.write_gate_decision(staging)
+    listed = store.list_gate_decisions(gate_id="staging")
+    assert [item.id for item in listed] == [staging.id]
 
 
 def test_missing_experiment(store: BlobResultStore) -> None:

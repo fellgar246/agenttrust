@@ -32,6 +32,8 @@ __all__ = [
     "HarnessError",
     "InvalidFilterError",
     "InvalidObjectKeyError",
+    "JudgeCalibrationAlreadyExistsError",
+    "JudgeCalibrationNotFoundError",
     "LayoutVersionError",
     "LeaseExpiredError",
     "ObjectExistsError",
@@ -146,6 +148,14 @@ class GateOverrideNotFoundError(StoreError):
 
 class GateOverrideAlreadyExistsError(StoreError):
     code = "store.gate_override_exists"
+
+
+class JudgeCalibrationNotFoundError(StoreError):
+    code = "store.judge_calibration_not_found"
+
+
+class JudgeCalibrationAlreadyExistsError(StoreError):
+    code = "store.judge_calibration_exists"
 
 
 class CorruptRecordError(StoreError):

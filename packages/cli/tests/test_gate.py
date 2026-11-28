@@ -174,6 +174,36 @@ def test_an_override_rejects_a_bad_record_and_writes_nothing(tmp_path: Path) -> 
     assert _overrides(project) == []
 
 
+def test_status_reports_the_latest_decision_and_a_badge(tmp_path: Path) -> None:
+    project, run_id = _project(tmp_path)
+    checked = _invoke(project, "release", "--run", run_id, "--no-color")
+    assert checked.exit_code == 1, checked.output
+    decision_id = json.loads(_decisions(project)[0].read_text(encoding="utf-8"))["id"]
+    status = runner.invoke(
+        app, ["gate", "status", "release", "--project", str(project), "--no-color"]
+    )
+    assert status.exit_code == 1, status.output
+    assert f"release FAIL blocked yes {decision_id}" in status.stdout
+    assert SENTINEL not in status.stdout
+    badge = runner.invoke(
+        app,
+        ["gate", "status", "release", "--format", "badge", "--project", str(project), "--no-color"],
+    )
+    document = json.loads(badge.stdout)
+    assert document == {
+        "schemaVersion": 1,
+        "label": "release",
+        "message": "fail",
+        "color": "red",
+    }
+    assert SENTINEL not in badge.stdout
+    missing = runner.invoke(
+        app, ["gate", "status", "quality", "--project", str(project), "--no-color"]
+    )
+    assert missing.exit_code == 2, missing.output
+    assert "no decision is stored for gate 'quality'" in missing.stderr
+
+
 def test_an_unknown_gate_suggests_the_nearest_name(tmp_path: Path) -> None:
     project, _run_id = _project(tmp_path)
     result = _invoke(project, "releas", "--no-color")

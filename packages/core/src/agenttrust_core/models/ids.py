@@ -12,6 +12,7 @@ from ulid import ULID
 
 __all__ = [
     "ID_PATTERNS",
+    "CalibrationId",
     "ExperimentId",
     "GateDecisionId",
     "GateOverrideId",
@@ -23,9 +24,9 @@ __all__ = [
     "new_id",
 ]
 
-IdKind = Literal["run", "trl", "exp", "gdc", "ovr", "job"]
+IdKind = Literal["run", "trl", "exp", "gdc", "ovr", "cal", "job"]
 """Prefixes: ``run`` (Run), ``trl`` (Trial), ``exp`` (Experiment), ``gdc`` (GateDecision),
-``ovr`` (GateOverride) and ``job`` (a job in a ``JobQueue``)."""
+``ovr`` (GateOverride), ``cal`` (JudgeCalibration) and ``job`` (a job in a ``JobQueue``)."""
 
 # Crockford base32 without I, L, O and U. A 128-bit ULID starts with 0-7.
 _ULID_PATTERN: Final = r"[0-7][0-9A-HJKMNP-TV-Z]{25}"
@@ -39,6 +40,7 @@ TrialId = Annotated[str, StringConstraints(pattern=ID_PATTERNS["trl"])]
 ExperimentId = Annotated[str, StringConstraints(pattern=ID_PATTERNS["exp"])]
 GateDecisionId = Annotated[str, StringConstraints(pattern=ID_PATTERNS["gdc"])]
 GateOverrideId = Annotated[str, StringConstraints(pattern=ID_PATTERNS["ovr"])]
+CalibrationId = Annotated[str, StringConstraints(pattern=ID_PATTERNS["cal"])]
 JobId = Annotated[str, StringConstraints(pattern=ID_PATTERNS["job"])]
 
 _COMPILED: Final = {kind: re.compile(pattern) for kind, pattern in ID_PATTERNS.items()}

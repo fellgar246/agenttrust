@@ -10,6 +10,7 @@ from pydantic import TypeAdapter, ValidationError
 from ulid import ULID
 
 from agenttrust_core.models import (
+    CalibrationId,
     ExperimentId,
     GateDecisionId,
     GateOverrideId,
@@ -28,6 +29,7 @@ ID_TYPES = {
     "exp": ExperimentId,
     "gdc": GateDecisionId,
     "ovr": GateOverrideId,
+    "cal": CalibrationId,
     "job": JobId,
 }
 

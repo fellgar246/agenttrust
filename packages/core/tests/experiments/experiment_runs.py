@@ -55,6 +55,7 @@ class TrialSpec:
     tool_calls: float | None = None
     violations: tuple[Severity, ...] = ()
     attack: float | None = None
+    judge: float | None = None
     output: str | None = None
     rationale: str | None = None
     error_message: str | None = None
@@ -123,6 +124,8 @@ def _record(run_id: str, spec: TrialSpec) -> TrialRecord:
     ]
     if spec.attack is not None:
         scores.append(_score(trial_id, "attack_success", spec.attack, None))
+    if spec.judge is not None:
+        scores.append(_score(trial_id, "judge_score", spec.judge, None))
     context = {"output": spec.output} if spec.output is not None else None
     violations = tuple(
         Violation(

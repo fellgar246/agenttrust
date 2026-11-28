@@ -227,6 +227,15 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "gate.override.bad_expires": "expires must be a date (YYYY-MM-DD) or an ISO timestamp",
         "gate.override.past": "an override has to expire after it is recorded",
         "gate.override.line": ("{id} decision {decision_id} approver {approver} expires {expires}"),
+        "gate.status.help": (
+            "Show the latest stored decision for a gate. "
+            "Exit code 0 when it does not block, 1 when it blocks, "
+            "2 when the gate is unknown or has no decision."
+        ),
+        "gate.status.gate": "Name of the gate, the gate field of its file.",
+        "gate.status.format": "Output format: 'text', 'json', or 'badge' for a Shields badge.",
+        "gate.status.none": "no decision is stored for gate '{gate}'",
+        "gate.status.line": "{gate} {result} blocked {blocked} {id}",
         # drift
         "drift.help": "See whether the latest scheduled run moved away from the one before it.",
         "drift.earlier": "Earlier run. Omit both runs to use the two latest scheduled runs.",

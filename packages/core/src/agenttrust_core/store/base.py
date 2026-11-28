@@ -11,6 +11,7 @@ from agenttrust_core.models.domain import (
     Experiment,
     GateDecision,
     GateOverride,
+    JudgeCalibrationRecord,
     MetricValue,
     RunManifest,
     TrialCounts,
@@ -217,10 +218,12 @@ class ResultStore(Protocol):
         """``GateDecisionNotFoundError`` if missing, ``CorruptRecordError`` if unreadable."""
         ...
 
-    def list_gate_decisions(self, limit: int = 50) -> list[GateDecision]:
+    def list_gate_decisions(
+        self, limit: int = 50, *, gate_id: str | None = None
+    ) -> list[GateDecision]:
         """Stored gate decisions, newest first, at most ``limit`` of them.
 
-        A corrupt decision is skipped.
+        A corrupt decision is skipped. ``gate_id`` keeps only that gate.
         """
         ...
 
@@ -243,5 +246,22 @@ class ResultStore(Protocol):
         """Stored overrides, newest first, at most ``limit`` of them.
 
         A corrupt override is skipped.
+        """
+        ...
+
+    # ------------------------------------------------------------------ judge calibration
+
+    def write_judge_calibration(self, record: JudgeCalibrationRecord) -> None:
+        """Store a calibration once; ``JudgeCalibrationAlreadyExistsError`` if the id is taken."""
+        ...
+
+    def get_judge_calibration(self, calibration_id: str) -> JudgeCalibrationRecord:
+        """``JudgeCalibrationNotFoundError`` if missing, ``CorruptRecordError`` if unreadable."""
+        ...
+
+    def list_judge_calibrations(self, limit: int = 50) -> list[JudgeCalibrationRecord]:
+        """Stored calibrations, newest first, at most ``limit`` of them.
+
+        A corrupt calibration is skipped.
         """
         ...

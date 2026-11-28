@@ -8,6 +8,7 @@
     ├── experiments/<exp_id>.json     Experiment, written once
     ├── gate-decisions/<gdc_id>.json  GateDecision, written once
     ├── gate-overrides/<ovr_id>.json  GateOverride, written once; it does not edit the decision
+    ├── calibrations/<cal_id>.json    JudgeCalibrationRecord, written once
     ├── tags/<name>                   the run id the tag points at
     ├── runs/<run_id>/
     │   ├── manifest.json             RunManifest, rewritten atomically
@@ -38,6 +39,7 @@ from agenttrust_core.providers.base import validate_object_key
 
 __all__ = [
     "ARTIFACT_SECTIONS",
+    "CALIBRATIONS_PREFIX",
     "EXPERIMENTS_PREFIX",
     "GATE_DECISIONS_PREFIX",
     "GATE_OVERRIDES_PREFIX",
@@ -51,6 +53,8 @@ __all__ = [
     "TAGS_PREFIX",
     "TEMP_DIR",
     "artifact_key",
+    "calibration_id_from_key",
+    "calibration_key",
     "experiment_id_from_key",
     "experiment_key",
     "gate_decision_id_from_key",
@@ -79,6 +83,7 @@ RUNS_PREFIX: Final = "runs/"
 EXPERIMENTS_PREFIX: Final = "experiments/"
 GATE_DECISIONS_PREFIX: Final = "gate-decisions/"
 GATE_OVERRIDES_PREFIX: Final = "gate-overrides/"
+CALIBRATIONS_PREFIX: Final = "calibrations/"
 TAGS_PREFIX: Final = "tags/"
 _TAG_NAME: Final = re.compile(r"[a-z0-9][a-z0-9._-]*\Z")
 MANIFEST_NAME: Final = "manifest.json"
@@ -202,6 +207,27 @@ def gate_override_id_from_key(key: str) -> str | None:
     override_id = key[len(prefix) : -len(".json")]
     if is_valid_id(override_id, "ovr"):
         return override_id
+    return None
+
+
+def _calibration_id(calibration_id: str) -> str:
+    if not is_valid_id(calibration_id, "cal"):
+        raise InvalidObjectKeyError(f"{calibration_id[:60]!r} is not a judge calibration id")
+    return calibration_id
+
+
+def calibration_key(calibration_id: str) -> str:
+    return f"{CALIBRATIONS_PREFIX}{_calibration_id(calibration_id)}.json"
+
+
+def calibration_id_from_key(key: str) -> str | None:
+    """The calibration id if ``key`` is a judge calibration record, else ``None``."""
+    prefix = CALIBRATIONS_PREFIX
+    if key.count("/") != 1 or not key.startswith(prefix) or not key.endswith(".json"):
+        return None
+    calibration_id = key[len(prefix) : -len(".json")]
+    if is_valid_id(calibration_id, "cal"):
+        return calibration_id
     return None
 
 

@@ -9,7 +9,7 @@ from __future__ import annotations
 import xml.etree.ElementTree as ET
 
 from agenttrust_core.gates.rules import format_number
-from agenttrust_core.models.domain import ConditionResult, GateDecision
+from agenttrust_core.models.domain import CalibrationUse, ConditionResult, GateDecision
 from agenttrust_core.models.enums import ConditionOutcome, GateResult
 from agenttrust_core.reporting.junit import xml_safe
 
@@ -42,6 +42,10 @@ def render_summary(decision: GateDecision, *, report_url: str | None = None) -> 
     if decision.warnings:
         lines.append("Warnings:")
         lines.extend(f"- {_single_line(warning)}" for warning in decision.warnings)
+        lines.append("")
+    if decision.calibrations:
+        lines.append("Calibration:")
+        lines.extend(f"- {_calibration_line(item)}" for item in decision.calibrations)
         lines.append("")
     lines.append(f"Run: `{decision.run_id}`")
     if decision.experiment_id is not None:
@@ -142,3 +146,8 @@ def _cell(value: str) -> str:
 
 def _single_line(value: str) -> str:
     return " ".join(value.split())
+
+
+def _calibration_line(item: CalibrationUse) -> str:
+    kappa = "-" if item.kappa is None else format_number(item.kappa)
+    return _single_line(f"{item.rubric} {item.state} kappa {kappa}")

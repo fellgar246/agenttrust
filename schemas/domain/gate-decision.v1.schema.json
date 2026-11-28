@@ -1,5 +1,76 @@
 {
   "$defs": {
+    "CalibrationUse": {
+      "additionalProperties": false,
+      "description": "The calibration a judge-based condition was checked against.",
+      "properties": {
+        "calibration_id": {
+          "anyOf": [
+            {
+              "pattern": "^cal_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Calibration Id"
+        },
+        "ci_low": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ci Low"
+        },
+        "judge": {
+          "title": "Judge",
+          "type": "string"
+        },
+        "kappa": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Kappa"
+        },
+        "rubric": {
+          "title": "Rubric",
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "calibrated",
+            "uncalibrated",
+            "stale"
+          ],
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rubric",
+        "judge",
+        "state"
+      ],
+      "title": "CalibrationUse",
+      "type": "object"
+    },
     "ConditionOutcome": {
       "description": "Result of a single gate condition.",
       "enum": [
@@ -139,6 +210,15 @@
       "description": "Whether CI should stop. Independent of `result`: a failure can be a warning.",
       "title": "Blocked",
       "type": "boolean"
+    },
+    "calibrations": {
+      "default": [],
+      "description": "Judge calibration consulted for each judge-based condition that had a score.",
+      "items": {
+        "$ref": "#/$defs/CalibrationUse"
+      },
+      "title": "Calibrations",
+      "type": "array"
     },
     "conditions": {
       "default": [],

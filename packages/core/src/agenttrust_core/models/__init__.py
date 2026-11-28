@@ -30,6 +30,7 @@ from agenttrust_core.models.enums import (
     ViolationAction,
 )
 from agenttrust_core.models.ids import (
+    CalibrationId,
     ExperimentId,
     GateDecisionId,
     GateOverrideId,
@@ -44,6 +45,7 @@ from agenttrust_core.models.ids import (
 __all__ = [
     "ATModel",
     "AttackVector",
+    "CalibrationId",
     "CaseId",
     "CelExpr",
     "ConditionOutcome",

@@ -26,7 +26,13 @@ from agenttrust_core.models.domain.experiment import (
     MetricDiff,
     StatMethod,
 )
-from agenttrust_core.models.domain.gate import ConditionResult, GateDecision, GateOverride
+from agenttrust_core.models.domain.gate import (
+    CalibrationUse,
+    ConditionResult,
+    GateDecision,
+    GateOverride,
+    JudgeCalibrationRecord,
+)
 from agenttrust_core.models.domain.persistence import (
     ConfigSnapshot,
     RunManifest,
@@ -61,6 +67,7 @@ __all__ = [
     "AgentVersion",
     "AgentVersionId",
     "Alignment",
+    "CalibrationUse",
     "CaseDiff",
     "CaseOutcome",
     "CaseRef",
@@ -78,6 +85,7 @@ __all__ = [
     "FrontierPoint",
     "GateDecision",
     "GateOverride",
+    "JudgeCalibrationRecord",
     "MetricDiff",
     "MetricValue",
     "ModelRef",

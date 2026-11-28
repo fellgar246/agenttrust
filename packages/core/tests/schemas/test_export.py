@@ -65,6 +65,7 @@ def test_expected_schema_files() -> None:
         "domain/experiment.v1.schema.json",
         "domain/gate-decision.v1.schema.json",
         "domain/gate-override.v1.schema.json",
+        "domain/judge-calibration.v1.schema.json",
         "domain/run-manifest.v1.schema.json",
         "domain/run-report.v1.schema.json",
         "domain/trial-record.v1.schema.json",

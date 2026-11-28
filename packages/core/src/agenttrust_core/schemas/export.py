@@ -22,6 +22,7 @@ from agenttrust_core.models.domain import (
     Experiment,
     GateDecision,
     GateOverride,
+    JudgeCalibrationRecord,
     RunManifest,
     RunReport,
     TrialRecord,
@@ -133,6 +134,13 @@ SCHEMA_TARGETS: Final[tuple[SchemaTarget, ...]] = (
         "AgentTrust gate override",
         "gate-overrides/<ovr_id>.json: an exception linked to one gate decision. "
         "It does not change that decision.",
+        "serialization",
+    ),
+    SchemaTarget(
+        "domain/judge-calibration.v1.schema.json",
+        JudgeCalibrationRecord,
+        "AgentTrust judge calibration",
+        "calibrations/<cal_id>.json: how well one judge agrees with labels on one rubric.",
         "serialization",
     ),
     SchemaTarget(

@@ -15,6 +15,7 @@ from agenttrust_core.config.hashing import HashKind, config_hash
 from agenttrust_core.config.project import LoadedProject
 from agenttrust_core.errors import GateCheckError, GateNotFoundError
 from agenttrust_core.experiments.cases import suite_severities
+from agenttrust_core.gates.calibration import apply_judge_calibration, default_judge_name
 from agenttrust_core.gates.digest import inputs_digest
 from agenttrust_core.gates.relative import BaselineView, evaluate_relative, prepare_baseline
 from agenttrust_core.gates.rules import (
@@ -26,8 +27,20 @@ from agenttrust_core.gates.rules import (
 from agenttrust_core.gates.summary import render_gate_junit, render_summary, render_text
 from agenttrust_core.gates.values import observe
 from agenttrust_core.models.base import ATModel
-from agenttrust_core.models.config.gate import BaselineCondition, GateCondition, GateFile
-from agenttrust_core.models.domain import ConditionResult, GateDecision, RunManifest, TrialRecord
+from agenttrust_core.models.config.gate import (
+    BaselineCondition,
+    GateCondition,
+    GateFile,
+    JudgeCalibration,
+)
+from agenttrust_core.models.domain import (
+    CalibrationUse,
+    ConditionResult,
+    GateDecision,
+    JudgeCalibrationRecord,
+    RunManifest,
+    TrialRecord,
+)
 from agenttrust_core.models.enums import ConditionOutcome, RunStatus, Severity
 from agenttrust_core.models.ids import new_id
 from agenttrust_core.store.base import ResultStore
@@ -148,10 +161,26 @@ def check_gate(
         warnings.append(POINT_MODE_WARNING)
     if view is not None:
         warnings.extend(view.warnings)
-    results = tuple(
-        _condition(condition, run_id, records, severities, view, gate, chosen)
+    stored_calibrations = tuple(store.list_judge_calibrations(limit=1000))
+    judge_name = default_judge_name(project.manifest.judges)
+    policy = gate.judge_calibration or JudgeCalibration()
+    judged = [
+        _condition(
+            condition,
+            run_id,
+            records,
+            severities,
+            view,
+            gate,
+            chosen,
+            judge=judge_name,
+            policy=policy,
+            calibrations=stored_calibrations,
+        )
         for condition in gate.conditions
-    )
+    ]
+    results = tuple(item[0] for item in judged)
+    uses = tuple(item[1] for item in judged if item[1] is not None)
     blocked_requirements = _requirement_conditions(required)
     results = results + blocked_requirements
     result = aggregate_result(results, warnings)
@@ -171,6 +200,7 @@ def check_gate(
         decision_mode=gate.decision_mode,
         confidence=gate.confidence,
         conditions=results,
+        calibrations=uses,
         warnings=tuple(warnings),
         inputs_digest=inputs_digest(
             run_id=manifest.run.id,
@@ -181,6 +211,7 @@ def check_gate(
             suites={suite.name: suite.config_hash for suite in manifest.suites},
             policy_sets=dict(manifest.run.policy_set_versions),
             requires=tuple(item.inputs_digest for item in required),
+            calibrations=tuple(item.calibration_id or "" for item in uses),
         ),
         signature=None,
         created_at=datetime.now(UTC),
@@ -209,25 +240,37 @@ def _condition(
     view: BaselineView | None,
     gate: GateFile,
     options: GateOptions,
-) -> ConditionResult:
+    *,
+    judge: str | None,
+    policy: JudgeCalibration,
+    calibrations: tuple[JudgeCalibrationRecord, ...],
+) -> tuple[ConditionResult, CalibrationUse | None]:
     if isinstance(condition, BaselineCondition):
         if view is None:
             raise GateCheckError(f"condition '{condition.id}' has no baseline comparison")
-        return evaluate_relative(
+        result = evaluate_relative(
             condition,
             view,
             decision_mode=gate.decision_mode,
             resamples=options.resamples,
             permutations=options.permutations,
         )
-    observed = observe(records, condition, severities)
-    return evaluate_absolute(
+    else:
+        observed = observe(records, condition, severities)
+        result = evaluate_absolute(
+            condition,
+            run_id=run_id,
+            observed=None if observed is None else observed.value,
+            n=None if observed is None else observed.n,
+            cases=None if observed is None else observed.cases,
+            hits=() if observed is None else observed.hits,
+        )
+    return apply_judge_calibration(
+        result,
         condition,
-        run_id=run_id,
-        observed=None if observed is None else observed.value,
-        n=None if observed is None else observed.n,
-        cases=None if observed is None else observed.cases,
-        hits=() if observed is None else observed.hits,
+        judge=judge,
+        policy=policy,
+        records=calibrations,
     )
 
 

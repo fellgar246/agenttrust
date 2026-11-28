@@ -27,15 +27,19 @@ def inputs_digest(
     suites: Mapping[str, str],
     policy_sets: Mapping[str, str],
     requires: tuple[str, ...] = (),
+    calibrations: tuple[str, ...] = (),
 ) -> Sha256Digest:
     """``sha256`` of the canonical JSON of the decision's inputs.
 
     ``requires`` holds the ``inputs_digest`` of each gate this one requires, in
-    the order written in the gate. The signature of the decision is not an input.
+    the order written in the gate. ``calibrations`` holds the id of the calibration
+    used by each judge-based condition, in condition order; an empty string means
+    none was stored. The signature of the decision is not an input.
     """
     payload = {
         "agent_config_hash": agent_config_hash,
         "baseline_run_id": baseline_run_id,
+        "calibrations": list(calibrations),
         "experiment_id": experiment_id,
         "gate_version": gate_version,
         "policy_sets": dict(policy_sets),
