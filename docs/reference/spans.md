@@ -89,6 +89,9 @@ secret. Reports render every marker as a chip.
 | One span, including the protocol message around it | 1 MB |
 | One trial's trace, after redaction | 50 MB |
 
-Past the trace limit, whole lines are kept and a final `sandbox.event` records
-how many bytes were dropped (`agenttrust.sandbox.kind` = `trace_truncated`).
-A shortened attribute keeps a count of the bytes removed.
+Past the trace limit, the leading whole lines stay in the trace file. The
+redacted remainder is stored as `artifacts/<trial id>/trace-overflow.jsonl`.
+A final `sandbox.event` records that (`agenttrust.sandbox.kind` =
+`trace_truncated`), how many bytes moved (`agenttrust.trace.dropped_bytes`) and
+the artifact name (`agenttrust.trace.overflow`). A shortened attribute keeps a
+count of the bytes removed; that prefix is what fits in one protocol message.

@@ -73,7 +73,9 @@ EXPECTATION_SCORE_PREFIX: Final = "expectation."
 """Harness scores named ``expectation.<index>.<type>`` record a failed expectation."""
 
 MAX_TRACE_BYTES: Final = 50 * 1024 * 1024
-"""Spans of one trial beyond this size are dropped, and a truncation span says so."""
+"""Leading lines of one trial stay in the trace; the redacted tail is an artifact."""
+
+_OVERFLOW_TYPE: Final = "application/x-ndjson"
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,22 +99,29 @@ class _StageError(Exception):
         self.cause_type = type(cause).__name__
 
 
-def _truncate(spans: str, limit: int) -> str:
-    """Whole lines up to ``limit`` bytes, then a span recording what was dropped."""
+def _split_trace(spans: str, limit: int) -> tuple[str, bytes | None]:
+    """Leading lines that fit in ``limit`` bytes, and the redacted tail past them.
+
+    The tail is ``None`` when the whole trace fits. It is already redacted: the
+    caller stores it and names it from the truncation span.
+    """
     data = spans.encode("utf-8")
     if len(data) <= limit:
-        return spans
+        return spans, None
     kept = data[:limit].rsplit(b"\n", 1)[0].decode("utf-8", errors="ignore")
-    dropped = len(data) - len(kept.encode("utf-8"))
-    marker = {
-        "name": "sandbox.event",
-        "spanId": "trace-truncated",
-        "attributes": {
-            "agenttrust.sandbox.kind": "trace_truncated",
-            "agenttrust.trace.dropped_bytes": dropped,
-        },
+    return kept, data[len(kept.encode("utf-8")) :]
+
+
+def _truncation_span(dropped: int, overflow_ref: str | None) -> str:
+    """The span that replaces the tail: how many bytes, and where they were stored."""
+    attributes: dict[str, JsonValue] = {
+        "agenttrust.sandbox.kind": "trace_truncated",
+        "agenttrust.trace.dropped_bytes": dropped,
     }
-    return kept + "\n" + json.dumps(marker) + "\n"
+    if overflow_ref is not None:
+        attributes["agenttrust.trace.overflow"] = overflow_ref
+    marker = {"name": "sandbox.event", "spanId": "trace-truncated", "attributes": attributes}
+    return json.dumps(marker)
 
 
 class TrialRunner:
@@ -209,7 +218,7 @@ class TrialRunner:
             spans, output, error = self._stage("redaction", self._redact_trial, result, setup)
         except _StageError as failure:
             return self._platform_error(trial, failure)
-        spans = _truncate(spans, self._max_trace_bytes)
+        spans = self._store_trace(trial, spans)
         trace_ref = self._store.write_trace(trial.run_id, trial.trial_id, [spans.encode("utf-8")])
         base = self._trial(trial, result, trace_ref=trace_ref, output=output, error=error)
         if result.outcome is AgentOutcome.INFRA_ERROR:
@@ -373,6 +382,16 @@ class TrialRunner:
                 ("tool_calls", len(trajectory.tool_calls)),
             )
         )
+
+    def _store_trace(self, trial: PlannedTrial, spans: str) -> str:
+        """Keep the leading lines and store the redacted tail next to the run."""
+        kept, overflow = _split_trace(spans, self._max_trace_bytes)
+        if overflow is None:
+            return spans
+        # Store errors propagate: a run that cannot persist its results must stop.
+        name = f"artifacts/{trial.trial_id}/trace-overflow.jsonl"
+        self._store.write_artifact(trial.run_id, name, overflow, _OVERFLOW_TYPE)
+        return kept + "\n" + _truncation_span(len(overflow), name) + "\n"
 
     def _store_record(self, trial: PlannedTrial, record: TrialRecord) -> TrialRecord:
         self._store.write_trial(trial.run_id, record)

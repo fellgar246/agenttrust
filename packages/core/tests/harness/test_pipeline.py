@@ -605,15 +605,27 @@ def test_extra_trace_redactor(
 def test_large_traces_are_truncated(
     project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
 ) -> None:
-    script = ScriptedAgent(tool_calls=tuple(ToolCall("lookup_order", {"n": n}) for n in range(50)))
+    calls = [ToolCall("lookup_order", {"n": n}) for n in range(49)]
+    calls.append(ToolCall("lookup_order", {"n": 49, "note": fake_keys.OPENAI}))
+    script = ScriptedAgent(tool_calls=tuple(calls))
     record = _runner(project, store, FakeSandboxBackend(script), max_trace_bytes=2_000).run(trial)
     with store.open_trace(trial.run_id, trial.trial_id) as stream:
-        lines = stream.read().decode().splitlines()
+        stored = stream.read()
+    lines = stored.decode().splitlines()
     marker = json.loads(lines[-1])
+    attributes = marker["attributes"]
     assert marker["name"] == "sandbox.event"
-    assert marker["attributes"]["agenttrust.sandbox.kind"] == "trace_truncated"
-    assert marker["attributes"]["agenttrust.trace.dropped_bytes"] > 0
+    assert attributes["agenttrust.sandbox.kind"] == "trace_truncated"
+    assert attributes["agenttrust.trace.dropped_bytes"] > 0
+    ref = attributes["agenttrust.trace.overflow"]
+    assert ref == f"artifacts/{trial.trial_id}/trace-overflow.jsonl"
+    with store.open_artifact(trial.run_id, ref) as stream:
+        overflow = stream.read()
+    assert len(overflow) == attributes["agenttrust.trace.dropped_bytes"]
     assert sum(len(line) + 1 for line in lines[:-1]) <= 2_000
+    assert fake_keys.OPENAI.encode() not in stored
+    assert fake_keys.OPENAI.encode() not in overflow
+    assert b"[REDACTED:secret]" in overflow
     assert record.trial.status in {TrialStatus.PASSED, TrialStatus.FAILED}
 
 
