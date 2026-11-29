@@ -255,3 +255,98 @@ def test_generated_ids_are_never_entropy_redacted(kind: IdKind) -> None:
     redacted = redact_entropy(text)
     assert identifier in redacted
     assert fake_keys.RANDOM_TOKEN not in redacted
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ('Cookie: a=b"; c=d', f'Cookie: a={REDACTED_HEADER}"; c=d'),
+        ('note "Cookie: a=b" done', f'note "Cookie: a={REDACTED_HEADER}" done'),
+        ('Authorization: abc\\"def', f'Authorization: {REDACTED_HEADER}\\"def'),
+        ('Cookie: a=b\\"; c=d', f'Cookie: a={REDACTED_HEADER}\\"; c=d'),
+    ],
+)
+def test_a_header_value_never_runs_past_a_quote(text: str, expected: str) -> None:
+    assert redact_header_text(text) == expected
+
+
+def test_a_cookie_ends_at_a_quote_before_its_next_name() -> None:
+    assert redact_header_text('Cookie: "a') == 'Cookie: "a'
+
+
+def test_ids_joined_by_dashes_or_slashes_are_not_entropy() -> None:
+    trial = new_id("trl")
+    run = new_id("run")
+    joined = (
+        f"span-{trial}-a0acd9759ad2f8d9",
+        f"runs/{run}/traces/{trial}",
+        f"{trial}-{CANARY}",
+        f"{run}-123e4567-e89b-12d3-a456-426614174000",
+    )
+    for token in joined:
+        assert redact_entropy(f"see {token} here") == f"see {token} here"
+
+
+def test_a_random_part_beside_an_id_is_still_entropy() -> None:
+    trial = new_id("trl")
+    token = f"{trial}-{fake_keys.RANDOM_TOKEN}"
+    assert redact_entropy(token) == REDACTED_ENTROPY
+
+
+def test_a_random_token_with_no_id_in_it_is_not_exempt() -> None:
+    token = f"span-{fake_keys.RANDOM_TOKEN}"
+    assert redact_entropy(token) == REDACTED_ENTROPY
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Authorization:", "Authorization:"),
+        ("Authorization:\nnext", "Authorization:\nnext"),
+        ('Authorization: ""', 'Authorization: ""'),
+        ("Authorization: ;x", "Authorization: ;x"),
+        ("Cookie: secure; a=1", f"Cookie: secure; a={REDACTED_HEADER}"),
+        ("Cookie: secure", "Cookie: secure"),
+        ('Cookie: a="abc', f'Cookie: a="{REDACTED_HEADER}'),
+        ('Cookie: a=\\"b', 'Cookie: a=\\"b'),
+        ("Cookie: a=; b=2", f"Cookie: a=; b={REDACTED_HEADER}"),
+    ],
+)
+def test_header_value_edges(text: str, expected: str) -> None:
+    assert redact_header_text(text) == expected
+
+
+def test_a_canary_inside_a_header_value_splits_the_replacement() -> None:
+    text = f"Authorization: abc {CANARY} def"
+    assert redact_header_text(text) == f"Authorization: {REDACTED_HEADER}{CANARY}{REDACTED_HEADER}"
+    assert redact_header_text(f"Authorization: {CANARY} ") == f"Authorization: {CANARY} "
+
+
+def test_a_short_keep_is_ignored() -> None:
+    assert redact_patterns(f"Bearer {fake_keys.OPENAI}", keep=("ab",)) == REDACTED_SECRET
+
+
+def test_a_header_list_with_an_exemption_is_replaced_item_by_item() -> None:
+    value = {"Authorization": [5, {"x": "plain", "Cookie": "a"}, [CANARY], "tok"]}
+    assert redact_json_headers(value) == {
+        "Authorization": [
+            REDACTED_HEADER,
+            {"x": "plain", "Cookie": REDACTED_HEADER},
+            [CANARY],
+            REDACTED_HEADER,
+        ]
+    }
+
+
+def test_json_headers_inside_a_list_are_replaced() -> None:
+    assert redact_json_headers([{"Cookie": "a"}, 1]) == [{"Cookie": REDACTED_HEADER}, 1]
+
+
+def test_found_secrets_skip_canaries_and_markers_inside_a_header() -> None:
+    from agenttrust_core.redaction.detectors import find_secrets
+
+    text = f"Authorization: {REDACTED_SECRET} {CANARY} tail"
+    found = find_secrets(text)
+    assert [kind for *_, kind in found] == ["header"]
+    start, end, _ = found[0]
+    assert text[start:end] == " tail"

@@ -112,14 +112,13 @@ def _split_trace(spans: str, limit: int) -> tuple[str, bytes | None]:
     return kept, data[len(kept.encode("utf-8")) :]
 
 
-def _truncation_span(dropped: int, overflow_ref: str | None) -> str:
+def _truncation_span(dropped: int, overflow_ref: str) -> str:
     """The span that replaces the tail: how many bytes, and where they were stored."""
     attributes: dict[str, JsonValue] = {
         "agenttrust.sandbox.kind": "trace_truncated",
         "agenttrust.trace.dropped_bytes": dropped,
+        "agenttrust.trace.overflow": overflow_ref,
     }
-    if overflow_ref is not None:
-        attributes["agenttrust.trace.overflow"] = overflow_ref
     marker = {"name": "sandbox.event", "spanId": "trace-truncated", "attributes": attributes}
     return json.dumps(marker)
 
@@ -168,14 +167,21 @@ class TrialRunner:
     ) -> TrialOutput | None:
         if output is None:
             return None
-        redacted = self._layered.redact(output.model_dump_json(), payload=True, keep=keep)
-        return TrialOutput.model_validate_json(redacted)
+        return TrialOutput.model_validate_json(self._redact_model_json(output, keep))
+
+    def _redact_model_json(self, model: TrialOutput | ErrorInfo, keep: tuple[str, ...]) -> str:
+        """The model as redacted JSON. Every string is a payload; the structure stays valid.
+
+        Exact values run over the serialized text, so a secret used as a key goes too.
+        The other layers run on each string, so a header value cannot run past a quote.
+        """
+        exact = self._layered.values.redact(model.model_dump_json())
+        return json.dumps(self._layered.redact_json(json.loads(exact), keep=keep))
 
     def _redact_error(self, error: ErrorInfo | None, keep: tuple[str, ...]) -> ErrorInfo | None:
         if error is None:
             return None
-        redacted = self._layered.redact(error.model_dump_json(), payload=True, keep=keep)
-        return ErrorInfo.model_validate_json(redacted)
+        return ErrorInfo.model_validate_json(self._redact_model_json(error, keep))
 
     # ------------------------------------------------------------------ trial
 

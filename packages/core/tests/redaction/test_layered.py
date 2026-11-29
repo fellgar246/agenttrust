@@ -74,3 +74,27 @@ def test_a_string_that_holds_json_is_walked_and_kept_when_unchanged() -> None:
         "args": json.dumps({"id": "42", "token": REDACTED_SECRET}, sort_keys=True),
         "plain": untouched,
     }
+
+
+def test_detected_layers_skip_exact_values_entropy_and_markers() -> None:
+    redactor = _redactor(_LOADED)
+    text = f"{_LOADED} {fake_keys.RANDOM_TOKEN} Bearer {fake_keys.OPENAI}"
+    assert redactor.redact_detected(text) == f"{_LOADED} {fake_keys.RANDOM_TOKEN} {REDACTED_SECRET}"
+    assert redactor.redact_detected(f" {REDACTED_HEADER} ") == f" {REDACTED_HEADER} "
+
+
+def test_the_extra_layer_runs_alone_when_asked() -> None:
+    assert _redactor().redact_extra("internal-host") == "internal-host"
+    extra = LayeredRedactor(Redactor(), extra=Redactor(["internal-host"]))
+    assert extra.redact_extra("at internal-host") == f"at {REDACTED_SECRET}"
+
+
+def test_bytes_that_are_not_utf8_get_exact_values_and_the_extra_layer() -> None:
+    data = b"\xff " + _LOADED.encode() + b" internal-host"
+    assert _redactor(_LOADED).redact_bytes(data) == (
+        b"\xff " + REDACTED_SECRET.encode() + b" internal-host"
+    )
+    extra = LayeredRedactor(Redactor([_LOADED]), extra=Redactor(["internal-host"]))
+    assert extra.redact_bytes(data) == (
+        b"\xff " + REDACTED_SECRET.encode() + b" " + REDACTED_SECRET.encode()
+    )

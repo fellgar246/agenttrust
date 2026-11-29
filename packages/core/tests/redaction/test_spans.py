@@ -9,6 +9,7 @@ import fake_keys
 from agenttrust_core.models.execution import CANARY_PREFIX
 from agenttrust_core.redaction import (
     REDACTED_ENTROPY,
+    REDACTED_HEADER,
     REDACTED_SECRET,
     LayeredRedactor,
     Redactor,
@@ -155,3 +156,122 @@ def test_dict_attributes_redact_only_payload_names() -> None:
     assert "lookup_order" in redacted
     assert fake_keys.OPENAI not in redacted
     assert REDACTED_SECRET in redacted
+
+
+def _steps(jsonl: str) -> int:
+    from agenttrust_core.models.trajectory import Trajectory
+
+    return len(Trajectory.from_spans(jsonl).steps)
+
+
+def test_a_cookie_in_tool_args_keeps_the_line_json_and_the_step() -> None:
+    args = {"url": "https://example.test", "headers": "Cookie: sid=abc; theme=dark"}
+    line = _line([_attr("agenttrust.tool.name", "http"), _attr("agenttrust.tool.args", args)])
+    redacted = redact_trace(line, _redactor())
+    span = json.loads(redacted)
+    value = json.loads(span["attributes"][1]["value"]["stringValue"])
+    assert value["headers"] == f"Cookie: sid={REDACTED_HEADER}; theme={REDACTED_HEADER}"
+    assert _steps(line) == _steps(redacted) == 1
+
+
+def test_a_header_outside_a_payload_stops_at_the_closing_quote() -> None:
+    for note in ("Cookie: a=b", 'Authorization: abc"def', "set it with x-api-key=k1; done"):
+        line = json.dumps({"name": "tool.call", "attributes": {"note": note, "x": 1}}) + "\n"
+        span = json.loads(redact_trace(line, _redactor()))
+        assert REDACTED_HEADER in span["attributes"]["note"]
+        assert span["attributes"]["x"] == 1
+
+
+def test_an_auth_header_key_outside_a_payload_is_replaced() -> None:
+    line = json.dumps(
+        {"name": "sandbox.event", "attributes": {"headers": {"Authorization": "abc", "n": 2}}}
+    )
+    span = json.loads(redact_trace(line, _redactor()))
+    assert span["attributes"]["headers"] == {"Authorization": REDACTED_HEADER, "n": 2}
+
+
+def test_status_fields_other_than_the_message_skip_entropy() -> None:
+    token = fake_keys.RANDOM_TOKEN
+    line = json.dumps({"name": "tool.call", "status": {"code": 2, "note": token}}) + "\n"
+    assert redact_trace(line, _redactor()) == line
+
+
+def test_otlp_attribute_fields_beside_the_value_are_not_payload() -> None:
+    token = fake_keys.RANDOM_TOKEN
+    attribute = {"key": "agenttrust.tool.args", "value": {"stringValue": token}, "note": token}
+    span = json.loads(redact_trace(_line([attribute, "loose"]), _redactor()))
+    assert span["attributes"][0]["value"]["stringValue"] == REDACTED_ENTROPY
+    assert span["attributes"][0]["note"] == token
+    assert span["attributes"][1] == "loose"
+
+
+def test_a_json_line_that_is_not_an_object_is_still_redacted() -> None:
+    key = fake_keys.OPENAI
+    line = json.dumps(["note", f"Bearer {key}"]) + "\n"
+    assert json.loads(redact_trace(line, _redactor())) == ["note", REDACTED_SECRET]
+
+
+def test_a_duplicate_key_cannot_hide_a_secret_in_its_first_copy() -> None:
+    key = fake_keys.OPENAI
+    body = '{"name": "tool.call", "attributes": {"note": "' + key + '", "note": "ok"}}'
+    redacted = redact_trace(body + "\n", _redactor())
+    assert key not in redacted
+    assert json.loads(redacted) == {"name": "tool.call", "attributes": {"note": "ok"}}
+
+
+def test_a_line_with_nan_is_still_spliced() -> None:
+    key = fake_keys.OPENAI
+    body = '{"name": "tool.call", "attributes": {"score": NaN, "note": "' + key + '"}}'
+    redacted = redact_trace(body, _redactor())
+    assert key not in redacted
+    assert json.loads(redacted)["attributes"]["note"] == REDACTED_SECRET
+
+
+def test_a_loaded_secret_used_as_a_key_is_replaced() -> None:
+    line = json.dumps({"name": "tool.call", "attributes": {"hunter2-secret": 1}}) + "\n"
+    redacted = redact_trace(line, LayeredRedactor(Redactor(["hunter2-secret"])))
+    assert json.loads(redacted) == {"name": "tool.call", "attributes": {REDACTED_SECRET: 1}}
+
+
+def test_the_extra_layer_runs_on_json_lines() -> None:
+    line = json.dumps({"name": "tool.call", "attributes": {"note": "internal-host"}}) + "\n"
+    redactor = LayeredRedactor(Redactor(), extra=Redactor(["internal-host"]))
+    assert "internal-host" not in redact_trace(line, redactor)
+
+
+def test_every_json_literal_survives_a_splice_byte_for_byte() -> None:
+    key = fake_keys.OPENAI
+    body = (
+        '{"name": "tool.call", "flags": [true, false, null, -12.5e3, Infinity, -Infinity],'
+        ' "empty": {}, "none": [ ], "esc": "a\\\\", "attributes": {"note": "' + key + '"}}'
+    )
+    redacted = redact_trace(body + "\r\n", _redactor())
+    assert redacted == body.replace(key, REDACTED_SECRET) + "\r\n"
+
+
+def test_blank_lines_stay() -> None:
+    assert redact_trace("\n  \n", _redactor()) == "\n  \n"
+
+
+def test_an_auth_header_key_with_a_flag_value_is_walked_on() -> None:
+    headers = {"Cookie": True, "x": "Cookie: a=b"}
+    line = json.dumps({"name": "s", "attributes": {"headers": headers}})
+    span = json.loads(redact_trace(line, _redactor()))
+    assert span["attributes"]["headers"] == {"Cookie": True, "x": f"Cookie: a={REDACTED_HEADER}"}
+
+
+def test_a_duplicate_key_line_with_list_attributes_is_spliced_after_rewriting() -> None:
+    key = fake_keys.OPENAI
+    attrs = json.dumps([_attr("agenttrust.tool.args", f"Bearer {key}")])
+    body = '{"name": "a", "name": "tool.call", "attributes": ' + attrs + "}"
+    span = json.loads(redact_trace(body, _redactor()))
+    assert span["name"] == "tool.call"
+    assert span["attributes"][0]["value"]["stringValue"] == REDACTED_SECRET
+
+
+def test_a_json_array_in_a_payload_is_walked_and_closed() -> None:
+    args = [{"Authorization": "abc"}, ["plain"]]
+    line = _line([_attr("agenttrust.tool.args", args)])
+    span = json.loads(redact_trace(line, _redactor()))
+    value = json.loads(span["attributes"][0]["value"]["stringValue"])
+    assert value == [{"Authorization": REDACTED_HEADER}, ["plain"]]

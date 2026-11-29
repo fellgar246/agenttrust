@@ -115,6 +115,23 @@ uv run agenttrust report latest
 uv run agenttrust report <run_id> --format junit --output junit.xml
 ```
 
+Before a report or a results directory leaves your machine, `agenttrust scan` checks it
+for possible secrets: known key formats, authentication headers and long random tokens.
+It prints the file, line, column and kind of each hit, never the secret, and exits 1 when
+it finds one. The platform's own run, trial and span ids are not reported.
+
+```bash
+uv run agenttrust scan .agenttrust/runs/<run_id>/reports
+```
+
+`agenttrust gc` deletes local runs that started more than a number of days ago. The
+number is `--older-than`, or `retention_days` in `agenttrust.yaml`. A run that a tag
+points to, such as a gate baseline, is kept and listed.
+
+```bash
+uv run agenttrust gc --older-than 30
+```
+
 ## Development
 
 Requirements: [uv](https://docs.astral.sh/uv/) and Python 3.12 or 3.13.

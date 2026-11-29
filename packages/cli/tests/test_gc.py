@@ -66,3 +66,70 @@ def test_gc_without_a_window_fails(tmp_path: Path) -> None:
     output = result.output + (result.stderr or "")
     assert result.exit_code == 2, output
     assert "retention_days" in output
+
+
+def _old_run(project: Path) -> str:
+    old = make_run((TrialSpec("alpha"),), started_at=datetime(2026, 1, 1, tzinfo=UTC))
+    persist(project, old)
+    return old[0].run.id
+
+
+def _gc(project: Path) -> tuple[int, str]:
+    result = runner.invoke(
+        app, ["gc", "--older-than", "30", "--project", str(project), "--no-color"]
+    )
+    return result.exit_code, result.output + (result.stderr or "")
+
+
+def test_a_tagged_run_is_kept_and_named(tmp_path: Path) -> None:
+    from agenttrust_core.store import open_local_store
+
+    project = _project(tmp_path)
+    run_id = _old_run(project)
+    open_local_store(project, environ={}).set_tag("prod-current", run_id)
+    code, output = _gc(project)
+    assert code == 0, output
+    assert f"kept {run_id}: tag prod-current points to it" in output
+    assert "deleted" not in output
+
+
+def test_a_project_without_a_store_has_nothing_to_delete(tmp_path: Path) -> None:
+    code, output = _gc(_project(tmp_path))
+    assert code == 0, output
+    assert "no runs older than 30 days" in output
+
+
+def test_a_store_with_only_recent_runs_has_nothing_to_delete(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    persist(project, make_run((TrialSpec("alpha"),), started_at=datetime.now(UTC)))
+    code, output = _gc(project)
+    assert code == 0, output
+    assert "no runs older than 30 days" in output
+
+
+def test_a_corrupt_record_stops_gc(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from agenttrust_core.errors import CorruptRecordError
+
+    project = _project(tmp_path)
+    _old_run(project)
+
+    def corrupt(*_args: object, **_kwargs: object) -> None:
+        raise CorruptRecordError("tag 'prod' does not contain a run id")
+
+    monkeypatch.setattr("agenttrust_cli.commands.gc.gc_runs", corrupt)
+    code, output = _gc(project)
+    assert code == 2
+    assert "does not contain a run id" in output
+
+
+def test_an_unreadable_store_stops_gc(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = _project(tmp_path)
+    _old_run(project)
+
+    def unreadable(*_args: object, **_kwargs: object) -> None:
+        raise PermissionError(13, "Permission denied", "runs")
+
+    monkeypatch.setattr("agenttrust_cli.commands.gc.gc_runs", unreadable)
+    code, output = _gc(project)
+    assert code == 2
+    assert "Permission denied" in output

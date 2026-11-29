@@ -52,6 +52,14 @@ Redaction applies entropy only to payload values. Everything else on the line is
 still scanned for loaded secret values, authentication headers and known key
 formats. Those patterns do not match run ids, trial ids or span names.
 
+Loaded values are replaced over the raw line, keys included. The other layers run
+on each decoded string, and only the strings that changed are written back, so a
+redacted line is still valid JSON and keeps its bytes everywhere else. The value of
+an authentication header ends at the end of the line, a quote or the next `;`. A
+key that is an authentication header has its value replaced anywhere on the line,
+not only in payloads. If a line repeats a key, it is written again as the object a
+reader sees, where the last copy wins.
+
 A payload value is:
 
 - `agenttrust.tool.args`, `agenttrust.tool.result` and `agenttrust.tool.error`

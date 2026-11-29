@@ -52,3 +52,19 @@ def test_a_clean_directory_skips_cached_files(tmp_path: Path) -> None:
     leaked.parent.mkdir()
     leaked.write_text(fake_keys.OPENAI + "\n", encoding="utf-8")
     assert scan_path(tmp_path) == ()
+
+
+def test_binary_and_non_utf8_files_are_skipped(tmp_path: Path) -> None:
+    (tmp_path / "image.png").write_bytes(b"\x89PNG\0" + fake_keys.OPENAI.encode())
+    (tmp_path / "latin1.txt").write_bytes(b"caf\xe9 " + fake_keys.OPENAI.encode())
+    assert scan_path(tmp_path) == ()
+
+
+def test_a_clean_path_is_allowed(tmp_path: Path) -> None:
+    (tmp_path / "report.json").write_text('{"ok": true}\n', encoding="utf-8")
+    require_no_secrets(tmp_path)
+
+
+def test_a_finding_needs_a_location() -> None:
+    with pytest.raises(ValueError, match="needs a location"):
+        SecretFoundError(())

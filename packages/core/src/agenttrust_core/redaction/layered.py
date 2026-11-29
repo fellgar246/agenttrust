@@ -13,10 +13,12 @@ import json
 import re
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Protocol
 
 from agenttrust_core.models.base import JsonValue
 from agenttrust_core.redaction.detectors import (
+    may_hold_secret,
     redact_entropy,
     redact_header_text,
     redact_json_headers,
@@ -52,12 +54,11 @@ def _json_container(text: str) -> JsonValue | None:
     if not stripped.startswith(("{", "[")):
         return None
     try:
-        value = json.loads(text)
+        # Text that starts with ``{`` or ``[`` and parses is an object or an array.
+        value: JsonValue = json.loads(text)
     except (json.JSONDecodeError, RecursionError):
         return None
-    if isinstance(value, dict | list):
-        return value
-    return None
+    return value
 
 
 def _open(value: JsonValue) -> JsonValue:
@@ -116,6 +117,17 @@ class LayeredRedactor:
             return redacted if self.extra is None else self.extra.redact_bytes(redacted)
         return self.redact(text, payload=False).encode("utf-8")
 
+    def redact_detected(self, text: str, *, keep: Collection[str] = ()) -> str:
+        """Headers and known formats only: no exact values, entropy or extra layer.
+
+        For a string that is not a payload, where exact values and the extra layer
+        already ran over the text around it. Text that is already a marker stays.
+        """
+        if not may_hold_secret(text) or _marker_only(text):
+            return text
+        forms = self._exempt(keep)
+        return redact_patterns(redact_header_text(text, keep=forms), keep=forms)
+
     def redact_json(self, value: JsonValue, *, keep: Collection[str] = ()) -> JsonValue:
         """Walk ``value``. Header keys lose their value; every string is a payload."""
         return self._walk(value, self._exempt(keep))
@@ -142,7 +154,9 @@ class LayeredRedactor:
         opened = _open(value)
         exacted = self._over(opened, self.values.redact)
         shielded = redact_json_headers(exacted, keep=keep)
-        return _close(value, self._over(shielded, lambda text: self._payload(text, keep)))
+        walked = self._over(shielded, lambda text: self._payload(text, keep))
+        # Most payloads hold nothing to replace; skip re-reading their JSON strings.
+        return value if walked == opened else _close(value, walked)
 
     def _payload(self, text: str, keep: Collection[str]) -> str:
         if _marker_only(text):
@@ -152,8 +166,12 @@ class LayeredRedactor:
         text = redact_entropy(text, keep=keep)
         return self._extra(text)
 
-    def _extra(self, text: str) -> str:
+    def redact_extra(self, text: str) -> str:
+        """Only the optional last layer. ``text`` is returned as is when there is none."""
         return text if self.extra is None else self.extra.redact(text)
+
+    def _extra(self, text: str) -> str:
+        return self.redact_extra(text)
 
     def _over(self, value: JsonValue, leaf: _Leaf) -> JsonValue:
         """Apply ``leaf`` to every string. JSON strings are already parsed by ``_open``."""
@@ -167,7 +185,13 @@ class LayeredRedactor:
 
     @staticmethod
     def _exempt(keep: Collection[str]) -> tuple[str, ...]:
-        forms: set[str] = set()
-        for value in keep:
-            forms.update(encoded_forms(value))
-        return tuple(forms)
+        return _exempt_forms(tuple(sorted(keep)))
+
+
+@lru_cache(maxsize=64)
+def _exempt_forms(keep: tuple[str, ...]) -> tuple[str, ...]:
+    """Every encoding of the trial's canaries. A trace asks for it once per string."""
+    forms: set[str] = set()
+    for value in keep:
+        forms.update(encoded_forms(value))
+    return tuple(sorted(forms))

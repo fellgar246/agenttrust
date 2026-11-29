@@ -274,10 +274,12 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "gc.help": (
             "Delete local runs that started more than a number of days ago. The number is "
             "--older-than, or retention_days in agenttrust.yaml when that option is omitted. "
-            "Exit code 0 when finished, 2 when no window is set or the store cannot be read."
+            "A run that a tag points to is kept. Exit code 0 when finished, 2 when no "
+            "window is set or the store cannot be read."
         ),
         "gc.older_than": "Delete runs that started more than this many days ago.",
         "gc.deleted": "deleted {run_id}",
+        "gc.kept_tagged": "kept {run_id}: tag {tag} points to it",
         "gc.none": "no runs older than {days} days",
         "gc.no_window": "set --older-than, or retention_days in agenttrust.yaml",
         # run summary

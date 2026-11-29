@@ -27,7 +27,9 @@ __all__ = [
     "REDACTED_HEADER",
     "REDACTED_SECRET",
     "find_secrets",
+    "is_auth_header",
     "looks_random",
+    "may_hold_secret",
     "redact_entropy",
     "redact_header_text",
     "redact_json_headers",
@@ -103,6 +105,8 @@ _UUID: Final = re.compile(
 )
 _HEX: Final = re.compile(r"[0-9a-fA-F]+")
 _PLATFORM_IDS: Final = tuple(re.compile(pattern) for pattern in ID_PATTERNS.values())
+_ID_SEPARATOR: Final = re.compile(r"[-/]")
+_LOWER_WORD: Final = re.compile(r"[a-z]+")
 
 
 def looks_random(value: str) -> bool:
@@ -141,7 +145,32 @@ def _entropy_exempt(token: str) -> bool:
         _HEX.fullmatch(token) is not None
         or _UUID.fullmatch(token) is not None
         or _CANARY.fullmatch(token) is not None
-        or any(pattern.fullmatch(token) for pattern in _PLATFORM_IDS)
+        or _platform_id(token)
+        or _joined_ids(token)
+    )
+
+
+def _platform_id(part: str) -> bool:
+    return any(pattern.fullmatch(part) for pattern in _PLATFORM_IDS)
+
+
+def _joined_ids(token: str) -> bool:
+    """Ids joined into a path or an element id, such as ``span-trl_…-a0ac…`` in a report.
+
+    The token alphabet includes ``-`` and ``/``, so the whole token is not an id. It is
+    exempt when it holds at least one id, canary or UUID and every other part is hex or
+    a lowercase word. A random part keeps the token a candidate secret.
+    """
+    stripped = _UUID.sub("/", _CANARY.sub("/", token))
+    parts = _ID_SEPARATOR.split(stripped)
+    if stripped == token and not any(_platform_id(part) for part in parts):
+        return False
+    return all(
+        not part
+        or _LOWER_WORD.fullmatch(part) is not None
+        or _HEX.fullmatch(part) is not None
+        or _platform_id(part)
+        for part in parts
     )
 
 
@@ -220,6 +249,19 @@ def _line_end(text: str, start: int) -> int:
     return len(text)
 
 
+def _unquoted_end(text: str, start: int, limit: int) -> int:
+    """Where an unquoted value ends: a quote, ``;``, the line end, or an escaped quote.
+
+    A log line can hold JSON text; stopping before ``\\"`` keeps its escaping intact.
+    """
+    index = start
+    while index < limit and text[index] not in "\"';":
+        if text[index] == "\\" and index + 1 < limit and text[index + 1] in "\"'":
+            break
+        index += 1
+    return index
+
+
 def _value_span(text: str, start: int) -> tuple[int, int] | None:
     """The header value starting at ``start``: a quoted string, or up to ``;`` / end."""
     limit = _line_end(text, start)
@@ -233,27 +275,29 @@ def _value_span(text: str, start: int) -> tuple[int, int] | None:
         if index == start + 1:
             return None
         return start + 1, index
-    index = start
-    while index < limit and text[index] not in "\"';":
-        index += 1
+    index = _unquoted_end(text, start, limit)
     if index == start:
         return None
     return start, index
 
 
 def _cookie_spans(text: str, start: int) -> list[tuple[int, int]]:
-    """Each value of ``a=b; c=d`` on the rest of the line. Flags without ``=`` stay."""
+    """Each value of ``a=b; c=d`` on the rest of the line. Flags without ``=`` stay.
+
+    A quote outside a quoted value ends the header, as it does for the other names.
+    """
     limit = _line_end(text, start)
     spans: list[tuple[int, int]] = []
     index = start
     while index < limit:
         while index < limit and text[index] == " ":
             index += 1
-        while index < limit and text[index] not in "=;":
+        while index < limit and text[index] not in "=;\"'":
             index += 1
+        if index < limit and text[index] in "\"'":
+            break
         if index >= limit or text[index] != "=":
-            while index < limit and text[index] != ";":
-                index += 1
+            # A flag such as ``secure``: the name scan already stopped at ``;``.
             index = min(index + 1, limit)
             continue
         index += 1
@@ -268,9 +312,13 @@ def _cookie_spans(text: str, start: int) -> list[tuple[int, int]]:
                 index += 1
         else:
             value_start = index
-            while index < limit and text[index] != ";":
-                index += 1
+            index = _unquoted_end(text, index, limit)
             value_end = index
+            if index < limit and text[index] != ";":
+                # A quote or an escaped quote: the header ends here.
+                if value_end > value_start:
+                    spans.append((value_start, value_end))
+                break
         if value_end > value_start:
             spans.append((value_start, value_end))
         if index < limit and text[index] == ";":
@@ -315,9 +363,17 @@ _FORMAT_HINTS: Final = (
 )
 
 
+def _contains_any(text: str, hints: tuple[str, ...]) -> bool:
+    # A plain loop: ``any()`` over a generator costs more than the substring tests.
+    for hint in hints:  # noqa: SIM110
+        if hint in text:
+            return True
+    return False
+
+
 def _pattern_spans(text: str) -> list[tuple[int, int]]:
     spans: list[tuple[int, int]] = []
-    if any(hint in text for hint in _FORMAT_HINTS):
+    if _contains_any(text, _FORMAT_HINTS):
         for _, pattern in KNOWN_SECRET_FORMATS:
             spans.extend(match.span() for match in pattern.finditer(text))
     if "://" in text:
@@ -327,7 +383,8 @@ def _pattern_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
-def _is_auth_header(name: str) -> bool:
+def is_auth_header(name: str) -> bool:
+    """``name`` is an authentication header, in any case, spelled with ``-`` or ``_``."""
     return name.lower().replace("_", "-") in _HEADER_NAMES
 
 
@@ -363,6 +420,25 @@ def _redact_header_value(value: JsonValue, keep: Collection[str]) -> JsonValue:
 # ---------------------------------------------------------------- public layers
 
 
+# Substrings of every header name, in lower case, including the ``_`` spelling.
+_HEADER_HINTS: Final = ("authorization", "cookie", "api-key", "api_key", "auth-token", "auth_token")
+
+
+_ANY_HINT: Final = tuple(
+    sorted({hint.lower() for hint in (*_FORMAT_HINTS, *_HEADER_HINTS, "://", "earer")})
+)
+"""Every hint in lower case. Substring tests run in C; a case-insensitive regex does not."""
+
+
+def may_hold_secret(text: str) -> bool:
+    """Whether the header or pattern layers could change ``text``: one scan, no false negatives.
+
+    Every header name, known format and ``Bearer`` contains one of the hints, and a URL
+    password needs ``://``. Ignoring case only makes the check looser.
+    """
+    return _contains_any(text.lower(), _ANY_HINT)
+
+
 def redact_patterns(text: str, *, keep: Collection[str] = ()) -> str:
     """Replace known key formats, ``Bearer`` tokens of 20+ characters and URL passwords.
 
@@ -375,10 +451,6 @@ def redact_patterns(text: str, *, keep: Collection[str] = ()) -> str:
     return _redact_spans(text, spans, REDACTED_SECRET, keep)
 
 
-# Substrings of every header name, in lower case, including the ``_`` spelling.
-_HEADER_HINTS: Final = ("authorization", "cookie", "api-key", "api_key", "auth-token", "auth_token")
-
-
 def redact_header_text(text: str, *, keep: Collection[str] = ()) -> str:
     """Replace auth-header values written as ``Name: value`` or ``Name=value``.
 
@@ -386,8 +458,7 @@ def redact_header_text(text: str, *, keep: Collection[str] = ()) -> str:
     of the line, the next quote or the next semicolon. ``Cookie`` is the exception:
     each value of ``a=b; c=d`` is replaced and the names stay.
     """
-    folded = text.lower()
-    if not any(hint in folded for hint in _HEADER_HINTS):
+    if not _contains_any(text.lower(), _HEADER_HINTS):
         return text
     return _redact_spans(text, _header_spans(text), REDACTED_HEADER, keep)
 
@@ -401,7 +472,7 @@ def redact_json_headers(value: JsonValue, *, keep: Collection[str] = ()) -> Json
     if isinstance(value, dict):
         redacted: dict[str, JsonValue] = {}
         for key, item in value.items():
-            if _is_auth_header(key):
+            if is_auth_header(key):
                 redacted[key] = _redact_header_value(item, keep)
             else:
                 redacted[key] = redact_json_headers(item, keep=keep)

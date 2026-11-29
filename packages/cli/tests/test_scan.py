@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import fake_keys
+import pytest
 from typer.testing import CliRunner
 
 from agenttrust_cli.main import app
@@ -37,3 +38,19 @@ def test_a_missing_path_is_an_environment_error(tmp_path: Path) -> None:
     output = result.output + (result.stderr or "")
     assert result.exit_code == 2
     assert "no such file" in output
+
+
+def test_an_unreadable_file_is_an_environment_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "report.json"
+    path.write_text("{}\n", encoding="utf-8")
+
+    def unreadable(_path: Path) -> None:
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr("agenttrust_cli.commands.scan.scan_path", unreadable)
+    result = runner.invoke(app, ["scan", str(path), "--no-color"])
+    output = result.output + (result.stderr or "")
+    assert result.exit_code == 2
+    assert "Permission denied" in output

@@ -50,7 +50,7 @@ from agenttrust_core.models.enums import (
 )
 from agenttrust_core.models.execution import AgentOutcome, TrialSetup
 from agenttrust_core.models.trajectory import Trajectory
-from agenttrust_core.redaction import REDACTED, Redactor
+from agenttrust_core.redaction import REDACTED, REDACTED_HEADER, Redactor
 from agenttrust_core.reporting import build_report, render_html
 from agenttrust_core.store import BlobResultStore, open_local_store
 from agenttrust_core.testing.fakes import (
@@ -558,6 +558,40 @@ def test_a_loaded_secret_without_a_known_format_is_redacted_in_the_tool_result(
     assert loaded not in trace
     assert REDACTED in trace
     assert record.trial.status is TrialStatus.PASSED
+
+
+def test_headers_in_tool_args_and_the_answer_keep_the_trial_and_its_steps(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    script = ScriptedAgent(
+        tool_calls=(ToolCall("lookup_order", {"headers": "Cookie: sid=abc; theme=dark"}),),
+        answer='Send Cookie: session=abc123\nand api_key="xyz"',
+    )
+    record = _runner(project, store, FakeSandboxBackend(script)).run(trial)
+    assert record.trial.trace_ref is not None
+    assert record.trial.output is not None
+    assert record.trial.output.text == (
+        f'Send Cookie: session={REDACTED_HEADER}\nand api_key="{REDACTED_HEADER}"'
+    )
+    trace = _trace(store, trial)
+    for line in trace.splitlines():
+        json.loads(line)
+    steps = Trajectory.from_spans(trace).tool_calls
+    assert [step.tool for step in steps] == ["lookup_order"]
+    assert "sid=abc" not in trace
+
+
+def test_a_header_in_an_error_message_keeps_the_error_readable(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    script = ScriptedAgent(
+        outcome=AgentOutcome.AGENT_ERROR,
+        error_message='request failed: Authorization: token\\"x',
+    )
+    record = _runner(project, store, FakeSandboxBackend(script)).run(trial)
+    assert record.trial.error is not None
+    assert record.trial.error.message == f'request failed: Authorization: {REDACTED_HEADER}\\"x'
+    assert record.trial.trace_ref is not None
 
 
 def test_a_failing_detector_stores_an_error_and_no_trace(

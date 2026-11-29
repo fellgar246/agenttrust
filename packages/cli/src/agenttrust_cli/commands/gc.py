@@ -44,14 +44,16 @@ def gc(
         console.print(text("gc.none", days=days))
         raise typer.Exit(EXIT_OK)
     try:
-        removed = gc_runs(open_local_store(root), days=days, now=datetime.now(UTC))
+        collected = gc_runs(open_local_store(root), days=days, now=datetime.now(UTC))
     except CorruptRecordError as error:
         raise fail(errors, str(error)) from None
     except OSError as error:
         path = error.filename or directory
         raise fail(errors, text("error.unreadable", path=path, reason=error.strerror)) from None
-    if not removed:
+    if not collected.deleted and not collected.kept_tagged:
         console.print(text("gc.none", days=days))
-    for run_id in removed:
+    for run_id in collected.deleted:
         console.print(text("gc.deleted", run_id=run_id))
+    for run_id, tag in collected.kept_tagged:
+        console.print(text("gc.kept_tagged", run_id=run_id, tag=tag))
     raise typer.Exit(EXIT_OK)
