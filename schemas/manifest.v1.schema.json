@@ -421,6 +421,20 @@
       "title": "Project",
       "type": "string"
     },
+    "retention_days": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "How long runs stay in `.agenttrust/` before `agenttrust gc` deletes them.\n\nUsed when `gc` is run without `--older-than`. A run is removed when it started\nmore than this many days ago.",
+      "title": "Retention Days"
+    },
     "sandbox": {
       "$ref": "#/$defs/SandboxConfig"
     },

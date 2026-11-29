@@ -12,10 +12,12 @@ from agenttrust_cli import __version__
 from agenttrust_cli.commands.compare import compare
 from agenttrust_cli.commands.drift import drift
 from agenttrust_cli.commands.gate import gate_app
+from agenttrust_cli.commands.gc import gc
 from agenttrust_cli.commands.init import init
 from agenttrust_cli.commands.policy import policy_app
 from agenttrust_cli.commands.report import report
 from agenttrust_cli.commands.run import run
+from agenttrust_cli.commands.scan import scan
 from agenttrust_cli.commands.tag import tag_app
 from agenttrust_cli.commands.validate import validate
 from agenttrust_cli.logs import configure_logging
@@ -37,6 +39,8 @@ app.command("compare", help=text("compare.help"))(compare)
 app.command("drift", help=text("drift.help"))(drift)
 app.add_typer(gate_app, name="gate", help=text("gate.help"))
 app.add_typer(tag_app, name="tag", help=text("tag.help"))
+app.command("scan", help=text("scan.help"))(scan)
+app.command("gc", help=text("gc.help"))(gc)
 
 _console = Console()
 

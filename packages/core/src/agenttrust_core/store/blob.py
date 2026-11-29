@@ -207,7 +207,9 @@ class BlobResultStore:
             raise RunNotFoundError(f"no run {run_id!r} in the result store") from None
         return _decode(RunManifest, data, key)
 
-    def list_runs(self, filter: RunFilter | None = None, limit: int = 50) -> list[RunSummary]:
+    def list_runs(
+        self, filter: RunFilter | None = None, limit: int | None = 50
+    ) -> list[RunSummary]:
         run_ids = {
             run_id
             for info in self._objects.list(layout.RUNS_PREFIX)
@@ -215,7 +217,7 @@ class BlobResultStore:
         }
         summaries: list[RunSummary] = []
         for run_id in sorted(run_ids, reverse=True):  # ULIDs sort by creation time
-            if len(summaries) >= limit:
+            if limit is not None and len(summaries) >= limit:
                 break
             summary = self._summary(run_id)
             if summary is not None and summary.matches(filter):

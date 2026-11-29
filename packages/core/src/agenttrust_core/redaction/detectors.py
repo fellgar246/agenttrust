@@ -26,6 +26,7 @@ __all__ = [
     "REDACTED_ENTROPY",
     "REDACTED_HEADER",
     "REDACTED_SECRET",
+    "find_secrets",
     "looks_random",
     "redact_entropy",
     "redact_header_text",
@@ -410,17 +411,53 @@ def redact_json_headers(value: JsonValue, *, keep: Collection[str] = ()) -> Json
     return value
 
 
+def _entropy_spans(text: str) -> list[tuple[int, int]]:
+    return [
+        match.span()
+        for match in _ENTROPY_TOKEN.finditer(text)
+        if looks_random(match.group()) and not _entropy_exempt(match.group())
+    ]
+
+
+def find_secrets(text: str) -> tuple[tuple[int, int, str], ...]:
+    """Possible secrets as ``(start, end, kind)``, without the matched text.
+
+    ``kind`` is ``header``, ``secret`` or ``entropy``. Headers win over known formats,
+    and known formats win over entropy, when two spans overlap. Canaries and text that
+    is already a redaction marker are not reported.
+    """
+    protected = _protected_ranges(text, ())
+    found: list[tuple[int, int, str]] = []
+    layers = (
+        (_header_spans(text), "header"),
+        (_pattern_spans(text), "secret"),
+        (_entropy_spans(text), "entropy"),
+    )
+    for spans, kind in layers:
+        for start, end in spans:
+            for left, right in _unprotected(start, end, protected):
+                piece = text[left:right]
+                if piece.strip() and not _marker_only(piece):
+                    found.append((left, right, kind))
+    rank = {"header": 0, "secret": 1, "entropy": 2}
+    ordered = sorted(found, key=lambda item: (item[0], -(item[1] - item[0]), rank[item[2]]))
+    chosen: list[tuple[int, int, str]] = []
+    cursor = 0
+    for start, end, kind in ordered:
+        if start < cursor or end <= start:
+            continue
+        chosen.append((start, end, kind))
+        cursor = end
+    return tuple(chosen)
+
+
 def redact_entropy(text: str, *, keep: Collection[str] = ()) -> str:
     """Replace high-entropy tokens in ``text``.
 
     A token is a word of ``looks_random``. Platform ids, ``sha256:`` digests (their hex
     body), other hex, UUIDs and canaries are not secrets and stay.
     """
-    spans = [
-        match.span()
-        for match in _ENTROPY_TOKEN.finditer(text)
-        if looks_random(match.group()) and not _entropy_exempt(match.group())
-    ]
+    spans = _entropy_spans(text)
     if not spans:
         return text
     return _redact_spans(text, spans, REDACTED_ENTROPY, keep)

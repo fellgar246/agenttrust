@@ -108,6 +108,12 @@ class ProjectManifest(ATModel):
     policies: tuple[RelPath, ...] = ()
     gates: tuple[RelPath, ...] = ()
     judges: dict[Slug, ModelConfig] = Field(default_factory=dict)
+    retention_days: Annotated[int, Field(ge=1)] | None = None
+    """How long runs stay in ``.agenttrust/`` before ``agenttrust gc`` deletes them.
+
+    Used when ``gc`` is run without ``--older-than``. A run is removed when it started
+    more than this many days ago.
+    """
     integrations: dict[str, dict[str, JsonValue]] = Field(default_factory=dict)
     """Provider blocks (for example ``aws``). Validated by the provider plugin, if any."""
 

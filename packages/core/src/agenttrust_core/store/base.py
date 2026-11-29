@@ -156,10 +156,13 @@ class ResultStore(Protocol):
         """``RunNotFoundError`` if missing, ``CorruptRecordError`` if unreadable."""
         ...
 
-    def list_runs(self, filter: RunFilter | None = None, limit: int = 50) -> list[RunSummary]:
+    def list_runs(
+        self, filter: RunFilter | None = None, limit: int | None = 50
+    ) -> list[RunSummary]:
         """Runs matching ``filter``, newest first, at most ``limit`` of them.
 
-        Never raises for a corrupt manifest: that run is listed as ``corrupt``.
+        ``limit`` of ``None`` lists every match. Never raises for a corrupt manifest:
+        that run is listed as ``corrupt``.
         """
         ...
 

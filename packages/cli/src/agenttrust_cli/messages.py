@@ -260,6 +260,26 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "tag.set.done": "{name} -> {run_id}",
         "tag.list.help": "List tags and the runs they point at.",
         "tag.list.line": "{name}  {run_id}",
+        # scan
+        "scan.help": (
+            "Look for possible secrets in a file or directory before it leaves this machine "
+            "(a report, a CI artifact, benchmarks/results). Prints the file, line and column "
+            "of each one, never the secret. Exit code 0 when nothing is found, 1 when "
+            "something is, 2 when the path cannot be read."
+        ),
+        "scan.path": "File or directory to scan.",
+        "scan.hit": "{path}:{line}:{column}: possible secret ({kind})",
+        "scan.missing": "no such file or directory: {path}",
+        # gc
+        "gc.help": (
+            "Delete local runs that started more than a number of days ago. The number is "
+            "--older-than, or retention_days in agenttrust.yaml when that option is omitted. "
+            "Exit code 0 when finished, 2 when no window is set or the store cannot be read."
+        ),
+        "gc.older_than": "Delete runs that started more than this many days ago.",
+        "gc.deleted": "deleted {run_id}",
+        "gc.none": "no runs older than {days} days",
+        "gc.no_window": "set --older-than, or retention_days in agenttrust.yaml",
         # run summary
         "run.summary.completed": "Run completed",
         "run.summary.failed": "Run failed",

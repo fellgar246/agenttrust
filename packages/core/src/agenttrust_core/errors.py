@@ -49,6 +49,7 @@ __all__ = [
     "RunNotFoundError",
     "SandboxUnavailableError",
     "SchemaVersionError",
+    "SecretFoundError",
     "SecretNotFoundError",
     "StoreError",
     "TagNotFoundError",
@@ -90,6 +91,23 @@ class ConfigValidationError(ConfigError):
 
 class SchemaVersionError(ConfigError):
     code = "config.schema_version"
+
+
+class SecretFoundError(AgentTrustError):
+    """A file that would leave the machine contains a possible secret.
+
+    ``locations`` is ``(path, line, column, kind)``. The message names the first
+    location and never the secret.
+    """
+
+    code = "redaction.secret_found"
+
+    def __init__(self, locations: Sequence[tuple[str, int, int, str]]) -> None:
+        self.locations = tuple(locations)
+        if not self.locations:
+            raise ValueError("a secret finding needs a location")
+        path, line, column, kind = self.locations[0]
+        super().__init__(f"{path}:{line}:{column}: possible secret ({kind})")
 
 
 class PolicyLoadError(AgentTrustError):
