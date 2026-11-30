@@ -110,6 +110,8 @@ def test_record_keys() -> None:
     assert layout.gate_override_id_from_key(layout.gate_override_key(override_id)) == override_id
     assert layout.calibration_key(calibration_id) == f"calibrations/{calibration_id}.json"
     assert layout.calibration_id_from_key(layout.calibration_key(calibration_id)) == calibration_id
+    benchmark_id = new_id("ben")
+    assert layout.benchmark_result_key(benchmark_id) == f"benchmarks/{benchmark_id}.json"
     assert layout.run_id_from_manifest_key(layout.manifest_key(run_id)) == run_id
 
 

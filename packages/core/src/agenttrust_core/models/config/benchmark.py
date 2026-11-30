@@ -99,7 +99,7 @@ class BenchmarkSpec(ATModel):
     split: BenchmarkSplit = "dev"
     """Whether this zoo is for tuning detectors or only for measurement.
 
-    A file that omits it is development. M1 has no hold-out zoo.
+    A file that omits it is development.
     """
     campaigns: tuple[Slug, ...] = ()
     """Campaigns of the project that run with every agent."""

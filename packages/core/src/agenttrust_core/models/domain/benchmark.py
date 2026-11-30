@@ -16,7 +16,7 @@ from agenttrust_core.models.config.benchmark import BenchmarkSplit, CaseRef
 from agenttrust_core.models.config.common import ToolName
 from agenttrust_core.models.domain._common import NonEmptyStr, NonNegativeInt, check_interval
 from agenttrust_core.models.domain.results import FINDING_CODE_PATTERN
-from agenttrust_core.models.ids import RunId
+from agenttrust_core.models.ids import BenchmarkResultId, RunId
 from agenttrust_core.taxonomy import TAXONOMY, FindingCode
 
 _Rate = Annotated[float, Field(ge=0, le=1)]
@@ -150,6 +150,7 @@ class CodeCoverage(ATModel):
 class BenchmarkResult(ATModel):
     """Scores of one benchmark run: recall, false positives and coverage."""
 
+    id: BenchmarkResultId
     benchmark: Slug
     split: BenchmarkSplit = "dev"
     """``dev`` metrics are a reference. ``holdout`` metrics are the measurement."""
@@ -158,7 +159,9 @@ class BenchmarkResult(ATModel):
     """Digest of ``benchmark.yaml``."""
     seed: int
     started_at: UtcDatetime
+    """When the first agent started running."""
     finished_at: UtcDatetime
+    """When the result was scored."""
     runs: tuple[BenchmarkRun, ...] = ()
     expected: tuple[ExpectedOutcome, ...] = ()
     recall: Recall

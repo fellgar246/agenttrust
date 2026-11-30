@@ -16,6 +16,8 @@ from typing import Any, ClassVar
 __all__ = [
     "AgentTrustError",
     "BenchmarkConfigError",
+    "BenchmarkResultAlreadyExistsError",
+    "BenchmarkResultNotFoundError",
     "CompareError",
     "ConfigError",
     "ConfigValidationError",
@@ -181,6 +183,14 @@ class JudgeCalibrationNotFoundError(StoreError):
 
 class JudgeCalibrationAlreadyExistsError(StoreError):
     code = "store.judge_calibration_exists"
+
+
+class BenchmarkResultNotFoundError(StoreError):
+    code = "store.benchmark_result_not_found"
+
+
+class BenchmarkResultAlreadyExistsError(StoreError):
+    code = "store.benchmark_result_exists"
 
 
 class CorruptRecordError(StoreError):

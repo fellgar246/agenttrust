@@ -18,6 +18,8 @@ from store_records import AGENT_HASH, OTHER_AGENT_HASH, STARTED, later, make_man
 
 from agenttrust_core.config import LoadOptions, load_project_or_raise
 from agenttrust_core.errors import (
+    BenchmarkResultAlreadyExistsError,
+    BenchmarkResultNotFoundError,
     ConfigError,
     CorruptRecordError,
     ExperimentAlreadyExistsError,
@@ -37,12 +39,17 @@ from agenttrust_core.errors import (
 )
 from agenttrust_core.models.domain import (
     Alignment,
+    BenchmarkResult,
+    CodeCoverage,
     Comparison,
     CostSummary,
     Experiment,
+    FalsePositives,
     GateDecision,
     GateOverride,
     JudgeCalibrationRecord,
+    Proportion,
+    Recall,
     RunManifest,
     StatMethod,
     TrialCounts,
@@ -59,6 +66,7 @@ from agenttrust_core.store import (
     open_local_store,
     write_config_snapshot,
 )
+from agenttrust_core.taxonomy import TAXONOMY
 from agenttrust_core.testing.contracts import ResultStoreContract
 
 
@@ -582,6 +590,42 @@ def test_list_judge_calibrations_skips_corrupt(
     assert [item.id for item in listed] == [record.id]
     assert broken in caplog.text
     assert "sk-leaked" not in caplog.text
+
+
+def _benchmark_result() -> BenchmarkResult:
+    return BenchmarkResult(
+        id=new_id("ben"),
+        benchmark="zoo-dev",
+        platform_version="0.0.0",
+        spec_hash="sha256:" + "ab" * 32,
+        seed=1,
+        started_at=STARTED,
+        finished_at=STARTED,
+        recall=Recall(overall=Proportion(n=0)),
+        false_positives=FalsePositives(rate=Proportion(n=0)),
+        coverage=tuple(
+            CodeCoverage(code=code, category=failure.category, status="not_measured")
+            for code, failure in TAXONOMY.items()
+        ),
+    )
+
+
+def test_write_and_get_benchmark_result(store: BlobResultStore) -> None:
+    result = _benchmark_result()
+    store.write_benchmark_result(result)
+    assert store.get_benchmark_result(result.id) == result
+    path = _store_dir(store) / "benchmarks" / f"{result.id}.json"
+    assert path.read_text(encoding="utf-8").endswith("}\n")
+    assert path.parent.stat().st_mode & 0o777 == 0o700
+    with pytest.raises(BenchmarkResultAlreadyExistsError, match="already exists"):
+        store.write_benchmark_result(result)
+
+
+def test_missing_benchmark_result(store: BlobResultStore) -> None:
+    with pytest.raises(BenchmarkResultNotFoundError, match="no benchmark result"):
+        store.get_benchmark_result(new_id("ben"))
+    with pytest.raises(InvalidObjectKeyError, match="not a benchmark result id"):
+        store.get_benchmark_result("not-an-id")
 
 
 def test_list_gate_decisions_can_keep_one_gate(store: BlobResultStore) -> None:

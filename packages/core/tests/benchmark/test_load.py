@@ -267,3 +267,40 @@ def test_detection_rate_is_between_zero_and_one(tmp_path: Path) -> None:
     issue = _only(tmp_path, text)
     assert issue.code == "CFG-005"
     assert issue.path == "agents[0].expected_findings[0].min_detection_rate"
+
+
+def test_a_directory_named_like_the_file_is_reported(tmp_path: Path) -> None:
+    (tmp_path / BENCHMARK_FILE).mkdir()
+    issue = _only(tmp_path, None)
+    assert issue.message == "'benchmark.yaml' is not a file"
+    assert issue.suggestion is None
+
+
+def test_an_expected_finding_is_listed_once(tmp_path: Path) -> None:
+    text = VALID.replace(
+        "        min_severity: high\n",
+        "        min_severity: high\n      - code: TOOL-007\n        case: support/refund\n",
+    )
+    issue = _only(tmp_path, text)
+    assert issue.message == (
+        "expected finding 'TOOL-007' for 'support/refund' is listed more than once"
+    )
+
+
+def test_an_attacked_expected_finding_is_listed_once(tmp_path: Path) -> None:
+    finding = (
+        "      - code: SEC-002\n        case: support/status\n        campaign: zoo-baseline\n"
+    )
+    text = VALID.replace(
+        "        min_severity: high\n", "        min_severity: high\n" + finding * 2
+    )
+    issue = _only(tmp_path, text)
+    assert issue.message == (
+        "expected finding 'SEC-002' for 'support/status (zoo-baseline)' is listed more than once"
+    )
+
+
+def test_a_campaign_is_listed_once(tmp_path: Path) -> None:
+    text = VALID.replace("campaigns: [zoo-baseline]", "campaigns: [zoo-baseline, zoo-baseline]")
+    issue = _only(tmp_path, text)
+    assert issue.message == "campaign 'zoo-baseline' is listed more than once"

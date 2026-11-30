@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import ValidationError
 
+from agenttrust_core.models.config.benchmark import ExpectedFinding
 from agenttrust_core.models.domain.benchmark import (
     BenchmarkResult,
     CodeCoverage,
@@ -15,6 +16,7 @@ from agenttrust_core.models.domain.benchmark import (
     Recall,
 )
 from agenttrust_core.models.enums import FindingCategory
+from agenttrust_core.models.ids import new_id
 from agenttrust_core.taxonomy import TAXONOMY
 
 _RANGES = (("RSN", 8), ("TOOL", 8), ("SEC", 8), ("OPS", 5), ("PLAT", 1))
@@ -26,7 +28,7 @@ def _codes() -> list[str]:
     ]
 
 
-def test_catalog_is_section_8_in_order() -> None:
+def test_catalog_lists_every_code_in_order() -> None:
     assert list(TAXONOMY) == _codes()
 
 
@@ -51,6 +53,7 @@ def test_policy_codes_are_not_in_the_catalog() -> None:
 def _empty_result() -> BenchmarkResult:
     now = datetime(2026, 11, 29, tzinfo=UTC)
     return BenchmarkResult(
+        id=new_id("ben"),
         benchmark="zoo-dev",
         platform_version="0.0.0",
         spec_hash="sha256:" + "ab" * 32,
@@ -80,3 +83,11 @@ def test_coverage_must_list_the_whole_catalog() -> None:
     data["coverage"] = data["coverage"][1:]
     with pytest.raises(ValidationError, match="every taxonomy code"):
         BenchmarkResult.model_validate(data)
+
+
+def test_a_code_far_from_any_other_has_no_suggestion() -> None:
+    with pytest.raises(ValidationError) as caught:
+        ExpectedFinding(code="QQQQQQ", case="support/status")
+    message = str(caught.value)
+    assert "finding code 'QQQQQQ' is not in the taxonomy" in message
+    assert "did you mean" not in message

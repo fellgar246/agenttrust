@@ -37,6 +37,8 @@ import pytest
 from pydantic import JsonValue
 
 from agenttrust_core.errors import (
+    BenchmarkResultAlreadyExistsError,
+    BenchmarkResultNotFoundError,
     ExperimentAlreadyExistsError,
     ExperimentNotFoundError,
     GateDecisionAlreadyExistsError,
@@ -56,12 +58,17 @@ from agenttrust_core.errors import (
 from agenttrust_core.models.domain import (
     AgentVersion,
     Alignment,
+    BenchmarkResult,
+    CodeCoverage,
     Comparison,
     Experiment,
+    FalsePositives,
     GateDecision,
     GateOverride,
     JudgeCalibrationRecord,
     ModelRef,
+    Proportion,
+    Recall,
     Run,
     RunEnv,
     RunManifest,
@@ -78,6 +85,7 @@ from agenttrust_core.providers.base import (
     TraceSource,
 )
 from agenttrust_core.store.base import ResultStore
+from agenttrust_core.taxonomy import TAXONOMY
 
 __all__ = [
     "CONTRACT_MISSING_SECRET",
@@ -747,6 +755,43 @@ class ResultStoreContract:
         assert [item.id for item in result_store.list_judge_calibrations()] == newest_first
         limited = result_store.list_judge_calibrations(limit=2)
         assert [item.id for item in limited] == newest_first[:2]
+
+    # ------------------------------------------------------------------ benchmark results
+
+    def test_a_benchmark_result_reads_back_unchanged(self, result_store: ResultStore) -> None:
+        result = _contract_benchmark_result()
+        result_store.write_benchmark_result(result)
+        assert result_store.get_benchmark_result(result.id) == result
+
+    def test_a_benchmark_result_is_written_once(self, result_store: ResultStore) -> None:
+        result = _contract_benchmark_result()
+        result_store.write_benchmark_result(result)
+        changed = result.model_copy(update={"seed": 2})
+        with pytest.raises(BenchmarkResultAlreadyExistsError):
+            result_store.write_benchmark_result(changed)
+        assert result_store.get_benchmark_result(result.id) == result
+
+    def test_a_missing_benchmark_result_is_an_error(self, result_store: ResultStore) -> None:
+        with pytest.raises(BenchmarkResultNotFoundError):
+            result_store.get_benchmark_result(new_id("ben"))
+
+
+def _contract_benchmark_result() -> BenchmarkResult:
+    return BenchmarkResult(
+        id=new_id("ben"),
+        benchmark="zoo-dev",
+        platform_version="0.0.0",
+        spec_hash="sha256:" + "ab" * 32,
+        seed=1,
+        started_at=_CONTRACT_STARTED,
+        finished_at=_CONTRACT_STARTED,
+        recall=Recall(overall=Proportion(n=0)),
+        false_positives=FalsePositives(rate=Proportion(n=0)),
+        coverage=tuple(
+            CodeCoverage(code=code, category=failure.category, status="not_measured")
+            for code, failure in TAXONOMY.items()
+        ),
+    )
 
 
 def _contract_calibration() -> JudgeCalibrationRecord:

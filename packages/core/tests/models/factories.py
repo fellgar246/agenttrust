@@ -642,6 +642,7 @@ def benchmark_results(draw: st.DrawFn) -> d.BenchmarkResult:
     elapsed = draw(st.timedeltas(min_value=timedelta(0), max_value=timedelta(hours=2)))
     false_positive_n = draw(st.integers(min_value=0, max_value=4))
     return d.BenchmarkResult(
+        id=draw(ids("ben")),
         benchmark=draw(slugs),
         platform_version=draw(st.text(min_size=1, max_size=12)),
         spec_hash=draw(digests),

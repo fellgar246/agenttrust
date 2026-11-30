@@ -1,8 +1,9 @@
 """``agenttrust benchmark run``: run each zoo agent, score it and write the result.
 
 Each agent is a separate project load (``ZOO_AGENT`` and ``ZOO_AGENT_NAME`` are set on
-that load's environ, never on the process). The runs are stored like ``agenttrust run``.
-This command does not print a summary of each run.
+that load's environ, never on the process). Each run is stored with its log, like
+``agenttrust run``, but without reports or a summary of its own. The result goes to the
+result store as ``benchmarks/<ben_id>.json``.
 """
 
 from __future__ import annotations
@@ -13,17 +14,18 @@ import signal
 import threading
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
 import typer
 from rich.console import Console
 from rich.text import Text
-from ulid import ULID
 
 import agenttrust_core
 from agenttrust_adversarial import AttackHook, plan_with_campaigns
 from agenttrust_cli.commands.run import (
+    RUN_LOG,
     SignalStop,
     _cannot_start,
     _execute,
@@ -32,7 +34,7 @@ from agenttrust_cli.commands.run import (
     _unwritable,
 )
 from agenttrust_cli.components import ComponentUnavailableError, load_components
-from agenttrust_cli.logs import redactor
+from agenttrust_cli.logs import capture_log, redactor
 from agenttrust_cli.messages import text
 from agenttrust_cli.output import EXIT_ERRORS, EXIT_OK, display_path, fail, make_console
 from agenttrust_cli.projects import open_project, print_issues, resolve_mode
@@ -58,7 +60,7 @@ from agenttrust_core.models.domain.benchmark import ExpectedOutcome, FalsePositi
 from agenttrust_core.models.enums import RunTrigger, SandboxProfile
 from agenttrust_core.models.trajectory import Trajectory
 from agenttrust_core.store import ResultStore, open_local_store
-from agenttrust_core.store.layout import store_root
+from agenttrust_core.store.layout import benchmark_result_key, store_root
 
 __all__ = ["benchmark_app", "benchmark_run"]
 
@@ -163,6 +165,7 @@ def benchmark_run(
         git=git_info(root),
     )
     runs: list[AgentRun] = []
+    started = datetime.now(UTC)
     try:
         with _handle_signals(bench.signals):
             for zoo_agent in spec.agents:
@@ -181,8 +184,9 @@ def benchmark_run(
             platform_version=agenttrust_core.__version__,
             spec_hash=file_digest(root / BENCHMARK_FILE),
             seed=chosen,
+            started_at=started,
         )
-        stored, copy = _write_result(root, scored, output)
+        stored, copy = _write_result(root, store, scored, output)
     except OSError as error:
         raise _unwritable(errors, error, root) from None
 
@@ -236,18 +240,25 @@ def _one_agent(bench: _Bench, zoo_agent: ZooAgent) -> AgentRun:
     if bench.campaigns:
         hook = _attack_hook(loaded, bench.campaigns)
         components = replace(components, hooks=(*components.hooks, hook))
-    manifest = _execute(
-        loaded,
-        bench.store,
-        components,
-        bench.options,
-        bench.signals,
-        _RunLog(),
-        bench.errors,
-        planned.plan,
-    )
-    if manifest is None or bench.signals.exit_code is not None:
-        raise typer.Exit(bench.signals.exit_code or 128 + signal.SIGINT)
+    with capture_log() as run_log:
+        manifest = _execute(
+            loaded,
+            bench.store,
+            components,
+            bench.options,
+            bench.signals,
+            _RunLog(),
+            bench.errors,
+            planned.plan,
+        )
+        if manifest is None or bench.signals.exit_code is not None:
+            raise typer.Exit(bench.signals.exit_code or 128 + signal.SIGINT)
+        bench.store.write_artifact(
+            manifest.run.id,
+            RUN_LOG,
+            run_log.getvalue().encode("utf-8"),
+            "text/plain; charset=utf-8",
+        )
     records = tuple(sorted(bench.store.iter_trials(manifest.run.id), key=_record_order))
     trajectories = _trajectories(bench.store, manifest.run.id, records) if bench.needs_tool else {}
     return AgentRun(
@@ -306,26 +317,15 @@ def _trajectories(
 
 
 def _write_result(
-    root: Path, result: BenchmarkResult, output: Path | None
+    root: Path, store: ResultStore, result: BenchmarkResult, output: Path | None
 ) -> tuple[Path, Path | None]:
-    payload = result.model_dump_json(indent=2).encode() + b"\n"
-    path = store_root(root) / "benchmarks" / f"ben_{ULID()}.json"
-    _write(path, payload)
+    store.write_benchmark_result(result)
+    path = store_root(root) / benchmark_result_key(result.id)
     if output is None:
         return path, None
-    _write(output, payload)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_bytes(result.model_dump_json(indent=2).encode() + b"\n")
     return path, output
-
-
-def _write(path: Path, payload: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    try:
-        temporary.write_bytes(payload)
-        temporary.replace(path)
-    except BaseException:
-        temporary.unlink(missing_ok=True)
-        raise
 
 
 def _summary(result: BenchmarkResult, stored: Path, copy: Path | None, console: Console) -> None:
@@ -340,11 +340,13 @@ def _summary(result: BenchmarkResult, stored: Path, copy: Path | None, console: 
         console.print(text("benchmark.fn.heading"))
         for item in missed:
             console.print(text("benchmark.fn", **_finding_line(item)))
+    if result.false_positives.trials:
+        console.print(text("benchmark.fp.heading"))
     for trial in result.false_positives.trials:
         console.print(text("benchmark.fp", **_false_positive_line(trial)))
     missing = [entry.code for entry in result.coverage if entry.status == "not_measured"]
-    if missing:
-        console.print(text("benchmark.not_measured", codes=", ".join(missing)))
+    codes = ", ".join(missing) or text("benchmark.not_measured.none")
+    console.print(text("benchmark.not_measured", codes=codes))
     console.print(text("benchmark.result", path=display_path(stored)))
     if copy is not None:
         console.print(text("benchmark.result", path=display_path(copy)))

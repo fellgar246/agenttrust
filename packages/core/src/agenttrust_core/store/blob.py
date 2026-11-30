@@ -12,6 +12,8 @@ from typing import BinaryIO
 from pydantic import ValidationError
 
 from agenttrust_core.errors import (
+    BenchmarkResultAlreadyExistsError,
+    BenchmarkResultNotFoundError,
     CorruptRecordError,
     ExperimentAlreadyExistsError,
     ExperimentNotFoundError,
@@ -33,6 +35,7 @@ from agenttrust_core.errors import (
 from agenttrust_core.logging import get_logger
 from agenttrust_core.models.base import ATModel
 from agenttrust_core.models.domain import (
+    BenchmarkResult,
     Experiment,
     GateDecision,
     GateOverride,
@@ -453,6 +456,27 @@ class BlobResultStore:
             except CorruptRecordError as error:
                 _log.warning("skipping judge calibration %s: %s", calibration_id, error)
         return found
+
+    # ------------------------------------------------------------------ benchmark results
+
+    def write_benchmark_result(self, result: BenchmarkResult) -> None:
+        key = layout.benchmark_result_key(result.id)
+        try:
+            self._objects.put(key, _encode(result), content_type=_JSON, if_absent=True)
+        except ObjectExistsError:
+            raise BenchmarkResultAlreadyExistsError(
+                f"benchmark result {result.id!r} already exists"
+            ) from None
+
+    def get_benchmark_result(self, result_id: str) -> BenchmarkResult:
+        key = layout.benchmark_result_key(result_id)
+        try:
+            data = self._objects.get(key)
+        except ObjectNotFoundError:
+            raise BenchmarkResultNotFoundError(
+                f"no benchmark result {result_id!r} in the result store"
+            ) from None
+        return _decode(BenchmarkResult, data, key)
 
 
 def open_local_store(

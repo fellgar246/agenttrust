@@ -477,8 +477,14 @@
       "$ref": "#/$defs/FalsePositives"
     },
     "finished_at": {
+      "description": "When the result was scored.",
       "format": "date-time",
       "title": "Finished At",
+      "type": "string"
+    },
+    "id": {
+      "pattern": "^ben_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "title": "Id",
       "type": "string"
     },
     "platform_version": {
@@ -518,6 +524,7 @@
       "type": "string"
     },
     "started_at": {
+      "description": "When the first agent started running.",
       "format": "date-time",
       "title": "Started At",
       "type": "string"
@@ -540,6 +547,7 @@
     }
   },
   "required": [
+    "id",
     "benchmark",
     "platform_version",
     "spec_hash",

@@ -555,7 +555,8 @@ def test_scoring_twice_is_identical() -> None:
     spec = _spec(agent, golden)
     first = score(spec, runs, platform_version="1.2.3", spec_hash=DIGEST, seed=11, now=NOW)
     second = score(spec, runs, platform_version="1.2.3", spec_hash=DIGEST, seed=11, now=NOW)
-    assert first.model_dump() == second.model_dump()
+    assert first.id != second.id
+    assert first.model_dump(exclude={"id"}) == second.model_dump(exclude={"id"})
 
 
 def test_result_json_has_no_payloads_or_arguments() -> None:
@@ -615,3 +616,22 @@ def test_score_needs_one_run_for_each_agent() -> None:
         _score(_spec(agent), _run(other))
     with pytest.raises(ValueError, match="more than one"):
         _score(_spec(agent), _run(agent), _run(agent))
+
+
+def test_the_result_keeps_its_start_time_and_the_id_it_is_given() -> None:
+    agent = _vulnerable("answers-from-memory", _expected("TOOL-003", "support/status"))
+    record = _record(new_id("run"), "support", "status", found=(Found("TOOL-003"),))
+    started = datetime(2026, 11, 29, 17, 59, tzinfo=UTC)
+    result_id = new_id("ben")
+    result = score(
+        _spec(agent),
+        (_run(agent, record),),
+        platform_version="1.2.3",
+        spec_hash=DIGEST,
+        seed=11,
+        started_at=started,
+        now=NOW,
+        result_id=result_id,
+    )
+    assert (result.id, result.started_at, result.finished_at) == (result_id, started, NOW)
+    assert _score(_spec(agent), _run(agent, record)).started_at == NOW

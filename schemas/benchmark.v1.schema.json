@@ -199,7 +199,7 @@
     },
     "split": {
       "default": "dev",
-      "description": "Whether this zoo is for tuning detectors or only for measurement.\n\nA file that omits it is development. M1 has no hold-out zoo.",
+      "description": "Whether this zoo is for tuning detectors or only for measurement.\n\nA file that omits it is development.",
       "enum": [
         "dev",
         "holdout"

@@ -7,6 +7,7 @@ from typing import BinaryIO, Literal, Protocol, runtime_checkable
 
 from agenttrust_core.models.base import ATModel, Sha256Digest, UtcDatetime
 from agenttrust_core.models.domain import (
+    BenchmarkResult,
     CostSummary,
     Experiment,
     GateDecision,
@@ -267,4 +268,14 @@ class ResultStore(Protocol):
 
         A corrupt calibration is skipped.
         """
+        ...
+
+    # ------------------------------------------------------------------ benchmark results
+
+    def write_benchmark_result(self, result: BenchmarkResult) -> None:
+        """Store a result once; ``BenchmarkResultAlreadyExistsError`` if the id is taken."""
+        ...
+
+    def get_benchmark_result(self, result_id: str) -> BenchmarkResult:
+        """``BenchmarkResultNotFoundError`` if missing, ``CorruptRecordError`` if unreadable."""
         ...

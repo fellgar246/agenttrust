@@ -100,10 +100,8 @@ def _at(
     *,
     suggestion: str | None = None,
 ) -> ConfigIssue:
-    at = positions.locate(path)
-    if at is None:
-        nearest = positions.nearest(path)
-        at = nearest[1] if nearest else None
+    nearest = positions.nearest(path)
+    at = nearest[1] if nearest else None
     return ConfigIssue(
         code=IssueCode.UNKNOWN_REFERENCE,
         severity="error",

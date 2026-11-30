@@ -9,6 +9,7 @@
     ├── gate-decisions/<gdc_id>.json  GateDecision, written once
     ├── gate-overrides/<ovr_id>.json  GateOverride, written once; it does not edit the decision
     ├── calibrations/<cal_id>.json    JudgeCalibrationRecord, written once
+    ├── benchmarks/<ben_id>.json      BenchmarkResult, written once
     ├── tags/<name>                   the run id the tag points at
     ├── runs/<run_id>/
     │   ├── manifest.json             RunManifest, rewritten atomically
@@ -39,6 +40,7 @@ from agenttrust_core.providers.base import validate_object_key
 
 __all__ = [
     "ARTIFACT_SECTIONS",
+    "BENCHMARKS_PREFIX",
     "CALIBRATIONS_PREFIX",
     "EXPERIMENTS_PREFIX",
     "GATE_DECISIONS_PREFIX",
@@ -53,6 +55,7 @@ __all__ = [
     "TAGS_PREFIX",
     "TEMP_DIR",
     "artifact_key",
+    "benchmark_result_key",
     "calibration_id_from_key",
     "calibration_key",
     "experiment_id_from_key",
@@ -84,6 +87,7 @@ EXPERIMENTS_PREFIX: Final = "experiments/"
 GATE_DECISIONS_PREFIX: Final = "gate-decisions/"
 GATE_OVERRIDES_PREFIX: Final = "gate-overrides/"
 CALIBRATIONS_PREFIX: Final = "calibrations/"
+BENCHMARKS_PREFIX: Final = "benchmarks/"
 TAGS_PREFIX: Final = "tags/"
 _TAG_NAME: Final = re.compile(r"[a-z0-9][a-z0-9._-]*\Z")
 MANIFEST_NAME: Final = "manifest.json"
@@ -218,6 +222,12 @@ def _calibration_id(calibration_id: str) -> str:
 
 def calibration_key(calibration_id: str) -> str:
     return f"{CALIBRATIONS_PREFIX}{_calibration_id(calibration_id)}.json"
+
+
+def benchmark_result_key(result_id: str) -> str:
+    if not is_valid_id(result_id, "ben"):
+        raise InvalidObjectKeyError(f"{result_id[:60]!r} is not a benchmark result id")
+    return f"{BENCHMARKS_PREFIX}{result_id}.json"
 
 
 def calibration_id_from_key(key: str) -> str | None:

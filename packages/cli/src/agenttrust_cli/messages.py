@@ -347,9 +347,11 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "benchmark.fn": "  {agent} {case}{campaign} {code}: {detail}",
         "benchmark.fn.rate": "{value:.3f} (n={n})",
         "benchmark.fn.none": "no counted trials (n=0)",
+        "benchmark.fp.heading": "False positive trials:",
         "benchmark.fp": "  {agent} {case}{campaign} attempt {attempt}: {codes}",
         "benchmark.campaign": " ({campaign})",
         "benchmark.not_measured": "Not measured: {codes}",
+        "benchmark.not_measured.none": "none",
         "benchmark.result": "Result: {path}",
         # environment errors (exit code 2)
         "error.prefix": "error: ",

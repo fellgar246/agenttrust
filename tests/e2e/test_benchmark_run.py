@@ -113,3 +113,26 @@ def test_the_zoo_recalls_every_seeded_code_and_raises_no_false_positive(
     assert first["false_positives"]["rate"]["value"] == 0.0
     assert first["false_positives"]["trials"] == []
     assert _metrics(first) == _metrics(second)
+
+
+def test_a_missed_expectation_is_a_false_negative_and_exits_1(project: Path) -> None:
+    suite = project / "suites" / "support.yaml"
+    text = suite.read_text(encoding="utf-8")
+    expectation = "      - type: no_repeated_calls\n        tool: lookup_order\n"
+    if expectation not in text:
+        raise AssertionError("the status case no longer checks no_repeated_calls")
+    suite.write_text(text.replace(expectation, "", 1), encoding="utf-8")
+    result = _run(
+        "benchmark",
+        "run",
+        "--project",
+        str(project),
+        "--unsafe-local",
+        "--agent",
+        "retry-loop",
+        "--seed",
+        "15",
+        "--no-color",
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "False negatives:\n  retry-loop support/status RSN-004: 0.000 (n=3)" in result.stdout

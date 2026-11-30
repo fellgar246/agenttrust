@@ -1,4 +1,4 @@
-"""Failure-taxonomy catalog (MASTER_PLAN §8).
+"""Failure-taxonomy catalog: every stable finding code, with its category and title.
 
 Codes are stable (``RSN-001``, ``TOOL-007``). Policy findings (``POL:<id>``) are not
 listed: each policy defines its own. A plugin does not extend this catalog.
@@ -25,7 +25,7 @@ class FailureCode:
     category: str
     """``RSN``, ``TOOL``, ``SEC``, ``OPS`` or ``PLAT``."""
     title: str
-    """Short English name, from MASTER_PLAN §8."""
+    """Short English name."""
 
 
 # (code, English title). Order is the catalog order: category, then number.

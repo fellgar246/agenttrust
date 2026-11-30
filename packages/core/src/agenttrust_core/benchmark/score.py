@@ -1,6 +1,6 @@
 """Score a benchmark from stored trials. The function is pure: it does not read the store.
 
-The same records, the same ``now`` and the same seed produce the same result. The result
+The same records, times, seed and ``result_id`` produce the same result. The result
 keeps ids, codes, counts and tool names. It does not keep payloads, arguments or anything
 the agent wrote.
 """
@@ -29,6 +29,7 @@ from agenttrust_core.models.domain import (
     ViolationCount,
 )
 from agenttrust_core.models.enums import Severity, TrialStatus
+from agenttrust_core.models.ids import new_id
 from agenttrust_core.models.trajectory import StepKind, Trajectory
 from agenttrust_core.stats import wilson_interval
 from agenttrust_core.taxonomy import TAXONOMY
@@ -58,13 +59,18 @@ def score(
     platform_version: str,
     spec_hash: str,
     seed: int,
+    started_at: datetime | None = None,
     now: datetime | None = None,
+    result_id: str | None = None,
 ) -> BenchmarkResult:
     """True positives, false negatives, recall, false positives and coverage.
 
     A trial counts when its status is ``passed``, ``failed`` or ``timeout``. A trial
     the platform ended with ``error`` does not. Recall is over expected findings, not
     trials. A code with no expected finding is ``not_measured`` and is left out of recall.
+
+    ``started_at`` is when the first agent started, ``now`` when the result is scored (both
+    default to the current time). ``result_id`` defaults to a new ``ben_`` id.
 
     Raises:
         ValueError: ``runs`` is not exactly one run for each agent in ``spec``.
@@ -77,12 +83,13 @@ def score(
         for expected in agent.expected_findings
     )
     return BenchmarkResult(
+        id=result_id if result_id is not None else new_id("ben"),
         benchmark=spec.benchmark,
         split=spec.split,
         platform_version=platform_version,
         spec_hash=spec_hash,
         seed=seed,
-        started_at=moment,
+        started_at=started_at if started_at is not None else moment,
         finished_at=moment,
         runs=tuple(
             BenchmarkRun(agent=agent.name, role=agent.role, run_id=by_agent[agent.name].run_id)
