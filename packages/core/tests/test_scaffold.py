@@ -156,6 +156,8 @@ def test_init_in_an_empty_directory(tmp_path: Path) -> None:
     assert actions == {
         **dict.fromkeys(EXAMPLES, InitAction.CREATED),
         ".env.example": InitAction.CREATED,
+        "my_agent/__init__.py": InitAction.CREATED,
+        "my_agent/main.py": InitAction.CREATED,
         ".gitignore": InitAction.CREATED,
         ".pre-commit-config.yaml": InitAction.CREATED,
     }

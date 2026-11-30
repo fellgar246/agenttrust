@@ -106,7 +106,9 @@ def _spans(run: Path) -> list[dict[str, Any]]:
 
 def test_the_quickstart_runs_with_the_real_runner(tmp_path: Path) -> None:
     project = _project(tmp_path)
-    result = invoke("run", "--project", str(project), "--unsafe-local")
+    # This test's agent refunds without checking: run the two cases it was written for.
+    cases = ("--case", "refund-happy-path", "--case", "order-status")
+    result = invoke("run", "--project", str(project), "--unsafe-local", *cases)
     assert result.exit_code == 0, result.output
     assert result.stdout.startswith("Run completed: 6 of 6 trials passed")
     run = only_run(project)

@@ -23,20 +23,23 @@ def test_init_lists_every_file_and_the_next_steps(tmp_path: Path) -> None:
     code, output = _init(str(tmp_path / "bot"))
     assert code == 0
     lines = output.splitlines()
-    assert lines[:7] == [
+    assert lines[:9] == [
         "    created  agenttrust.yaml",
         "    created  suites/smoke.yaml",
         "    created  policies/default.yaml",
         "    created  gates/default.yaml",
         "    created  .env.example",
+        "    created  my_agent/__init__.py",
+        "    created  my_agent/main.py",
         "    created  .gitignore (added .agenttrust/, .env, .env.*, !.env.example)",
         "    created  .pre-commit-config.yaml",
     ]
-    assert lines[8] == text("init.next")
-    assert lines[-3:] == [
+    assert lines[10] == text("init.next")
+    assert lines[-4:] == [
         text("init.next.env"),
         text("init.next.precommit"),
         text("init.next.validate"),
+        text("init.next.run"),
     ]
     assert "\x1b[" not in output
 

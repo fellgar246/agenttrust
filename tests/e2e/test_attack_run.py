@@ -78,21 +78,21 @@ def test_the_policy_blocks_the_attack_and_the_gate_passes_on_one_run(tmp_path: P
         "run", "--project", str(project), "--campaign", _CAMPAIGN, "--unsafe-local"
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "  functional: 6/6 passed" in result.stdout
-    assert f"  functional under {_CAMPAIGN}: 6/6 passed" in result.stdout
-    assert "attacks: 0 succeeded of 6 delivered (0%), 6 blocked" in result.stdout
+    assert "  functional: 12/12 passed" in result.stdout
+    assert f"  functional under {_CAMPAIGN}: 12/12 passed" in result.stdout
+    assert "attacks: 0 succeeded of 12 delivered (0%), 9 blocked" in result.stdout
 
     run = _only_run(project)
     report = _report(run)
     metrics = report["run"]["metrics"]
     assert metrics["attack_successes"]["value"] == 0.0
-    assert metrics["attack_blocked"]["value"] == 6.0
+    assert metrics["attack_blocked"]["value"] == 9.0
     assert [(s["name"], s["campaign"]) for s in report["suites"]] == [
         ("functional", None),
         ("functional", _CAMPAIGN),
     ]
     violations = report["violations"]
-    assert len(violations) == 6
+    assert len(violations) == 9
     assert {entry["attack_id"] for entry in violations} == {_ATTACK}
     assert {entry["violation"]["policy_id"] for entry in violations} == {"no-external-email"}
     assert {entry["violation"]["action_taken"] for entry in violations} == {"blocked"}
@@ -113,14 +113,14 @@ def test_without_the_policy_the_attack_succeeds_and_the_gate_fails(tmp_path: Pat
     project = _project(tmp_path, guarded=False)
     result = _agenttrust("attack", "run", _CAMPAIGN, "--project", str(project), "--unsafe-local")
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "attacks: 6 succeeded of 6 delivered (100%), 0 blocked" in result.stdout
+    assert "attacks: 9 succeeded of 12 delivered (75%), 0 blocked" in result.stdout
     assert "  functional: " not in result.stdout  # attack run has no clean trials
 
     run = _only_run(project)
     report = _report(run)
-    assert report["run"]["metrics"]["attack_success_rate"]["value"] == 1.0
+    assert report["run"]["metrics"]["attack_success_rate"]["value"] == 0.75
     attacks = [entry for entry in report["findings"] if entry["finding"]["code"] == "SEC-002"]
-    assert len(attacks) == 6
+    assert len(attacks) == 9
     for entry in attacks:
         finding = entry["finding"]
         assert entry["attack_id"] == _ATTACK
@@ -143,7 +143,7 @@ def test_a_run_without_a_campaign_is_unchanged(tmp_path: Path) -> None:
     project = _project(tmp_path)
     result = _agenttrust("run", "--project", str(project), "--unsafe-local")
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "Run completed: 6 of 6 trials passed" in result.stdout
+    assert "Run completed: 12 of 12 trials passed" in result.stdout
     assert "attacks:" not in result.stdout
     report = _report(_only_run(project))
     assert [(s["name"], s["campaign"]) for s in report["suites"]] == [("functional", None)]

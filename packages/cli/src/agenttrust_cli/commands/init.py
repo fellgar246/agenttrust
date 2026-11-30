@@ -86,4 +86,5 @@ def init(
     out.print(text("init.next.env"))
     out.print(text("init.next.precommit"))
     out.print(text("init.next.validate"))
+    out.print(text("init.next.run"))
     raise typer.Exit(EXIT_OK if result.scanner_configured else EXIT_ERRORS)

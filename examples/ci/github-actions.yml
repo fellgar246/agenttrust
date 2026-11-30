@@ -2,6 +2,9 @@
 # The repository's own CI runs the same jobs on examples/quickstart.
 # A failing suite (exit 1 from `agenttrust run`) does not fail the job; the gate decides.
 # Exit 2 does: the run did not finish. GitLab CI is not part of this template.
+# The quickstart uses the standard sandbox profile, which runs each trial in the
+# AgentTrust runner image. The image is not published yet: the job builds it from
+# the AgentTrust workspace (a clone of the AgentTrust repository).
 name: Gate
 
 on:
@@ -26,6 +29,8 @@ jobs:
           python-version: "3.12"
           enable-cache: true
       - run: uv sync
+      - name: Build the runner image
+        run: uv run python -m agenttrust_sandbox.images build
       - name: Run the suites and the attack campaign
         run: |
           set +e

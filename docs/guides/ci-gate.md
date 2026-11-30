@@ -7,6 +7,11 @@ Copy [`examples/ci/github-actions.yml`](../../examples/ci/github-actions.yml) to
 `.github/workflows/gate.yml`. This repository runs the same jobs on
 `examples/quickstart`.
 
+- The quickstart uses the `standard` sandbox profile: each trial runs in the
+  AgentTrust runner image, on the Docker daemon of the GitHub runner. The image is
+  not published yet, so the job builds it first with
+  `uv run python -m agenttrust_sandbox.images build`, from the AgentTrust workspace.
+  Without it, `agenttrust run` exits 2.
 - `agenttrust run` exits 1 when cases fail and the run is stored. The workflow
   continues, and the gate decides. Exit 2 stops the job: the run did not finish.
 - The gate writes a Markdown summary. The job appends that file to the step

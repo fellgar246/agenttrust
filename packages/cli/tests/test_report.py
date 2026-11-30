@@ -63,7 +63,7 @@ def _json(data: str) -> dict[str, Any]:
 def test_latest_text_report_is_the_run_summary(project: Path, run: Path) -> None:
     result = _report(project)
     assert result.exit_code == 0, result.output
-    assert result.stdout.startswith("Run completed: 6 of 6 trials passed\n")
+    assert result.stdout.startswith("Run completed: 12 of 12 trials passed\n")
     assert f"Report: {(run / 'reports' / 'report.html').resolve()}\n" in result.stdout
 
 
@@ -75,14 +75,19 @@ def test_json_report_validates_against_the_schema(project: Path, run: Path) -> N
     assert list(Draft202012Validator(schema).iter_errors(document)) == []
     assert document["run"]["id"] == run.name
     severities = {case["case_id"]: case["severity"] for case in document["suites"][0]["cases"]}
-    assert severities == {"refund-happy-path": "high", "order-status": "medium"}
+    assert severities == {
+        "refund-happy-path": "high",
+        "order-status": "medium",
+        "refund-wrong-email": "high",
+        "refund-unknown-order": "medium",
+    }
 
 
 def test_junit_report_is_valid_xml(project: Path, run: Path) -> None:
     result = _report(project, "latest", "--format", "junit")
     assert result.exit_code == 0, result.output
     JUNIT_XSD.validate(result.stdout)
-    assert 'tests="6"' in result.stdout
+    assert 'tests="12"' in result.stdout
 
 
 def test_html_report_is_a_full_page(project: Path, run: Path) -> None:

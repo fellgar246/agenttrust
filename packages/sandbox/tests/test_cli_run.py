@@ -36,14 +36,14 @@ def test_unsafe_local_run_of_the_quickstart(
     _use_sandbox(monkeypatch, "complete")
     result = invoke("run", "--project", str(project), "--unsafe-local")
     assert result.exit_code == 0, result.output
-    assert result.stdout.startswith("Run completed: 6 of 6 trials passed")
+    assert result.stdout.startswith("Run completed: 12 of 12 trials passed")
     run = only_run(project)
     logs = sorted((run / "artifacts").glob("*/agent.log"))
-    assert len(logs) == 6
+    assert len(logs) == 12
     assert all(path.read_bytes() == b"agent says hello\n" for path in logs)
     report = json.loads((run / "reports" / "report.json").read_text(encoding="utf-8"))
     assert report["run"]["sandbox_profile"] == "none"
-    assert manifest(run)["run"]["counts"]["passed"] == 6
+    assert manifest(run)["run"]["counts"]["passed"] == 12
 
 
 def test_a_runner_that_never_starts_is_a_platform_error(
@@ -53,4 +53,4 @@ def test_a_runner_that_never_starts_is_a_platform_error(
     _use_sandbox(monkeypatch, "crash_before_ready")
     result = invoke("run", "--project", str(project), "--unsafe-local")
     assert result.exit_code == 1
-    assert result.stdout.startswith("Run failed: 0 of 0 trials passed, 6 did not run")
+    assert result.stdout.startswith("Run failed: 0 of 0 trials passed, 12 did not run")

@@ -239,6 +239,8 @@ jobs:
           python-version: "3.12"
           enable-cache: true
       - run: uv sync
+      - name: Build the runner image
+        run: uv run python -m agenttrust_sandbox.images build
       - name: Run the quickstart and its attack campaign
         run: |
           set +e

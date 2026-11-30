@@ -29,7 +29,7 @@ REPO = Path(__file__).resolve().parents[3]
 QUICKSTART = REPO / "examples" / "quickstart"
 GOOD = ScriptedAgent(tool_calls=(ToolCall("lookup_order", {"order_id": "1001"}),))
 """Meets every expectation the fake evaluator checks in the quickstart suite."""
-QUICKSTART_TRIALS = 6  # 2 cases, 3 attempts each
+QUICKSTART_TRIALS = 12  # 4 cases, 3 attempts each
 
 runner = CliRunner()
 

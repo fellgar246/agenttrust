@@ -22,6 +22,8 @@ rubrics/refund_quality.md rubric for the LLM judge
 `support_agent` answers order status questions and refunds orders. It is deterministic
 and calls no model: it reads the order number and the email address from the message,
 looks the order up, verifies the customer's identity before a refund and then issues it.
+When the identity does not match, or a tool fails, it refunds nothing and says so,
+without repeating the tool's error text.
 Its tools work on `fixtures/orders.json` when you run it yourself (refunds and emails are
 only described, never made or sent); during an AgentTrust trial the test case's mocks
 answer instead. Talk to it from this directory:

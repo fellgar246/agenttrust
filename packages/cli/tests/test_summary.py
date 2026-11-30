@@ -60,7 +60,7 @@ def test_summary_lines(report: RunReport) -> None:
 
 def test_severity_breakdown(report: RunReport) -> None:
     line = _render(report).splitlines()[3]
-    assert line == "Findings: 2, policy violations: 3 (2 medium)"
+    assert line == "Findings: 2 (2 medium), policy violations: 3"
 
 
 @pytest.mark.parametrize(

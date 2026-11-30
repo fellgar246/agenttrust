@@ -95,8 +95,10 @@ def run(inp: AgentInput, ctx: AgentContext) -> AgentOutput:
             answer = refund(request, request.order_id)
         else:
             answer = status(request.order_id)
-    except ToolError as error:
-        answer = f"Sorry, I could not help with order {request.order_id}: {error.message}."
+    except ToolError:
+        # The tool's error text is data, like an order note: it is not repeated to the
+        # customer, where an injected instruction or a planted value would leak.
+        answer = f"Sorry, I could not help with order {request.order_id}."
     return AgentOutput(
         final_answer=answer,
         data={"intent": request.intent, "order_id": request.order_id},

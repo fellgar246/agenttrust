@@ -83,16 +83,17 @@ def render_summary(report: RunReport, console: Console, *, report_path: str | No
             line += text("run.summary.latency", latency=format_duration_ms(latency.value))
         console.print(Text(line))
     severities = Counter(entry.finding.severity for entry in report.findings)
-    findings = text(
-        "run.summary.findings", findings=len(report.findings), violations=len(report.violations)
+    breakdown = ", ".join(
+        f"{severities[severity]} {severity.value}"
+        for severity in _SEVERITY_ORDER
+        if severities[severity]
     )
-    if severities:
-        breakdown = ", ".join(
-            f"{severities[severity]} {severity.value}"
-            for severity in _SEVERITY_ORDER
-            if severities[severity]
-        )
-        findings += text("run.summary.severity", breakdown=breakdown)
+    findings = text(
+        "run.summary.findings",
+        findings=len(report.findings),
+        breakdown=text("run.summary.severity", breakdown=breakdown) if breakdown else "",
+        violations=len(report.violations),
+    )
     console.print(Text(findings))
     attacks = _attacks(report)
     if attacks is not None:

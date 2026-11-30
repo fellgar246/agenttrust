@@ -70,6 +70,15 @@ def test_ci_token_is_read_only() -> None:
             assert permissions == {"contents": "read"}, name
 
 
+def test_the_gate_job_builds_the_runner_image_before_the_run() -> None:
+    for path in _ACTION_FILES:
+        steps = _load_yaml(path)["jobs"]["gate"]["steps"]
+        commands = [step.get("run", "") for step in steps]
+        build = next(i for i, text in enumerate(commands) if "sandbox.images build" in text)
+        run = next(i for i, text in enumerate(commands) if "agenttrust run " in text)
+        assert build < run, path
+
+
 def test_the_gate_comment_uses_the_summary_and_no_secrets() -> None:
     script = "actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3"
     for path in _ACTION_FILES:

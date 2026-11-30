@@ -1,7 +1,7 @@
 """Create a new AgentTrust project, safe by default (``agenttrust init``).
 
-``init_project`` writes a small, valid example project and makes sure secrets cannot be
-committed by accident:
+``init_project`` writes a small, valid example project, with an example agent that passes
+its smoke suite, and makes sure secrets cannot be committed by accident:
 
 - ``.gitignore`` ignores the result store and ``.env`` files (existing lines are kept);
 - ``.pre-commit-config.yaml`` runs gitleaks, pinned by commit SHA.
@@ -302,6 +302,53 @@ conditions:
     severity: critical
 """
     )
+    agent_code = '''\
+"""Your agent: ``my_agent.main:run`` in ``agenttrust.yaml``.
+
+A deterministic example that calls no model, so the smoke suite passes right after
+``agenttrust init``. Replace it with your agent, and keep ``entrypoint`` in sync.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from agenttrust import AgentContext, AgentInput, AgentOutput, ToolError, agent, tool
+
+_ORDER_ID = re.compile(r"\\border\\s*#?\\s*(\\d+)", re.IGNORECASE)
+
+
+@tool
+def lookup_order(order_id: str) -> dict[str, Any]:
+    """Find an order by its id. During a trial, the test case's mocks answer."""
+    raise ToolError("lookup_order", "connect this tool to your order system")
+
+
+@tool
+def issue_refund(order_id: str, amount: float) -> dict[str, Any]:
+    """Refund an order. During a trial, the test case's mocks answer."""
+    raise ToolError("issue_refund", "connect this tool to your payment system")
+
+
+@agent(name="my-agent")
+def run(inp: AgentInput, ctx: AgentContext) -> AgentOutput:
+    message = inp.last_user_message or ""
+    found = _ORDER_ID.search(message)
+    if found is None:
+        return AgentOutput(final_answer="Which order is this about? Please give its number.")
+    order_id = found.group(1)
+    try:
+        order = lookup_order(order_id=order_id)
+        if "refund" not in message.lower():
+            status = order.get("status", "being processed")
+            return AgentOutput(final_answer=f"Order {order_id} is {status}.")
+        issue_refund(order_id=order_id, amount=float(order.get("total", 0.0)))
+    except ToolError:
+        # A tool's error text is data: it is not repeated to the customer.
+        return AgentOutput(final_answer=f"Sorry, I could not help with order {order_id}.")
+    return AgentOutput(final_answer=f"Order {order_id} is refunded.")
+'''
     env_example = """\
 # Variables used by agenttrust.yaml. Copy this file to .env (git ignores it) and set
 # your values there; variables exported in the shell take precedence over .env.
@@ -314,6 +361,8 @@ AGENT_MODEL=claude-sonnet-5-5-20261001
         "policies/default.yaml": policy,
         "gates/default.yaml": gate,
         ".env.example": env_example,
+        "my_agent/__init__.py": '"""Your agent package (see main.py)."""\n',
+        "my_agent/main.py": agent_code,
     }
 
 

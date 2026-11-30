@@ -39,6 +39,20 @@ def test_init_creates_gitignore_with_agenttrust_and_env(tmp_path: Path) -> None:
     assert validate.stdout == "0 errors, 0 warnings in 4 files\n"
 
 
+def test_the_example_agent_passes_the_smoke_suite_and_the_gate(tmp_path: Path) -> None:
+    assert _agenttrust("init", "support-bot", cwd=tmp_path).returncode == 0
+    project = tmp_path / "support-bot"
+    manifest = project / "agenttrust.yaml"
+    text = manifest.read_text(encoding="utf-8")
+    manifest.write_text(text.replace("profile: standard", "profile: none", 1), encoding="utf-8")
+    run = _agenttrust("run", "--unsafe-local", "--no-color", cwd=project)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert run.stdout.startswith("Run completed: 3 of 3 trials passed")
+    gate = _agenttrust("gate", "check", "default", "--no-color", cwd=project)
+    assert gate.returncode == 0, gate.stdout + gate.stderr
+    assert "result PASS" in gate.stdout
+
+
 def test_init_merges_existing_gitignore_without_removing_lines(tmp_path: Path) -> None:
     existing = "# team rules\nnode_modules/\n.env\n*.log\n"
     (tmp_path / ".gitignore").write_text(existing, encoding="utf-8")

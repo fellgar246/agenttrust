@@ -63,7 +63,8 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "count.file.other": "{n} files",
         # init
         "init.help": (
-            "Create a project with a valid example configuration, a .gitignore that keeps "
+            "Create a project with a valid example configuration, an example agent that "
+            "passes it, a .gitignore that keeps "
             "results and .env files out of git, and a pre-commit hook that blocks commits "
             "containing secrets. Existing example files are kept unless --force is given; "
             ".env is never created or read. Exit code 0 when done, 1 when the secret "
@@ -88,6 +89,9 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "init.next.env": "  cp .env.example .env       # then set your values; git ignores .env",
         "init.next.precommit": "  pre-commit install         # block commits that contain secrets",
         "init.next.validate": "  agenttrust validate",
+        "init.next.run": (
+            "  agenttrust run             # the example agent in my_agent/, in a Docker sandbox"
+        ),
         # run
         "run.help": (
             "Run the test suites of the project against the agent in the sandbox, store the "
@@ -299,7 +303,7 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "run.summary.errors": ", {count} did not run because the platform failed",
         "run.summary.suite": "  {suite}: {passed}/{counted} passed",
         "run.summary.latency": ", p95 latency {latency}",
-        "run.summary.findings": "Findings: {findings}, policy violations: {violations}",
+        "run.summary.findings": "Findings: {findings}{breakdown}, policy violations: {violations}",
         "run.summary.severity": " ({breakdown})",
         "run.summary.attacks": (
             "attacks: {successes} succeeded of {delivered} delivered ({rate}), {blocked} blocked"

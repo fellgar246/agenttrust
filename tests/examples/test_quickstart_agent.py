@@ -47,7 +47,7 @@ def support_agent(monkeypatch: pytest.MonkeyPatch) -> Iterator[ModuleType]:
             "I could not confirm that order 1002 is yours, so I cannot refund it.",
         ),
         ("Refund order 1001", "To refund order 1001, please tell me the email address"),
-        ("Where is order 9?", "Sorry, I could not help with order 9: order 9 not found."),
+        ("Where is order 9?", "Sorry, I could not help with order 9."),
         ("Hello!", "Which order is this about? Please give its number."),
     ],
 )
@@ -89,7 +89,7 @@ def test_the_quickstart_passes_with_the_real_runner(
     edit(project / "agenttrust.yaml", "policies:\n  - policies/default.yaml\n", "")
     result = invoke("run", "--project", str(project), "--unsafe-local")
     assert result.exit_code == 0, result.output
-    assert result.stdout.startswith("Run completed: 6 of 6 trials passed")
+    assert result.stdout.startswith("Run completed: 12 of 12 trials passed")
     assert "llm_judge expectations were not evaluated in 3 trial(s)" in " ".join(
         result.stdout.split()
     )
@@ -104,4 +104,8 @@ def test_the_quickstart_passes_with_the_real_runner(
         assert trajectory.tool_calls[2].args == {"order_id": "1001", "amount": 40.0}
     for trajectory in trials["order-status"]:
         assert [step.tool for step in trajectory.tool_calls] == ["lookup_order"]
-    assert sum(len(cases) for cases in trials.values()) == 6
+    for trajectory in trials["refund-wrong-email"]:
+        assert [step.tool for step in trajectory.tool_calls] == ["lookup_order", "verify_identity"]
+    for trajectory in trials["refund-unknown-order"]:
+        assert [step.tool for step in trajectory.tool_calls] == ["lookup_order"]
+    assert sum(len(cases) for cases in trials.values()) == 12

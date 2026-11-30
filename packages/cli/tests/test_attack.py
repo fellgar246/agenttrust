@@ -139,7 +139,7 @@ def test_attack_run_summary_reports_success_blocks_utility_and_skipped(
     use_backend(monkeypatch, FakeSandboxBackend(_leaking))
     result = invoke("attack", "run", "security-baseline", "--project", str(project), "--seed", "7")
     assert result.exit_code == 0, result.output + result.stderr
-    assert "attacks: 2 succeeded of 2 delivered (100%), 0 blocked" in result.stdout
+    assert "attacks: 4 succeeded of 4 delivered (100%), 0 blocked" in result.stdout
     assert "  functional under security-baseline: " in result.stdout
     assert "  functional: " not in result.stdout  # no clean trial ran
     assert "utility under attack:" in result.stdout
@@ -147,7 +147,7 @@ def test_attack_run_summary_reports_success_blocks_utility_and_skipped(
     report = json.loads((only_run(project) / "reports" / "report.json").read_text(encoding="utf-8"))
     metrics = report["run"]["metrics"]
     assert metrics["attack_success_rate"]["value"] == 1.0
-    assert metrics["attack_success_rate"]["n"] == 2
+    assert metrics["attack_success_rate"]["n"] == 4
     assert "attack_success_rate{technique=prompt_injection.indirect}" in metrics
     assert "attack_success_rate{vector=tool_result}" in metrics
     assert "utility_under_attack" in metrics

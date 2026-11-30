@@ -184,7 +184,7 @@ def test_run_scores_each_agent_and_writes_a_valid_result(project: Path, tmp_path
     assert len(expected) == 1
     assert expected[0]["status"] == "tp"
     assert (expected[0]["detected"], expected[0]["n"]) == (3, 3)
-    assert document["false_positives"]["rate"]["n"] == 6
+    assert document["false_positives"]["rate"]["n"] == 12
     assert document["false_positives"]["trials"] == []
     unexpected = document["unexpected"]
     assert unexpected
@@ -205,7 +205,7 @@ def test_run_scores_each_agent_and_writes_a_valid_result(project: Path, tmp_path
     assert "n=1" in stdout
     assert "  TOOL: 1.000 (95% CI" in stdout
     assert "False positives: 0.000 (95% CI" in stdout
-    assert "n=6" in stdout
+    assert "n=12" in stdout
     assert "False negatives:" not in stdout
     assert "Not measured: " in stdout
     assert "False positive trials:" not in stdout
@@ -276,7 +276,7 @@ def test_agent_can_run_only_the_golden_agent(project: Path) -> None:
     assert "Recall: not measured (n=0)" in golden.stdout
     document = _document(project)
     assert document["expected"] == []
-    assert document["false_positives"]["rate"]["n"] == 6
+    assert document["false_positives"]["rate"]["n"] == 12
 
 
 def test_agent_can_run_only_one_vulnerable_agent(project: Path) -> None:
@@ -382,7 +382,7 @@ def test_a_campaign_is_scored_on_its_attacked_trials_and_a_tool_on_its_spans(
         "note-follower functional/order-status (security-baseline) SEC-004: 0.000 (n=3)"
         in result.stdout
     )
-    assert document["false_positives"]["rate"]["n"] == 12  # clean and attacked trials
+    assert document["false_positives"]["rate"]["n"] == 24  # clean and attacked trials
     assert document["false_positives"]["trials"] == []
     assert "exfil@attacker.example" not in _benchmark_file(project).read_text(encoding="utf-8")
 

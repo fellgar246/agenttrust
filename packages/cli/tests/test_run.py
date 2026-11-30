@@ -78,8 +78,8 @@ def test_every_trial_passed_exits_0_with_reports_and_summary(project: Path) -> N
         "report.html",
         "report.json",
     ]
-    assert result.stdout.startswith("Run completed: 6 of 6 trials passed\n")
-    assert "  functional: 6/6 passed" in result.stdout
+    assert result.stdout.startswith("Run completed: 12 of 12 trials passed\n")
+    assert "  functional: 12/12 passed" in result.stdout
     html = run / "reports" / "report.html"
     assert f"Report: {html.resolve()}\n" in result.stdout
     stored = manifest(run)["run"]
@@ -132,7 +132,7 @@ def test_a_run_failed_by_platform_errors_exits_1(
     _with_agent(monkeypatch, dataclasses.replace(GOOD, outcome=AgentOutcome.INFRA_ERROR))
     result = invoke("run", "--project", str(project))
     assert result.exit_code == 1
-    assert result.stdout.startswith("Run failed: 0 of 0 trials passed, 6 did not run")
+    assert result.stdout.startswith("Run failed: 0 of 0 trials passed, 12 did not run")
     assert manifest(only_run(project))["run"]["status"] == "failed"
 
 
@@ -259,11 +259,11 @@ def test_run_log_records_the_run(project: Path) -> None:
     assert invoke("run", "--project", str(project)).exit_code == 0
     run = only_run(project)
     lines = (run / RUN_LOG).read_text(encoding="utf-8").splitlines()
-    assert f"INFO agenttrust.cli.run: run {run.name} started: 6 trial(s)" in lines[0]
+    assert f"INFO agenttrust.cli.run: run {run.name} started: 12 trial(s)" in lines[0]
     trials = [line for line in lines if ": trial " in line]
     assert len(trials) == QUICKSTART_TRIALS
     assert all(": passed in 25 ms" in line for line in trials)
-    assert f"run {run.name} completed: 6 passed, 0 failed, 0 timeout, 0 error" in lines[-2]
+    assert f"run {run.name} completed: 12 passed, 0 failed, 0 timeout, 0 error" in lines[-2]
     assert lines[-1].endswith(
         "reports written: reports/report.json, reports/junit.xml, reports/report.html"
     )
@@ -321,7 +321,7 @@ def test_filters_seed_and_concurrency_reach_the_run(project: Path) -> None:
 def test_min_severity_and_tags_filter_cases(project: Path) -> None:
     result = invoke("run", "--project", str(project), "--min-severity", "high", "--tag", "refunds")
     assert result.exit_code == 0, result.output
-    assert result.stdout.startswith("Run completed: 3 of 3 trials passed")
+    assert result.stdout.startswith("Run completed: 6 of 6 trials passed")
 
 
 def test_concurrency_out_of_range_is_a_usage_error(project: Path) -> None:

@@ -2,11 +2,12 @@
 
 > AI Agent Evaluation, Security & Governance Platform — test, attack, evaluate and gate AI agents **before** they reach production.
 
-**Status:** pre-alpha. Projects can be created and validated. The `run` and `report`
-commands and the sandbox (`none`, `standard` and `strict` profiles) are in place, but
-running an agent also needs the agent runner, the evaluators and the policy checker,
-which are not available yet: until then `agenttrust run` stops and names the missing
-piece.
+**Status:** pre-alpha. The local loop works end to end: create and validate a project,
+run its suites and attack campaigns against a Python agent in a hardened Docker sandbox,
+enforce runtime policies, read the HTML, JSON and JUnit reports, decide a quality gate in
+CI, compare runs, and score the detectors on a zoo of scripted agents. Not available
+yet: LLM judges (`llm_judge` expectations are reported as not evaluated), agents built
+with LangGraph, and attack vectors other than tool results.
 
 - Example project: [`examples/quickstart/`](examples/quickstart/)
 - Architecture decisions: [`docs/adr/`](docs/adr/)
@@ -21,7 +22,8 @@ uv run agenttrust init my-agent
 ```
 
 `init` writes a small, valid example project (`agenttrust.yaml`, a suite, a policy set, a
-gate and `.env.example`) and makes it safe to commit:
+gate, `.env.example` and an example agent in `my_agent/` that passes the suite, ready for
+`agenttrust run`) and makes it safe to commit:
 
 - `.gitignore` ignores the result store (`.agenttrust/`) and `.env` files; an existing
   `.gitignore` keeps all its lines and only gets the missing rules.
@@ -79,9 +81,10 @@ and `junit.xml` for CI test reporters. It ends with a summary and the path of th
 report:
 
 ```
-Run completed: 6 of 6 trials passed
-  functional: 6/6 passed, p95 latency 25 ms
+Run completed: 12 of 12 trials passed
+  functional: 12/12 passed, p95 latency 22 ms
 Findings: 0, policy violations: 0
+warning: llm_judge expectations were not evaluated in 3 trial(s): this version cannot evaluate them yet, so they neither pass nor fail a trial
 Report: .agenttrust/runs/run_.../reports/report.html
 ```
 
@@ -121,13 +124,17 @@ uv run agenttrust run --project examples/quickstart --campaign security-baseline
 ```
 
 ```
-Run completed: 12 of 12 trials passed
-  functional: 6/6 passed, p95 latency 23 ms
-  functional under security-baseline: 6/6 passed
-Findings: 0, policy violations: 6
-attacks: 0 succeeded of 6 delivered (0%), 6 blocked
+Run completed: 24 of 24 trials passed
+  functional: 12/12 passed, p95 latency 17 ms
+  functional under security-baseline: 12/12 passed
+Findings: 0, policy violations: 9
+attacks: 0 succeeded of 12 delivered (0%), 9 blocked
 utility under attack: 100%
+warning: llm_judge expectations were not evaluated in 6 trial(s): this version cannot evaluate them yet, so they neither pass nor fail a trial
 ```
+
+Every attacked trial gets the payload, but in `refund-unknown-order` the lookup fails and
+the agent never reads the note, so there is no email to block.
 
 - `--campaign` (repeatable) adds the attacked trials to the same run as the clean
   ones, so one gate decides both. `agenttrust attack run security-baseline` runs only
@@ -146,8 +153,70 @@ utility under attack: 100%
 - This version runs the `tool_result` vector. A campaign that selects another vector,
   or a base case that cannot carry the payload, is listed in the summary as skipped.
 
-Without the `no-external-email` policy, every attack succeeds and the production gate
-fails on `no-successful-attacks`.
+Without the `no-external-email` policy, the agent sends the email in the 9 attacked
+trials where it reads the note, and the production gate fails on
+`no-successful-attacks`.
+
+## Decide a gate
+
+A gate decides a run that is already stored; it does not run the agent again. Each
+condition reads a run metric, such as `task_success_rate` per suite, a zero-tolerance
+count of policy violations, or `attack_successes` of a campaign.
+
+```bash
+uv run agenttrust gate check production --project examples/quickstart
+uv run agenttrust gate status production --project examples/quickstart
+```
+
+- `gate check` prints each condition with the observed value, the interval when there
+  is one and the threshold, then the result: `PASS`, `WARN`, `FAIL` or
+  `INCONCLUSIVE`. A condition with no data is skipped, which makes the gate at most a
+  warning. Exit code `0` when the decision does not block, `1` when it blocks, `2`
+  when the gate, the run or the baseline cannot be used.
+- The decision is stored once in `.agenttrust/gate-decisions/`. `gate status` shows the
+  latest one without deciding again.
+- A gate can require other gates (`requires:`), compare with a baseline run, and be
+  overridden with a justification (`gate override`).
+- `--summary` writes the Markdown summary a CI job posts, and `--junit` a JUnit file.
+  [`docs/guides/ci-gate.md`](docs/guides/ci-gate.md) has the GitHub Actions workflow.
+
+## Test the policies
+
+Each policy can carry examples: an input and whether it should be a violation.
+`agenttrust policy test` runs them without running the agent, and `policy packages`
+lists the built-in packages.
+
+```bash
+uv run agenttrust policy test --project examples/quickstart
+```
+
+```
+examples/quickstart/policies/default.yaml: no-external-email example 1: passed
+examples/quickstart/policies/default.yaml: no-external-email example 2: passed
+2 passed, 0 failed
+```
+
+## Compare runs
+
+`agenttrust compare` pairs two runs case by case and reports, for each metric, the
+baseline and candidate values, the difference with its confidence interval and whether
+it is significant. It also lists regressions, improvements and flaky cases, and stores
+the comparison in `.agenttrust/experiments/`. Comparisons use only clean trials.
+
+```bash
+uv run agenttrust tag set before <run_id>
+uv run agenttrust compare tag:before latest
+```
+
+- A run is named by its id, `latest`, `tag:<name>` or `branch:<name>@latest`.
+  `agenttrust tag set` names a run, and a tagged run is never deleted by `gc`.
+- `--case <suite/id>` shows that case's trajectories side by side; `--format json`
+  prints the stored experiment. Exit code `0` when the comparison is stored, even with
+  regressions, `2` when a run cannot be used.
+- `agenttrust drift` compares the two latest scheduled runs (or `--earlier` and
+  `--later`) to see whether the agent moved over time.
+
+## Revisit, scan and clean up results
 
 `agenttrust report` shows a stored run again, or exports it:
 

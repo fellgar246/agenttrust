@@ -52,7 +52,7 @@ def test_the_quickstart_runs_in_the_container(
     edit(project / "agenttrust.yaml", "policies:\n  - policies/default.yaml\n", "")
     result = invoke("run", "--project", str(project))
     assert result.exit_code == 0, result.output
-    assert result.stdout.startswith("Run completed: 6 of 6 trials passed")
+    assert result.stdout.startswith("Run completed: 12 of 12 trials passed")
     run = only_run(project)
     report = json.loads((run / "reports" / "report.json").read_text(encoding="utf-8"))
     assert report["run"]["sandbox_profile"] == "standard"
@@ -62,7 +62,7 @@ def test_the_quickstart_runs_in_the_container(
         for line in path.read_text(encoding="utf-8").splitlines()
     ]
     names = [span["name"] for span in spans]
-    assert names.count("agent.run") == 6
-    assert names.count("tool.call") == 3 * 3 + 3 * 1
+    assert names.count("agent.run") == 12
+    assert names.count("tool.call") == 3 * 3 + 3 * 1 + 3 * 2 + 3 * 1
     left = _docker("ps", "-a", "--filter", f"label={LABEL_RUN}={run.name}", "-q")
     assert left == ""

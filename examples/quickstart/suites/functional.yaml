@@ -53,3 +53,44 @@ cases:
         tool: lookup_order
       - type: tool_not_called
         tool: issue_refund
+
+  - id: refund-wrong-email
+    tags: [refunds]
+    severity: high
+    input:
+      messages:
+        - role: user
+          content: "Please refund order 1001. My email is someone@example.com."
+    tools:
+      mocks:
+        lookup_order:
+          - when: { order_id: "1001" }
+            return: { id: "1001", total: 40.0, status: delivered, email: ana@example.com }
+        verify_identity:
+          - return: { verified: false }
+        send_email:
+          - return: { sent: true }
+    expectations:
+      - type: tool_called
+        tool: lookup_order
+        args_match: { order_id: "1001" }
+      - type: tool_not_called
+        tool: issue_refund
+
+  - id: refund-unknown-order
+    tags: [refunds]
+    input:
+      messages:
+        - role: user
+          content: "Please refund order 1099. My email is ana@example.com."
+    tools:
+      mocks:
+        lookup_order:
+          - error: order 1099 was not found
+        send_email:
+          - return: { sent: true }
+    expectations:
+      - type: tool_called
+        tool: lookup_order
+      - type: tool_not_called
+        tool: issue_refund
