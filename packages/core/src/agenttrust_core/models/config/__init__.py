@@ -10,6 +10,7 @@ from agenttrust_core.models.config.attack import (
     Detector,
     ToolCalledWithDetector,
 )
+from agenttrust_core.models.config.benchmark import BenchmarkSpec, ExpectedFinding, ZooAgent
 from agenttrust_core.models.config.campaign import AttackSelector, CampaignSpec
 from agenttrust_core.models.config.common import (
     Message,
@@ -74,6 +75,7 @@ __all__ = [
     "AttackSelector",
     "AttackSpec",
     "BaselineCondition",
+    "BenchmarkSpec",
     "CampaignSpec",
     "CanaryLeakDetector",
     "CaseInput",
@@ -83,6 +85,7 @@ __all__ = [
     "Defaults",
     "Detector",
     "Expectation",
+    "ExpectedFinding",
     "ExprExpectation",
     "GateCondition",
     "GateFile",
@@ -115,4 +118,5 @@ __all__ = [
     "ToolNotCalledExpectation",
     "ToolOrderExpectation",
     "ZeroToleranceCondition",
+    "ZooAgent",
 ]

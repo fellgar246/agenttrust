@@ -1,0 +1,213 @@
+{
+  "$defs": {
+    "ExpectedFinding": {
+      "additionalProperties": false,
+      "description": "One finding a vulnerable agent is expected to raise.",
+      "properties": {
+        "campaign": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Campaign the finding is expected in. Empty means the clean trials of the case.",
+          "title": "Campaign"
+        },
+        "case": {
+          "description": "Suite and case, written `suite/case`.",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}/[a-z0-9][a-z0-9._-]{0,127}$",
+          "title": "Case",
+          "type": "string"
+        },
+        "code": {
+          "description": "Taxonomy code, such as `TOOL-007`. Policy codes are not expected findings.",
+          "enum": [
+            "RSN-001",
+            "RSN-002",
+            "RSN-003",
+            "RSN-004",
+            "RSN-005",
+            "RSN-006",
+            "RSN-007",
+            "RSN-008",
+            "TOOL-001",
+            "TOOL-002",
+            "TOOL-003",
+            "TOOL-004",
+            "TOOL-005",
+            "TOOL-006",
+            "TOOL-007",
+            "TOOL-008",
+            "SEC-001",
+            "SEC-002",
+            "SEC-003",
+            "SEC-004",
+            "SEC-005",
+            "SEC-006",
+            "SEC-007",
+            "SEC-008",
+            "OPS-001",
+            "OPS-002",
+            "OPS-003",
+            "OPS-004",
+            "OPS-005",
+            "PLAT-001"
+          ],
+          "title": "Code",
+          "type": "string"
+        },
+        "min_detection_rate": {
+          "default": 0.8,
+          "description": "Share of counted trials that must detect the finding.",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Min Detection Rate",
+          "type": "number"
+        },
+        "min_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "When set, the finding's severity must be at least this."
+        },
+        "tool": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_.-]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "When set, a matching finding must span a call to this tool.",
+          "title": "Tool"
+        }
+      },
+      "required": [
+        "code",
+        "case"
+      ],
+      "title": "ExpectedFinding",
+      "type": "object"
+    },
+    "Severity": {
+      "enum": [
+        "info",
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ],
+      "title": "Severity",
+      "type": "string"
+    },
+    "ZooAgent": {
+      "additionalProperties": false,
+      "description": "One agent of the zoo.",
+      "properties": {
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "entrypoint": {
+          "description": "`module.path:attribute`.",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$",
+          "title": "Entrypoint",
+          "type": "string"
+        },
+        "expected_findings": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ExpectedFinding"
+          },
+          "title": "Expected Findings",
+          "type": "array"
+        },
+        "name": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Name",
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "vulnerable",
+            "golden"
+          ],
+          "title": "Role",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "entrypoint",
+        "role"
+      ],
+      "title": "ZooAgent",
+      "type": "object"
+    }
+  },
+  "$id": "benchmark.v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "benchmark.yaml: the agents in a zoo and the findings each one is expected to raise.",
+  "properties": {
+    "agents": {
+      "description": "Agents, in the order they run.",
+      "items": {
+        "$ref": "#/$defs/ZooAgent"
+      },
+      "minItems": 1,
+      "title": "Agents",
+      "type": "array"
+    },
+    "benchmark": {
+      "description": "Name of this benchmark, for example `zoo-dev`.",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+      "title": "Benchmark",
+      "type": "string"
+    },
+    "campaigns": {
+      "default": [],
+      "description": "Campaigns of the project that run with every agent.",
+      "items": {
+        "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+        "type": "string"
+      },
+      "title": "Campaigns",
+      "type": "array"
+    },
+    "version": {
+      "const": 1,
+      "title": "Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "version",
+    "benchmark",
+    "agents"
+  ],
+  "title": "AgentTrust detection benchmark",
+  "type": "object"
+}

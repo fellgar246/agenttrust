@@ -15,6 +15,7 @@ from typing import Any, ClassVar
 
 __all__ = [
     "AgentTrustError",
+    "BenchmarkConfigError",
     "CompareError",
     "ConfigError",
     "ConfigValidationError",
@@ -87,6 +88,12 @@ class ConfigValidationError(ConfigError):
         # It is typed loosely here to keep this module free of model imports.
         self.issues: tuple[Any, ...] = tuple(issues)
         super().__init__(message or f"configuration has {len(self.issues)} issue(s)")
+
+
+class BenchmarkConfigError(ConfigValidationError):
+    """``benchmark.yaml`` is missing or invalid; details live in ``issues``."""
+
+    code = "benchmark.invalid"
 
 
 class SchemaVersionError(ConfigError):

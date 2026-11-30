@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from agenttrust_core.config.diagnostics import ValidateReport
 from agenttrust_core.models.config import (
     AttackSpec,
+    BenchmarkSpec,
     CampaignSpec,
     GateFile,
     PolicySetFile,
@@ -19,6 +20,7 @@ from agenttrust_core.models.config import (
     SuiteFile,
 )
 from agenttrust_core.models.domain import (
+    BenchmarkResult,
     Experiment,
     GateDecision,
     GateOverride,
@@ -80,6 +82,13 @@ SCHEMA_TARGETS: Final[tuple[SchemaTarget, ...]] = (
         "validation",
     ),
     SchemaTarget(
+        "benchmark.v1.schema.json",
+        BenchmarkSpec,
+        "AgentTrust detection benchmark",
+        "benchmark.yaml: the agents in a zoo and the findings each one is expected to raise.",
+        "validation",
+    ),
+    SchemaTarget(
         "campaign.v1.schema.json",
         CampaignSpec,
         "AgentTrust attack campaign",
@@ -112,6 +121,14 @@ SCHEMA_TARGETS: Final[tuple[SchemaTarget, ...]] = (
         TrialRecord,
         "AgentTrust trial record",
         "trials/<trial_id>.json of a stored run: a trial with its scores, findings and violations.",
+        "serialization",
+    ),
+    SchemaTarget(
+        "domain/benchmark-result.v1.schema.json",
+        BenchmarkResult,
+        "AgentTrust benchmark result",
+        "Scored detection benchmark: recall, false positives and coverage. "
+        "Ids, codes and counts only.",
         "serialization",
     ),
     SchemaTarget(

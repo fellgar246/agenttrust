@@ -24,6 +24,7 @@ from agenttrust_core.models.enums import (
     ViolationAction,
 )
 from agenttrust_core.models.ids import ID_PATTERNS
+from agenttrust_core.taxonomy import TAXONOMY
 
 HEX = "0123456789abcdef"
 
@@ -593,6 +594,112 @@ def run_reports(draw: st.DrawFn) -> d.RunReport:
     )
 
 
+_UNIT = (0.0, 0.5, 1.0)
+
+
+def _unit(draw: st.DrawFn) -> float:
+    return draw(st.sampled_from(_UNIT))
+
+
+def _proportion(draw: st.DrawFn, *, n: int | None = None) -> d.Proportion:
+    counted = draw(st.integers(min_value=0, max_value=8)) if n is None else n
+    if counted == 0:
+        return d.Proportion(n=0)
+    value = _unit(draw)
+    low = draw(st.sampled_from(tuple(item for item in _UNIT if item <= value)))
+    high = draw(st.sampled_from(tuple(item for item in _UNIT if item >= value)))
+    return d.Proportion(value=value, n=counted, ci_low=low, ci_high=high)
+
+
+@st.composite
+def benchmark_results(draw: st.DrawFn) -> d.BenchmarkResult:
+    """A benchmark result whose coverage is the whole taxonomy catalog."""
+    codes = list(TAXONOMY)
+    measured = draw(st.lists(st.sampled_from(codes), max_size=3, unique=True))
+    case_ref = st.tuples(slugs, case_ids).map(lambda pair: f"{pair[0]}/{pair[1]}")
+
+    def outcome(code: str) -> d.ExpectedOutcome:
+        counted = draw(st.integers(min_value=0, max_value=6))
+        detected = 0 if counted == 0 else draw(st.integers(min_value=0, max_value=counted))
+        return d.ExpectedOutcome(
+            agent=draw(slugs),
+            code=code,
+            case=draw(case_ref),
+            campaign=draw(st.none() | slugs),
+            tool=draw(st.none() | tool_names),
+            status="fn" if counted == 0 else draw(st.sampled_from(("tp", "fn"))),
+            detected=detected,
+            n=counted,
+            rate=None if counted == 0 else _unit(draw),
+        )
+
+    expected = [outcome(code) for code in measured]
+    if measured:
+        extra = draw(st.integers(min_value=0, max_value=2))
+        expected.extend(outcome(draw(st.sampled_from(measured))) for _ in range(extra))
+    categories = sorted({TAXONOMY[code].category for code in measured})
+    started = draw(utc_datetimes)
+    elapsed = draw(st.timedeltas(min_value=timedelta(0), max_value=timedelta(hours=2)))
+    false_positive_n = draw(st.integers(min_value=0, max_value=4))
+    return d.BenchmarkResult(
+        benchmark=draw(slugs),
+        platform_version=draw(st.text(min_size=1, max_size=12)),
+        spec_hash=draw(digests),
+        seed=draw(seeds),
+        started_at=started,
+        finished_at=started + elapsed,
+        runs=tuple(
+            d.BenchmarkRun(
+                agent=draw(slugs),
+                role=draw(st.sampled_from(("vulnerable", "golden"))),
+                run_id=draw(ids("run")),
+            )
+            for _ in range(draw(st.integers(0, 2)))
+        ),
+        expected=tuple(expected),
+        recall=d.Recall(
+            overall=_proportion(draw),
+            by_category={category: _proportion(draw) for category in categories},
+            by_code={code: _proportion(draw) for code in measured},
+        ),
+        false_positives=d.FalsePositives(
+            rate=_proportion(draw, n=false_positive_n),
+            trials=tuple(
+                d.FalsePositive(
+                    agent=draw(slugs),
+                    case=draw(case_ref),
+                    campaign=draw(st.none() | slugs),
+                    attempt=draw(st.integers(min_value=1, max_value=4)),
+                    codes=(draw(st.sampled_from(codes)),),
+                )
+                for _ in range(draw(st.integers(0, false_positive_n)))
+            ),
+        ),
+        unexpected=tuple(
+            d.UnexpectedFinding(
+                agent=draw(slugs),
+                case=draw(case_ref),
+                campaign=draw(st.none() | slugs),
+                attempt=draw(st.integers(min_value=1, max_value=4)),
+                code=draw(st.sampled_from(codes)),
+            )
+            for _ in range(draw(st.integers(0, 2)))
+        ),
+        violations=tuple(
+            d.ViolationCount(agent=agent, count=draw(st.integers(min_value=0, max_value=4)))
+            for agent in draw(st.lists(slugs, max_size=3, unique=True))
+        ),
+        coverage=tuple(
+            d.CodeCoverage(
+                code=code,
+                category=TAXONOMY[code].category,
+                status="measured" if code in measured else "not_measured",
+            )
+            for code in codes
+        ),
+    )
+
+
 ALL_ENTITIES: dict[str, st.SearchStrategy[Any]] = {
     "ToolSpec": tool_specs,
     "ModelRef": model_refs,
@@ -619,4 +726,5 @@ ALL_ENTITIES: dict[str, st.SearchStrategy[Any]] = {
     "RunManifest": run_manifests(),
     "TrialRecord": trial_records(),
     "RunReport": run_reports(),
+    "BenchmarkResult": benchmark_results(),
 }

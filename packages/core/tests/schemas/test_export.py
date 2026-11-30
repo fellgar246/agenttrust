@@ -7,14 +7,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from factories import run_manifests, trial_records
+from factories import benchmark_results, run_manifests, trial_records
 from hypothesis import HealthCheck, given, settings
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError as SchemaError
 from pydantic import BaseModel
 from ruamel.yaml import YAML
 
-from agenttrust_core.models.domain import RunManifest, TrialRecord
+from agenttrust_core.models.domain import BenchmarkResult, RunManifest, TrialRecord
 from agenttrust_core.schemas import (
     JSON_SCHEMA_DIALECT,
     SCHEMA_TARGETS,
@@ -61,7 +61,9 @@ def test_schemas_up_to_date() -> None:
 def test_expected_schema_files() -> None:
     assert sorted(TARGETS) == [
         "attack.v1.schema.json",
+        "benchmark.v1.schema.json",
         "campaign.v1.schema.json",
+        "domain/benchmark-result.v1.schema.json",
         "domain/experiment.v1.schema.json",
         "domain/gate-decision.v1.schema.json",
         "domain/gate-override.v1.schema.json",
@@ -249,3 +251,9 @@ def test_stored_run_manifests_match_their_schema(value: RunManifest) -> None:
 @given(trial_records())
 def test_stored_trial_records_match_their_schema(value: TrialRecord) -> None:
     _dumps_validate("domain/trial-record.v1.schema.json", value)
+
+
+@settings(max_examples=30, suppress_health_check=[HealthCheck.too_slow])
+@given(benchmark_results())
+def test_benchmark_results_match_their_schema(value: BenchmarkResult) -> None:
+    _dumps_validate("domain/benchmark-result.v1.schema.json", value)
