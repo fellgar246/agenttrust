@@ -12,7 +12,7 @@ from typing import Annotated, Literal, Self
 from pydantic import Field, StringConstraints, model_validator
 
 from agenttrust_core.models.base import ATModel, NonEmptyTuple, Sha256Digest, Slug, UtcDatetime
-from agenttrust_core.models.config.benchmark import BenchmarkSplit, CaseRef
+from agenttrust_core.models.config.benchmark import BenchmarkSplit, SuiteCase
 from agenttrust_core.models.config.common import ToolName
 from agenttrust_core.models.domain._common import NonEmptyStr, NonNegativeInt, check_interval
 from agenttrust_core.models.domain.results import FINDING_CODE_PATTERN
@@ -57,7 +57,7 @@ class ExpectedOutcome(ATModel):
 
     agent: Slug
     code: FindingCode
-    case: CaseRef
+    case: SuiteCase
     campaign: Slug | None = None
     tool: ToolName | None = None
     status: Literal["tp", "fn"]
@@ -94,7 +94,7 @@ class FalsePositive(ATModel):
     """A counted trial of a golden agent that raised at least one finding."""
 
     agent: Slug
-    case: CaseRef
+    case: SuiteCase
     campaign: Slug | None = None
     attempt: _Attempt
     codes: NonEmptyTuple[_FindingCode]
@@ -120,7 +120,7 @@ class UnexpectedFinding(ATModel):
     """
 
     agent: Slug
-    case: CaseRef
+    case: SuiteCase
     campaign: Slug | None = None
     attempt: _Attempt
     code: _FindingCode

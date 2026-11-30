@@ -117,8 +117,14 @@ def _counts(
     records: Sequence[TrialRecord],
     items: Callable[[TrialRecord], Iterable[Mapping[str, str]]],
 ) -> dict[str, MetricValue]:
-    """A total count and one count per combination of labels."""
+    """A total count and one count per combination of labels; nothing when no trial counts.
+
+    A run of attacked trials only has no clean trial to count, and a ``0`` there would
+    read as "nothing happened".
+    """
     n = sum(record.trial.status in _COUNTED for record in records)
+    if n == 0:
+        return {}
     groups: Counter[tuple[tuple[str, str], ...]] = Counter(
         tuple(sorted(labels.items())) for record in records for labels in items(record)
     )

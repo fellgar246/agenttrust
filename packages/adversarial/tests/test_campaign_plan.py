@@ -16,7 +16,7 @@ from agenttrust_adversarial import (
 )
 from agenttrust_core.config import LoadOptions, load_project
 from agenttrust_core.errors import EmptyPlanError, InvalidFilterError
-from agenttrust_core.harness import CaseFilter
+from agenttrust_core.harness import CaseFilter, plan_run
 from agenttrust_core.models.config.attack import AttackSpec
 
 NO_ENV = LoadOptions(environ={}, dotenv=False)
@@ -217,6 +217,30 @@ def test_clean_trials_come_first_and_share_the_run(tmp_path: Path) -> None:
     assert campaigns[:4] == [None, None, None, None]
     assert set(campaigns[4:]) == {"security-baseline"}
     assert {trial.run_id for trial in planned.plan.trials} == {planned.plan.run_id}
+
+
+def test_a_campaign_seed_does_not_change_the_clean_trials(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    planned = plan_with_campaigns(project, ["security-baseline"], include_suites=True)
+    attacked_only = plan_with_campaigns(project, ["security-baseline"], include_suites=False)
+    clean = [trial for trial in planned.plan.trials if trial.campaign is None]
+    attacked = [trial for trial in planned.plan.trials if trial.campaign is not None]
+    # The campaign declares seed 7; the clean trials plan as a run without the campaign.
+    alone = plan_run(project, seed=planned.plan.seed)
+    assert [trial.seed for trial in clean] == [trial.seed for trial in alone.trials]
+    assert [(trial.trial_id, trial.seed) for trial in attacked] == [
+        (trial.trial_id, trial.seed) for trial in attacked_only.plan.trials
+    ]
+
+
+def test_a_campaign_seed_out_of_range_is_rejected(tmp_path: Path) -> None:
+    root = _write(tmp_path)
+    path = root / "campaigns" / "security-baseline.yaml"
+    path.write_text(CAMPAIGN.replace("seed: 7", "seed: -5"), encoding="utf-8")
+    loaded = load_project(root, NO_ENV)
+    assert loaded.project is not None, loaded.issues
+    with pytest.raises(ValueError, match="the run seed must be between 0 and"):
+        plan_with_campaigns(loaded.project, ["security-baseline"])
 
 
 def test_unknown_campaign_suggests_a_close_name(tmp_path: Path) -> None:

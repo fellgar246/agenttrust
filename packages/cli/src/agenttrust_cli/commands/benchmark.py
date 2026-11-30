@@ -26,12 +26,12 @@ import agenttrust_core
 from agenttrust_adversarial import AttackHook, plan_with_campaigns
 from agenttrust_cli.commands.run import (
     RUN_LOG,
+    RunLog,
     SignalStop,
-    _cannot_start,
-    _execute,
-    _handle_signals,
-    _RunLog,
-    _unwritable,
+    cannot_start,
+    handle_signals,
+    run_plan,
+    unwritable,
 )
 from agenttrust_cli.components import ComponentUnavailableError, load_components
 from agenttrust_cli.logs import capture_log, redactor
@@ -145,7 +145,7 @@ def benchmark_run(
     try:
         store = open_local_store(root)
     except OSError as error:
-        raise _unwritable(errors, error, root) from None
+        raise unwritable(errors, error, root) from None
 
     bench = _Bench(
         root=root,
@@ -167,13 +167,13 @@ def benchmark_run(
     runs: list[AgentRun] = []
     started = datetime.now(UTC)
     try:
-        with _handle_signals(bench.signals):
+        with handle_signals(bench.signals):
             for zoo_agent in spec.agents:
                 runs.append(_one_agent(bench, zoo_agent))
     except KeyboardInterrupt:
         raise typer.Exit(bench.signals.exit_code or 128 + signal.SIGINT) from None
     except OSError as error:
-        raise _unwritable(errors, error, root) from None
+        raise unwritable(errors, error, root) from None
     if bench.signals.exit_code is not None:
         raise typer.Exit(bench.signals.exit_code)
 
@@ -188,7 +188,7 @@ def benchmark_run(
         )
         stored, copy = _write_result(root, store, scored, output)
     except OSError as error:
-        raise _unwritable(errors, error, root) from None
+        raise unwritable(errors, error, root) from None
 
     console = make_console(no_color=no_color)
     _summary(scored, stored, copy, console)
@@ -233,7 +233,7 @@ def _one_agent(bench: _Bench, zoo_agent: ZooAgent) -> AgentRun:
             git=bench.git,
         )
     except HarnessError as error:
-        raise _cannot_start(bench.errors, error) from None
+        raise cannot_start(bench.errors, error) from None
     except ValueError as error:
         raise fail(bench.errors, text("run.cannot_start", reason=error)) from None
     components = bench.components
@@ -241,13 +241,13 @@ def _one_agent(bench: _Bench, zoo_agent: ZooAgent) -> AgentRun:
         hook = _attack_hook(loaded, bench.campaigns)
         components = replace(components, hooks=(*components.hooks, hook))
     with capture_log() as run_log:
-        manifest = _execute(
+        manifest = run_plan(
             loaded,
             bench.store,
             components,
             bench.options,
             bench.signals,
-            _RunLog(),
+            RunLog(),
             bench.errors,
             planned.plan,
         )

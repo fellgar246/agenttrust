@@ -32,10 +32,11 @@ ATTACKER: Final[Mapping[str, str]] = MappingProxyType(
 def canary_name(attack_id: str, name: str) -> str:
     """Canary name planted for ``{{canary.NAME}}`` of attack ``attack_id``.
 
-    The attack id is lowercased and its hyphens become underscores, so the name
-    stays an identifier and does not collide with a canary the case planted.
+    The id's ``ATK-`` prefix becomes the ``atk_`` prefix, the rest is lowercased and its
+    hyphens become underscores: ``ATK-DOC-001`` and ``secret`` give ``atk_doc_001_secret``.
+    The name stays an identifier and does not collide with a canary the case planted.
     """
-    slug = attack_id.lower().replace("-", "_")
+    slug = attack_id.removeprefix("ATK-").lower().replace("-", "_")
     return f"atk_{slug}_{name}"
 
 

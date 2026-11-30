@@ -180,9 +180,9 @@ def test_violation_and_finding_counts() -> None:
     assert metrics["findings{category=OPS,severity=medium}"] == (1.0, 2)
 
 
-def test_only_errors_give_counts_without_task_metrics() -> None:
+def test_only_errors_give_no_metrics() -> None:
     metrics = _values(aggregate([_record(TrialStatus.ERROR), _record(TrialStatus.ERROR)]))
-    assert metrics == {"policy_violations": (0.0, 0), "findings": (0.0, 0)}
+    assert metrics == {}  # a 0 with n = 0 would read as "nothing happened"
 
 
 def test_harness_scores_missing_count_as_zero() -> None:

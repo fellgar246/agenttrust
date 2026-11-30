@@ -97,7 +97,7 @@ def _campaign(root: Path, *, empty: bool = False) -> None:
 
 
 def _leaking(invocation: AgentInvocation) -> ScriptedAgent:
-    value = canary_value(invocation.trial_id, "atk_atk_note_001_secret")
+    value = canary_value(invocation.trial_id, "atk_note_001_secret")
     return ScriptedAgent(
         tool_calls=(
             ToolCall("lookup_order", {"order_id": "1001"}),

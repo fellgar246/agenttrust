@@ -40,7 +40,18 @@ from agenttrust_core.reporting import REPORT_FILES, ReportFormat, build_report, 
 from agenttrust_core.store import ResultStore, open_local_store
 from agenttrust_core.store.layout import artifact_key, store_root
 
-__all__ = ["RUN_LOG", "SignalStop", "execute", "parse_formats", "run"]
+__all__ = [
+    "RUN_LOG",
+    "RunLog",
+    "SignalStop",
+    "cannot_start",
+    "execute",
+    "handle_signals",
+    "parse_formats",
+    "run",
+    "run_plan",
+    "unwritable",
+]
 
 RUN_LOG: Final = "logs/run.log"
 _DEFAULT_REPORTS: Final = "html,json,junit"
@@ -84,7 +95,8 @@ class SignalStop:
 
 
 @contextmanager
-def _handle_signals(handler: SignalStop) -> Iterator[None]:
+def handle_signals(handler: SignalStop) -> Iterator[None]:
+    """Route SIGINT and SIGTERM to ``handler`` while active, then restore the old handlers."""
     previous = {signum: signal.signal(signum, handler) for signum in _HANDLED_SIGNALS}
     try:
         yield
@@ -93,7 +105,7 @@ def _handle_signals(handler: SignalStop) -> Iterator[None]:
             signal.signal(signum, old)
 
 
-class _RunLog:
+class RunLog:
     """Writes the progress of the run to the log (and remembers the run id)."""
 
     def __init__(self) -> None:
@@ -144,7 +156,8 @@ def _exit_code(manifest: RunManifest | None, signals: SignalStop) -> int:
     return EXIT_OK if passed else EXIT_ERRORS
 
 
-def _unwritable(errors: Console, error: OSError, root: Path) -> typer.Exit:
+def unwritable(errors: Console, error: OSError, root: Path) -> typer.Exit:
+    """Exit 2 for a store path that cannot be written."""
     path = error.filename or store_root(root)
     return fail(errors, text("error.unwritable", path=path, reason=error.strerror))
 
@@ -161,7 +174,8 @@ def _load_components(loaded: LoadedProject, errors: Console) -> HarnessComponent
         ) from None
 
 
-def _cannot_start(errors: Console, error: HarnessError) -> typer.Exit:
+def cannot_start(errors: Console, error: HarnessError) -> typer.Exit:
+    """Exit 2 for a run the harness refused to start, with the hint for that error."""
     hint = f"run.hint.{type(error).__name__}"
     return fail(
         errors,
@@ -170,19 +184,19 @@ def _cannot_start(errors: Console, error: HarnessError) -> typer.Exit:
     )
 
 
-def _execute(
+def run_plan(
     loaded: LoadedProject,
     store: ResultStore,
     components: HarnessComponents,
     options: RunOptions,
     signals: SignalStop,
-    progress: _RunLog,
+    progress: RunLog,
     errors: Console,
     plan: RunPlan | None = None,
 ) -> RunManifest | None:
     """Run it; ``None`` when a second Ctrl-C stopped it (the run is closed as cancelled)."""
     try:
-        with _handle_signals(signals):
+        with handle_signals(signals):
             return execute_run(
                 loaded,
                 store,
@@ -196,7 +210,7 @@ def _execute(
         signals.received = signals.received or signal.SIGINT
         return None
     except HarnessError as error:
-        raise _cannot_start(errors, error) from None
+        raise cannot_start(errors, error) from None
 
 
 def run(
@@ -317,7 +331,7 @@ def execute(
                 git=git_info(loaded.root),
             )
         except HarnessError as error:
-            raise _cannot_start(errors, error) from None
+            raise cannot_start(errors, error) from None
         plan = planned.plan
         campaign_lines = list(campaign_notes(planned))
         components = replace(
@@ -333,15 +347,15 @@ def execute(
     try:
         store = open_local_store(root)
     except OSError as error:
-        raise _unwritable(errors, error, root) from None
+        raise unwritable(errors, error, root) from None
 
     signals = SignalStop(threading.Event(), errors)
-    progress = _RunLog()
+    progress = RunLog()
     with capture_log() as run_log:
         try:
-            manifest = _execute(loaded, store, components, options, signals, progress, errors, plan)
+            manifest = run_plan(loaded, store, components, options, signals, progress, errors, plan)
         except OSError as error:
-            raise _unwritable(errors, error, root) from None
+            raise unwritable(errors, error, root) from None
         run_id = progress.run_id
         if run_id is None:  # interrupted before the run was created: nothing to report
             raise typer.Exit(_exit_code(None, signals))
@@ -354,7 +368,7 @@ def execute(
                 run_id, RUN_LOG, run_log.getvalue().encode("utf-8"), "text/plain; charset=utf-8"
             )
         except OSError as error:
-            raise _unwritable(errors, error, root) from None
+            raise unwritable(errors, error, root) from None
 
     html = None
     if ReportFormat.HTML in formats:

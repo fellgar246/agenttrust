@@ -20,8 +20,8 @@ from agenttrust_core.harness.planning import (
     CaseFilter,
     PlannedTrial,
     RunPlan,
-    _check_names,
     agent_version,
+    check_filter,
     materialize_cases,
     plan_run,
     suite_versions,
@@ -97,8 +97,10 @@ def plan_with_campaigns(
 ) -> CampaignPlan:
     """Clean trials, when requested, then each campaign's applicable pairs.
 
-    Attacked trial ids and seeds depend only on the run seed, the campaign, the
-    case, the attack and the attempt. The same seed plans the same attacked trials.
+    Attacked trial ids and seeds depend only on a seed, the campaign, the case, the
+    attack and the attempt. That seed is ``seed`` when given, else the campaign's own
+    ``seed``, else the run's. The clean trials plan as they would without a campaign,
+    so a campaign's seed does not change them. The same seed plans the same trials.
 
     Raises:
         UnknownCampaignError: a name is not a campaign of the project.
@@ -111,14 +113,19 @@ def plan_with_campaigns(
     requested = tuple(dict.fromkeys(campaigns))
     _unknown(project, requested)
     cases = {suite: materialize_cases(project, suite) for suite in project.suites}
-    _check_filter(selection, cases)
+    check_filter(selection, cases)
 
-    chosen = seed if seed is not None else _declared_seed(project, requested)
-    if chosen is not None and not 0 <= chosen <= MAX_SEED:
-        raise ValueError(f"the run seed must be between 0 and {MAX_SEED}")
+    declared = [project.campaigns[name].model.seed for name in requested]
+    for value in (seed, *declared):
+        if value is not None and not 0 <= value <= MAX_SEED:
+            raise ValueError(f"the run seed must be between 0 and {MAX_SEED}")
 
-    base = _base_plan(project, include_suites, selection, chosen, git, now)
-    run_seed = base.seed if base is not None else chosen
+    # A campaign's seed never reaches the clean trials: they plan as a run without it.
+    base = _base_plan(project, include_suites, selection, seed, git, now)
+    if base is not None:
+        run_seed: int | None = base.seed
+    else:
+        run_seed = seed if seed is not None else _declared_seed(project, requested)
     if run_seed is None:
         run_seed = secrets.randbits(63)
     run_id = base.run_id if base is not None else new_id("run")
@@ -130,7 +137,9 @@ def plan_with_campaigns(
     failed: list[str] = []
     for name in requested:
         campaign = project.campaigns[name].model
-        planned, omitted, mutations = _expand(campaign, cases, selection, run_seed, run_id, project)
+        planned, omitted, mutations = _expand(
+            campaign, cases, selection, _attack_seed(seed, campaign, run_seed), run_id, project
+        )
         if not planned:
             failed.append(name)
         attacked.extend(planned)
@@ -171,13 +180,11 @@ def _unknown(project: LoadedProject, campaigns: Sequence[str]) -> None:
         raise UnknownCampaignError(f"the project has no campaign '{name}'{hint}")
 
 
-def _check_filter(selection: CaseFilter, cases: Mapping[str, tuple[TestCase, ...]]) -> None:
-    if selection.is_empty:
-        return
-    _check_names(selection.suites, cases, "suite")
-    names = {case.id for found in cases.values() for case in found}
-    names |= {f"{suite}/{case.id}" for suite, found in cases.items() for case in found}
-    _check_names(selection.cases, names, "case")
+def _attack_seed(flag: int | None, campaign: CampaignSpec, run_seed: int) -> int:
+    """``--seed`` when given, else the campaign's own seed, else the run's."""
+    if flag is not None:
+        return flag
+    return campaign.seed if campaign.seed is not None else run_seed
 
 
 def _declared_seed(project: LoadedProject, campaigns: Sequence[str]) -> int | None:

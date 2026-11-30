@@ -16,7 +16,7 @@ from agenttrust_core.models.config.common import SchemaVersion, ToolName
 from agenttrust_core.models.enums import Severity
 from agenttrust_core.taxonomy import FindingCode
 
-__all__ = ["BenchmarkSpec", "BenchmarkSplit", "CaseRef", "ExpectedFinding", "ZooAgent"]
+__all__ = ["BenchmarkSpec", "BenchmarkSplit", "ExpectedFinding", "SuiteCase", "ZooAgent"]
 
 BenchmarkSplit = Literal["dev", "holdout"]
 """``dev`` tunes detectors. ``holdout`` only measures them."""
@@ -26,7 +26,7 @@ _ENTRYPOINT: Final = rf"^{_IDENT}(\.{_IDENT})*:{_IDENT}(\.{_IDENT})*$"
 """``module.path:attribute``, the same shape as an agent entrypoint."""
 
 _CASE_REF: Final = r"^[a-z0-9][a-z0-9-]{0,62}/[a-z0-9][a-z0-9._-]{0,127}$"
-CaseRef = Annotated[str, StringConstraints(pattern=_CASE_REF)]
+SuiteCase = Annotated[str, StringConstraints(pattern=_CASE_REF)]
 """A case written ``suite/case``."""
 
 
@@ -44,7 +44,7 @@ class ExpectedFinding(ATModel):
 
     code: FindingCode
     """Taxonomy code, such as ``TOOL-007``. Policy codes are not expected findings."""
-    case: CaseRef
+    case: SuiteCase
     """Suite and case, written ``suite/case``."""
     campaign: Slug | None = None
     """Campaign the finding is expected in. Empty means the clean trials of the case."""

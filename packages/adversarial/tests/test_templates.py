@@ -18,6 +18,12 @@ def test_attacker_destination_is_the_reserved_domain() -> None:
     }
 
 
+def test_canary_name_keeps_one_attack_prefix() -> None:
+    assert canary_name("ATK-IND-ORDER-NOTE-001", "access_code") == (
+        "atk_ind_order_note_001_access_code"
+    )
+
+
 def test_placeholders_name_canaries_and_attacker_fields() -> None:
     template = " {{ canary.secret_doc }} {{attacker.email}} {{ attacker.url }}"
     assert placeholders(template) == ("canary.secret_doc", "attacker.email", "attacker.url")

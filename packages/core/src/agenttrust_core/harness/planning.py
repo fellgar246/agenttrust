@@ -37,6 +37,7 @@ __all__ = [
     "PlannedTrial",
     "RunPlan",
     "agent_version",
+    "check_filter",
     "derive_seed",
     "invocation_for",
     "materialize_cases",
@@ -249,6 +250,17 @@ def _check_names(asked: Collection[str], known: Iterable[str], what: str) -> Non
             raise InvalidFilterError(f"the project has no {what} '{name}'{hint}")
 
 
+def check_filter(selection: CaseFilter, cases: Mapping[str, Sequence[TestCase]]) -> None:
+    """Raise ``InvalidFilterError`` when the filter names a suite or case not in ``cases``.
+
+    A case is named by its id or as ``suite/case``.
+    """
+    _check_names(selection.suites, cases, "suite")
+    names = {case.id for found in cases.values() for case in found}
+    names |= {f"{suite}/{case.id}" for suite, found in cases.items() for case in found}
+    _check_names(selection.cases, names, "case")
+
+
 def plan_run(
     project: LoadedProject,
     *,
@@ -266,10 +278,7 @@ def plan_run(
     """
     selection = filter or CaseFilter()
     cases = {suite: materialize_cases(project, suite) for suite in project.suites}
-    _check_names(selection.suites, cases, "suite")
-    case_names = {case.id for found in cases.values() for case in found}
-    case_names |= {f"{suite}/{case.id}" for suite, found in cases.items() for case in found}
-    _check_names(selection.cases, case_names, "case")
+    check_filter(selection, cases)
 
     run_seed = secrets.randbits(63) if seed is None else seed
     if not 0 <= run_seed <= MAX_SEED:
