@@ -314,6 +314,37 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         ),
         "attack.run.campaign": "Campaign to run: its 'campaign:' name.",
         "run.summary.report": "Report: {path}",
+        # benchmark
+        "benchmark.help": "Score a zoo of agents against the findings benchmark.yaml expects.",
+        "benchmark.run.help": (
+            "Run each agent in benchmark.yaml, score the expected findings and write a "
+            "BenchmarkResult. Exit code 0 when every expected finding is a true positive and "
+            "there are no false positives, 1 when there is a false negative or a false "
+            "positive, 2 when the project or benchmark.yaml is invalid or a run cannot start, "
+            "130 or 143 when interrupted (Ctrl-C or SIGTERM)."
+        ),
+        "option.agent": (
+            "Run only this agent of the benchmark, and score only its expected findings "
+            "(repeatable)."
+        ),
+        "option.output": "Also write the benchmark result to this file.",
+        "benchmark.config_errors": "benchmark.yaml has errors; fix them and run again",
+        "benchmark.unknown_agent": "the benchmark has no agent '{name}'",
+        "benchmark.unknown_agent.hint": "  hint: did you mean '{suggestion}'?",
+        "benchmark.heading": "Benchmark {name}",
+        "benchmark.recall": "Recall: {rate}",
+        "benchmark.recall.category": "  {category}: {rate}",
+        "benchmark.false_positives": "False positives: {rate}",
+        "benchmark.rate": "{value:.3f} (95% CI {low:.3f}-{high:.3f}, n={n})",
+        "benchmark.rate.empty": "not measured (n=0)",
+        "benchmark.fn.heading": "False negatives:",
+        "benchmark.fn": "  {agent} {case}{campaign} {code}: {detail}",
+        "benchmark.fn.rate": "{value:.3f} (n={n})",
+        "benchmark.fn.none": "no counted trials (n=0)",
+        "benchmark.fp": "  {agent} {case}{campaign} attempt {attempt}: {codes}",
+        "benchmark.campaign": " ({campaign})",
+        "benchmark.not_measured": "Not measured: {codes}",
+        "benchmark.result": "Result: {path}",
         # environment errors (exit code 2)
         "error.prefix": "error: ",
         "error.project_not_found": "no agenttrust.yaml found in {path} or any parent directory",

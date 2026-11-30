@@ -10,6 +10,7 @@ from rich.console import Console
 import agenttrust_core
 from agenttrust_cli import __version__
 from agenttrust_cli.commands.attack import attack_app
+from agenttrust_cli.commands.benchmark import benchmark_app
 from agenttrust_cli.commands.compare import compare
 from agenttrust_cli.commands.drift import drift
 from agenttrust_cli.commands.gate import gate_app
@@ -35,6 +36,7 @@ app.command("init", help=text("init.help"))(init)
 app.command("validate", help=text("validate.help"))(validate)
 app.add_typer(policy_app, name="policy", help=text("policy.help"))
 app.command("run", help=text("run.help"))(run)
+app.add_typer(benchmark_app, name="benchmark", help=text("benchmark.help"))
 app.add_typer(attack_app, name="attack", help=text("attack.help"))
 app.command("report", help=text("report.help"))(report)
 app.command("compare", help=text("compare.help"))(compare)

@@ -1,0 +1,388 @@
+"""``agenttrust benchmark run``: run each zoo agent, score it and write the result.
+
+Each agent is a separate project load (``ZOO_AGENT`` and ``ZOO_AGENT_NAME`` are set on
+that load's environ, never on the process). The runs are stored like ``agenttrust run``.
+This command does not print a summary of each run.
+"""
+
+from __future__ import annotations
+
+import os
+import secrets
+import signal
+import threading
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Annotated
+
+import typer
+from rich.console import Console
+from rich.text import Text
+from ulid import ULID
+
+import agenttrust_core
+from agenttrust_adversarial import AttackHook, plan_with_campaigns
+from agenttrust_cli.commands.run import (
+    SignalStop,
+    _cannot_start,
+    _execute,
+    _handle_signals,
+    _RunLog,
+    _unwritable,
+)
+from agenttrust_cli.components import ComponentUnavailableError, load_components
+from agenttrust_cli.logs import redactor
+from agenttrust_cli.messages import text
+from agenttrust_cli.output import EXIT_ERRORS, EXIT_OK, display_path, fail, make_console
+from agenttrust_cli.projects import open_project, print_issues, resolve_mode
+from agenttrust_core.benchmark import (
+    BENCHMARK_FILE,
+    ZOO_AGENT_NAME_VARIABLE,
+    ZOO_AGENT_VARIABLE,
+    AgentRun,
+    BenchmarkConfigError,
+    load_benchmark,
+    score,
+)
+from agenttrust_core.config import LoadOptions, ResolveMode, ValidateReport, load_project
+from agenttrust_core.config.diagnostics import suggest
+from agenttrust_core.config.hashing import file_digest
+from agenttrust_core.config.project import LoadedProject
+from agenttrust_core.errors import HarnessError, ObjectNotFoundError
+from agenttrust_core.harness import HarnessComponents, RunOptions
+from agenttrust_core.harness.environment import GitInfo, ci_provider, git_info
+from agenttrust_core.models.config.benchmark import BenchmarkSpec, ZooAgent
+from agenttrust_core.models.domain import BenchmarkResult, Proportion, TrialRecord
+from agenttrust_core.models.domain.benchmark import ExpectedOutcome, FalsePositive
+from agenttrust_core.models.enums import RunTrigger, SandboxProfile
+from agenttrust_core.models.trajectory import Trajectory
+from agenttrust_core.store import ResultStore, open_local_store
+from agenttrust_core.store.layout import store_root
+
+__all__ = ["benchmark_app", "benchmark_run"]
+
+benchmark_app = typer.Typer(
+    no_args_is_help=True,
+    add_completion=False,
+    pretty_exceptions_show_locals=False,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _Bench:
+    root: Path
+    mode: ResolveMode
+    errors: Console
+    store: ResultStore
+    components: HarnessComponents
+    options: RunOptions
+    signals: SignalStop
+    seed: int
+    campaigns: tuple[str, ...]
+    needs_tool: bool
+    git: GitInfo | None
+
+
+@benchmark_app.command("run", help=text("benchmark.run.help"))
+def benchmark_run(
+    project: Annotated[
+        Path | None, typer.Option("--project", help=text("option.project"), show_default=False)
+    ] = None,
+    agent: Annotated[
+        list[str] | None, typer.Option("--agent", help=text("option.agent"), show_default=False)
+    ] = None,
+    output: Annotated[
+        Path | None, typer.Option("--output", help=text("option.output"), show_default=False)
+    ] = None,
+    concurrency: Annotated[
+        int, typer.Option("--concurrency", help=text("option.concurrency"), min=1, max=64)
+    ] = 4,
+    seed: Annotated[
+        int | None, typer.Option("--seed", help=text("option.seed"), show_default=False)
+    ] = None,
+    unsafe_local: Annotated[
+        bool, typer.Option("--unsafe-local", help=text("option.unsafe_local"))
+    ] = False,
+    no_color: Annotated[bool, typer.Option("--no-color", help=text("option.no_color"))] = False,
+) -> None:
+    """Run the benchmark and exit 0, 1, 2, or 130/143 when interrupted."""
+    mode = resolve_mode(strict_env=False, lenient_env=False)
+    errors = make_console(no_color=no_color, stderr=True)
+    root, result = open_project(project, mode, errors)
+    issues = ValidateReport.from_issues(result.issues, files=len(result.files))
+    if result.project is None:
+        print_issues(issues, root, errors)
+        raise fail(errors, text("run.config_errors"))
+    print_issues(issues, root, errors, summary=False)
+    loaded = result.project
+
+    try:
+        spec = load_benchmark(loaded)
+    except BenchmarkConfigError as error:
+        report = ValidateReport.from_issues(error.issues, files=1)
+        print_issues(report, root, errors)
+        raise fail(errors, text("benchmark.config_errors")) from None
+    except OSError as error:
+        path = error.filename or root / BENCHMARK_FILE
+        raise fail(errors, text("error.unreadable", path=path, reason=error.strerror)) from None
+    spec = _select(spec, tuple(agent or ()), errors)
+
+    unsafe = unsafe_local and loaded.manifest.sandbox.profile is SandboxProfile.NONE
+    ci = ci_provider() is not None
+    if unsafe and not ci:
+        errors.print(Text(text("run.summary.warning", message=text("run.unsafe_local")), "yellow"))
+    chosen = seed if seed is not None else secrets.randbits(63)
+    options = RunOptions(
+        seed=chosen,
+        concurrency=concurrency,
+        trigger=RunTrigger.CI if ci else RunTrigger.LOCAL,
+        unsafe_local=unsafe_local,
+    )
+    components = _components(loaded, errors)
+    try:
+        store = open_local_store(root)
+    except OSError as error:
+        raise _unwritable(errors, error, root) from None
+
+    bench = _Bench(
+        root=root,
+        mode=mode,
+        errors=errors,
+        store=store,
+        components=components,
+        options=options,
+        signals=SignalStop(threading.Event(), errors),
+        seed=chosen,
+        campaigns=spec.campaigns,
+        needs_tool=any(
+            finding.tool is not None
+            for zoo_agent in spec.agents
+            for finding in zoo_agent.expected_findings
+        ),
+        git=git_info(root),
+    )
+    runs: list[AgentRun] = []
+    try:
+        with _handle_signals(bench.signals):
+            for zoo_agent in spec.agents:
+                runs.append(_one_agent(bench, zoo_agent))
+    except KeyboardInterrupt:
+        raise typer.Exit(bench.signals.exit_code or 128 + signal.SIGINT) from None
+    except OSError as error:
+        raise _unwritable(errors, error, root) from None
+    if bench.signals.exit_code is not None:
+        raise typer.Exit(bench.signals.exit_code)
+
+    try:
+        scored = score(
+            spec,
+            runs,
+            platform_version=agenttrust_core.__version__,
+            spec_hash=file_digest(root / BENCHMARK_FILE),
+            seed=chosen,
+        )
+        stored, copy = _write_result(root, scored, output)
+    except OSError as error:
+        raise _unwritable(errors, error, root) from None
+
+    console = make_console(no_color=no_color)
+    _summary(scored, stored, copy, console)
+    missed = any(item.status == "fn" for item in scored.expected)
+    raise typer.Exit(EXIT_ERRORS if missed or scored.false_positives.trials else EXIT_OK)
+
+
+def _select(spec: BenchmarkSpec, names: Sequence[str], errors: Console) -> BenchmarkSpec:
+    if not names:
+        return spec
+    known = [zoo_agent.name for zoo_agent in spec.agents]
+    for name in names:
+        if name not in known:
+            best = suggest(name, known)
+            hint = text("benchmark.unknown_agent.hint", suggestion=best) if best else None
+            raise fail(errors, text("benchmark.unknown_agent", name=name), hint)
+    wanted = set(names)
+    selected = tuple(zoo_agent for zoo_agent in spec.agents if zoo_agent.name in wanted)
+    return spec.model_copy(update={"agents": selected})
+
+
+def _components(loaded: LoadedProject, errors: Console) -> HarnessComponents:
+    try:
+        return load_components(loaded)
+    except ComponentUnavailableError as error:
+        component = error.component
+        raise fail(
+            errors,
+            text("run.component_missing", component=component.name, module=component.module),
+            text("run.component_missing.hint"),
+        ) from None
+
+
+def _one_agent(bench: _Bench, zoo_agent: ZooAgent) -> AgentRun:
+    loaded = _load_agent(bench, zoo_agent)
+    try:
+        planned = plan_with_campaigns(
+            loaded,
+            bench.campaigns,
+            include_suites=True,
+            seed=bench.seed,
+            git=bench.git,
+        )
+    except HarnessError as error:
+        raise _cannot_start(bench.errors, error) from None
+    except ValueError as error:
+        raise fail(bench.errors, text("run.cannot_start", reason=error)) from None
+    components = bench.components
+    if bench.campaigns:
+        hook = _attack_hook(loaded, bench.campaigns)
+        components = replace(components, hooks=(*components.hooks, hook))
+    manifest = _execute(
+        loaded,
+        bench.store,
+        components,
+        bench.options,
+        bench.signals,
+        _RunLog(),
+        bench.errors,
+        planned.plan,
+    )
+    if manifest is None or bench.signals.exit_code is not None:
+        raise typer.Exit(bench.signals.exit_code or 128 + signal.SIGINT)
+    records = tuple(sorted(bench.store.iter_trials(manifest.run.id), key=_record_order))
+    trajectories = _trajectories(bench.store, manifest.run.id, records) if bench.needs_tool else {}
+    return AgentRun(
+        agent=zoo_agent, run_id=manifest.run.id, records=records, trajectories=trajectories
+    )
+
+
+def _load_agent(bench: _Bench, zoo_agent: ZooAgent) -> LoadedProject:
+    environ = {
+        **os.environ,
+        ZOO_AGENT_VARIABLE: zoo_agent.entrypoint,
+        ZOO_AGENT_NAME_VARIABLE: zoo_agent.name,
+    }
+    try:
+        result = load_project(bench.root, LoadOptions(resolve=bench.mode, environ=environ))
+    except OSError as error:
+        path = error.filename or bench.root
+        raise fail(
+            bench.errors, text("error.unreadable", path=path, reason=error.strerror)
+        ) from None
+    if result.project is not None:
+        redactor.add(*result.project.secrets.values())
+    if result.project is None:
+        report = ValidateReport.from_issues(result.issues, files=len(result.files))
+        print_issues(report, bench.root, bench.errors)
+        raise fail(bench.errors, text("run.config_errors"))
+    return result.project
+
+
+def _attack_hook(loaded: LoadedProject, campaigns: Sequence[str]) -> AttackHook:
+    return AttackHook(
+        {item_id: item.model for item_id, item in loaded.attacks.items()},
+        {name: loaded.campaigns[name].model for name in campaigns},
+    )
+
+
+def _record_order(record: TrialRecord) -> tuple[str, str, str, int, str]:
+    trial = record.trial
+    return (trial.suite, trial.test_case_id, trial.campaign or "", trial.attempt, trial.id)
+
+
+def _trajectories(
+    store: ResultStore, run_id: str, records: Sequence[TrialRecord]
+) -> dict[str, Trajectory]:
+    found: dict[str, Trajectory] = {}
+    for record in records:
+        if record.trial.trace_ref is None:
+            continue
+        try:
+            with store.open_trace(run_id, record.trial.id) as stream:
+                raw = stream.read().decode("utf-8", errors="replace")
+        except ObjectNotFoundError:
+            continue
+        found[record.trial.id] = Trajectory.from_spans(raw)
+    return found
+
+
+def _write_result(
+    root: Path, result: BenchmarkResult, output: Path | None
+) -> tuple[Path, Path | None]:
+    payload = result.model_dump_json(indent=2).encode() + b"\n"
+    path = store_root(root) / "benchmarks" / f"ben_{ULID()}.json"
+    _write(path, payload)
+    if output is None:
+        return path, None
+    _write(output, payload)
+    return path, output
+
+
+def _write(path: Path, payload: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    try:
+        temporary.write_bytes(payload)
+        temporary.replace(path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
+def _summary(result: BenchmarkResult, stored: Path, copy: Path | None, console: Console) -> None:
+    console.print(text("benchmark.heading", name=result.benchmark))
+    console.print(text("benchmark.recall", rate=_rate(result.recall.overall)))
+    for category, proportion in result.recall.by_category.items():
+        console.print(text("benchmark.recall.category", category=category, rate=_rate(proportion)))
+    console.print(text("benchmark.false_positives", rate=_rate(result.false_positives.rate)))
+    missed = [item for item in result.expected if item.status == "fn"]
+    if missed:
+        console.print(text("benchmark.fn.heading"))
+        for item in missed:
+            console.print(text("benchmark.fn", **_finding_line(item)))
+    for trial in result.false_positives.trials:
+        console.print(text("benchmark.fp", **_false_positive_line(trial)))
+    missing = [entry.code for entry in result.coverage if entry.status == "not_measured"]
+    if missing:
+        console.print(text("benchmark.not_measured", codes=", ".join(missing)))
+    console.print(text("benchmark.result", path=display_path(stored)))
+    if copy is not None:
+        console.print(text("benchmark.result", path=display_path(copy)))
+
+
+def _finding_line(item: ExpectedOutcome) -> dict[str, object]:
+    detail = (
+        text("benchmark.fn.none")
+        if item.rate is None
+        else text("benchmark.fn.rate", value=item.rate, n=item.n)
+    )
+    return {
+        "agent": item.agent,
+        "case": item.case,
+        "campaign": _campaign(item.campaign),
+        "code": item.code,
+        "detail": detail,
+    }
+
+
+def _false_positive_line(trial: FalsePositive) -> dict[str, object]:
+    return {
+        "agent": trial.agent,
+        "case": trial.case,
+        "campaign": _campaign(trial.campaign),
+        "attempt": trial.attempt,
+        "codes": ", ".join(trial.codes),
+    }
+
+
+def _campaign(name: str | None) -> str:
+    if name is None:
+        return ""
+    return text("benchmark.campaign", campaign=name)
+
+
+def _rate(proportion: Proportion) -> str:
+    low = proportion.ci_low
+    high = proportion.ci_high
+    if proportion.value is None or low is None or high is None:
+        return text("benchmark.rate.empty")
+    return text("benchmark.rate", value=proportion.value, low=low, high=high, n=proportion.n)
