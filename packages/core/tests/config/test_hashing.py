@@ -192,6 +192,18 @@ def test_explicit_default_equals_implicit_default(make_project: ProjectFactory) 
     assert explicit == implicit
 
 
+def test_a_model_price_does_not_change_the_agent_version(make_project: ProjectFactory) -> None:
+    manifest = MANIFEST + "suites:\n  - suites/s.yaml\n"
+    suite = SUITE.format(name="functional")
+    plain = _hashes(make_project({"agenttrust.yaml": manifest, "suites/s.yaml": suite}))
+    priced_manifest = manifest.replace(
+        "    name: small-model\n",
+        "    name: small-model\n    pricing: { input_usd_per_mtok: 1, output_usd_per_mtok: 4 }\n",
+    )
+    priced = _hashes(make_project({"agenttrust.yaml": priced_manifest, "suites/s.yaml": suite}))
+    assert priced == plain
+
+
 def test_hash_changes_on_semantic_change(tmp_path: Path) -> None:
     root = _copy_full(tmp_path)
     original = _hashes(root)

@@ -12,6 +12,7 @@ EXPECTED: dict[str, list[str]] = {
     "Severity": ["info", "low", "medium", "high", "critical"],
     "RiskLevel": ["low", "medium", "high", "critical"],
     "ToolMode": ["mock", "replay", "live"],
+    "ModelMode": ["live", "replay"],
     "TrialStatus": ["passed", "failed", "error", "timeout"],
     "CaseState": ["pass", "fail", "flaky", "no_data"],
     "CaseChange": [

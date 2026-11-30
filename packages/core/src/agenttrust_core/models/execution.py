@@ -7,7 +7,9 @@ an ``AgentResult``. All three serialize to JSON, so any transport works.
 The runner protocol is how the sandbox talks to the agent runner process: one
 ``RunnerRequest`` line on the runner's standard input, then ``RunnerMessage`` lines
 (``ready``, ``span``…, ``result``) on a private descriptor the runner keeps for the
-protocol, so whatever the agent prints cannot break it.
+protocol, so whatever the agent prints cannot break it. A ``model_request`` asks the
+host for a model completion; the host answers with a ``ModelReplyMessage`` line on the
+runner's standard input.
 
 None of them carries secret values or environment variables: the agent reaches models
 through the platform gateway with a short-lived token.
@@ -36,6 +38,7 @@ from agenttrust_core.models.domain import ErrorInfo, TokenUsage, TrialOutput
 from agenttrust_core.models.domain._common import NonNegativeInt
 from agenttrust_core.models.enums import AttackVector, SandboxProfile, ToolMode
 from agenttrust_core.models.ids import RunId, TrialId
+from agenttrust_core.models.llm import ModelRequest, ModelResponse
 
 __all__ = [
     "CANARY_PREFIX",
@@ -46,6 +49,8 @@ __all__ = [
     "AgentResult",
     "Canary",
     "Injection",
+    "ModelReplyMessage",
+    "ModelRequestMessage",
     "PolicySetRef",
     "ReadyMessage",
     "ResultMessage",
@@ -53,6 +58,7 @@ __all__ = [
     "RunnerRequest",
     "SpanMessage",
     "TrialSetup",
+    "parse_model_reply",
     "parse_runner_message",
 ]
 
@@ -256,21 +262,62 @@ class ResultMessage(ATModel):
         )
 
 
-RunnerMessage = Annotated[ReadyMessage | SpanMessage | ResultMessage, Field(discriminator="kind")]
-
-_MESSAGES: Final[TypeAdapter[ReadyMessage | SpanMessage | ResultMessage]] = TypeAdapter(
-    RunnerMessage
-)
+_RequestId = Annotated[str, StringConstraints(min_length=1, max_length=64)]
 
 
-def parse_runner_message(line: str | bytes) -> ReadyMessage | SpanMessage | ResultMessage:
-    """One protocol line as a message.
+class ModelRequestMessage(ATModel):
+    """The agent asks for a model completion; the host answers on standard input."""
+
+    kind: Literal["model_request"] = "model_request"
+    id: _RequestId
+    """Unique within the trial: the reply carries it, so concurrent calls do not mix."""
+    request: ModelRequest
+
+
+class ModelReplyMessage(ATModel):
+    """The host's answer to a ``model_request``: the response, or why there is none."""
+
+    kind: Literal["model_reply"] = "model_reply"
+    id: _RequestId
+    response: ModelResponse | None = None
+    error: ErrorInfo | None = None
+
+    @model_validator(mode="after")
+    def _response_or_error(self) -> Self:
+        if (self.response is None) == (self.error is None):
+            raise ValueError("a model reply has either a response or an error")
+        return self
+
+
+_RunnerMessageType = ReadyMessage | SpanMessage | ModelRequestMessage | ResultMessage
+RunnerMessage = Annotated[_RunnerMessageType, Field(discriminator="kind")]
+
+_MESSAGES: Final[TypeAdapter[_RunnerMessageType]] = TypeAdapter(RunnerMessage)
+_REPLIES: Final[TypeAdapter[ModelReplyMessage]] = TypeAdapter(ModelReplyMessage)
+
+
+def _check_size(line: str | bytes) -> None:
+    size = len(line.encode("utf-8")) if isinstance(line, str) else len(line)
+    if size > MAX_MESSAGE_BYTES:
+        raise ValueError(f"protocol message of {size} bytes; the limit is {MAX_MESSAGE_BYTES}")
+
+
+def parse_runner_message(line: str | bytes) -> _RunnerMessageType:
+    """One protocol line from the runner as a message.
 
     Raises:
         ValueError: the line is too long, not JSON, or not a known message (a pydantic
             ``ValidationError`` is a ``ValueError``).
     """
-    size = len(line.encode("utf-8")) if isinstance(line, str) else len(line)
-    if size > MAX_MESSAGE_BYTES:
-        raise ValueError(f"protocol message of {size} bytes; the limit is {MAX_MESSAGE_BYTES}")
+    _check_size(line)
     return _MESSAGES.validate_json(line)
+
+
+def parse_model_reply(line: str | bytes) -> ModelReplyMessage:
+    """One line the host wrote on the runner's standard input after the request.
+
+    Raises:
+        ValueError: the line is too long, not JSON, or not a model reply.
+    """
+    _check_size(line)
+    return _REPLIES.validate_json(line)

@@ -82,6 +82,17 @@
           "default": null,
           "title": "Budget Usd"
         },
+        "cassettes": {
+          "default": "cassettes",
+          "description": "Directory of the cassettes: `<cassettes>/<suite>/<case>.jsonl`.",
+          "title": "Cassettes",
+          "type": "string"
+        },
+        "model_mode": {
+          "$ref": "#/$defs/ModelMode",
+          "default": "live",
+          "description": "`replay` answers model calls from the cassettes; `run --record` writes them."
+        },
         "repeat": {
           "default": 3,
           "minimum": 1,
@@ -109,6 +120,18 @@
         "params": {
           "$ref": "#/$defs/ModelParams"
         },
+        "pricing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModelPricing"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Overrides the built-in price table. It changes the reported cost, not the agent."
+        },
         "provider": {
           "minLength": 1,
           "title": "Provider",
@@ -121,6 +144,15 @@
       ],
       "title": "ModelConfig",
       "type": "object"
+    },
+    "ModelMode": {
+      "description": "How model calls are served during a trial.",
+      "enum": [
+        "live",
+        "replay"
+      ],
+      "title": "ModelMode",
+      "type": "string"
     },
     "ModelParams": {
       "additionalProperties": {
@@ -183,6 +215,42 @@
         }
       },
       "title": "ModelParams",
+      "type": "object"
+    },
+    "ModelPricing": {
+      "additionalProperties": false,
+      "description": "Price of a model in US dollars per million tokens.",
+      "properties": {
+        "input_usd_per_mtok": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Input Usd Per Mtok"
+        },
+        "output_usd_per_mtok": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Output Usd Per Mtok"
+        }
+      },
+      "required": [
+        "input_usd_per_mtok",
+        "output_usd_per_mtok"
+      ],
+      "title": "ModelPricing",
       "type": "object"
     },
     "NetworkConfig": {

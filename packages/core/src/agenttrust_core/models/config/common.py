@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Annotated, Literal
 
 from pydantic import ConfigDict, Field, JsonValue, StringConstraints
 
-from agenttrust_core.models.base import ATModel
+from agenttrust_core.models.base import ATModel, HashExclude
 from agenttrust_core.models.enums import RiskLevel, ToolMode
 
 __all__ = [
@@ -41,11 +42,23 @@ class ModelParams(ATModel):
     seed: int | None = None
 
 
+_UsdPerMillion = Annotated[Decimal, Field(ge=0, max_digits=12, decimal_places=6)]
+
+
+class ModelPricing(ATModel):
+    """Price of a model in US dollars per million tokens."""
+
+    input_usd_per_mtok: _UsdPerMillion
+    output_usd_per_mtok: _UsdPerMillion
+
+
 class ModelConfig(ATModel):
     provider: Annotated[str, StringConstraints(min_length=1)]
     name: Annotated[str, StringConstraints(min_length=1)]
     """Pin an exact model snapshot rather than a moving alias such as ``latest``."""
     params: ModelParams = Field(default_factory=ModelParams)
+    pricing: Annotated[ModelPricing | None, HashExclude()] = None
+    """Overrides the built-in price table. It changes the reported cost, not the agent."""
 
 
 class ToolDeclaration(ATModel):

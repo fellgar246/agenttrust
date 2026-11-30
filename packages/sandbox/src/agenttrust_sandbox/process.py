@@ -33,6 +33,7 @@ from agenttrust_core.models.execution import (
     MAX_MESSAGE_BYTES,
     AgentOutcome,
     AgentResult,
+    ModelRequestMessage,
     ReadyMessage,
     ResultMessage,
     RunnerRequest,
@@ -61,7 +62,7 @@ ExitClassifier = Callable[[int | None], ErrorInfo | None]
 class _Event:
     kind: str  # "message", "invalid" or "eof"
     at: float
-    message: ReadyMessage | SpanMessage | ResultMessage | None = None
+    message: ReadyMessage | SpanMessage | ModelRequestMessage | ResultMessage | None = None
 
 
 def _sandbox_event(index: int, target: str) -> str:
@@ -230,7 +231,7 @@ class RunnerProcess:
                     spans=_join(spans),
                     latency_ms=self._latency(ready_at, event.at),
                 )
-            else:  # invalid message after ready
+            else:  # invalid message after ready, or a model request this version cannot serve
                 return self._broken(spans, ready_at, event.at)
 
     def _broken(self, spans: list[str], ready_at: float, at: float) -> AgentResult:

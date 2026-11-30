@@ -19,12 +19,15 @@ from agenttrust_core.models.execution import (
     AgentResult,
     Canary,
     Injection,
+    ModelReplyMessage,
+    ModelRequestMessage,
     PolicySetRef,
     ReadyMessage,
     ResultMessage,
     RunnerRequest,
     SpanMessage,
     TrialSetup,
+    parse_model_reply,
     parse_runner_message,
 )
 from agenttrust_core.models.ids import new_id
@@ -214,3 +217,32 @@ def test_oversized_runner_messages_are_refused_before_parsing(encode: bool) -> N
     line = '{"kind": "span", "span": {"name": "' + "x" * MAX_MESSAGE_BYTES + '"}}'
     with pytest.raises(ValueError, match="the limit is"):
         parse_runner_message(line.encode() if encode else line)
+
+
+def test_a_model_request_travels_from_the_runner() -> None:
+    line = (
+        '{"kind": "model_request", "id": "m1",'
+        ' "request": {"messages": [{"role": "user", "content": "hi"}]}}'
+    )
+    message = parse_runner_message(line)
+    assert isinstance(message, ModelRequestMessage)
+    assert message.id == "m1"
+    assert message.request.messages[0].content == "hi"
+
+
+def test_a_model_reply_carries_a_response_or_an_error() -> None:
+    reply = parse_model_reply(
+        '{"kind": "model_reply", "id": "m1", "response": {"message": {"role": "assistant",'
+        ' "content": "hello"}, "finish_reason": "stop", "source": "replay"}}'
+    )
+    assert reply.response is not None
+    assert reply.response.message.content == "hello"
+    failed = ModelReplyMessage(id="m2", error=ErrorInfo(type="CassetteMiss", message="re-record"))
+    assert parse_model_reply(failed.model_dump_json().encode()) == failed
+    with pytest.raises(ValidationError, match="either a response or an error"):
+        ModelReplyMessage(id="m3")
+
+
+def test_an_oversized_model_reply_is_refused_before_parsing() -> None:
+    with pytest.raises(ValueError, match="the limit is"):
+        parse_model_reply('{"id": "' + "x" * MAX_MESSAGE_BYTES + '"}')

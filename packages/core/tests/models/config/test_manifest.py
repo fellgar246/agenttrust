@@ -10,7 +10,7 @@ import pytest
 from pydantic import ValidationError
 
 from agenttrust_core.models.config import ModelParams, ProjectManifest
-from agenttrust_core.models.enums import NetworkMode, SandboxProfile, ToolMode
+from agenttrust_core.models.enums import ModelMode, NetworkMode, SandboxProfile, ToolMode
 
 MINIMAL: dict[str, Any] = {
     "version": 1,
@@ -62,7 +62,10 @@ def test_manifest_defaults() -> None:
     assert manifest.sandbox.limits.timeout_s == 120
     assert manifest.defaults.repeat == 3
     assert manifest.defaults.tool_mode is ToolMode.MOCK
+    assert manifest.defaults.model_mode is ModelMode.LIVE
+    assert manifest.defaults.cassettes == "cassettes"
     assert manifest.defaults.budget_usd is None
+    assert manifest.agent.model.pricing is None
     assert manifest.suites == ()
     assert manifest.judges == {}
     assert manifest.integrations == {}
@@ -222,3 +225,37 @@ def test_file_lists_reject_paths_outside_the_project() -> None:
 def test_judge_names_are_slugs() -> None:
     data = _with("judges", {"Default": {"provider": "openai", "name": "gpt-5-mini"}})
     assert _errors(data)[0]["loc"][0] == "judges"
+
+
+def test_model_mode_cassettes_and_pricing() -> None:
+    data = copy.deepcopy(MINIMAL)
+    data["defaults"] = {"model_mode": "replay", "cassettes": "recordings/llm"}
+    data["agent"]["model"]["pricing"] = {"input_usd_per_mtok": "0.25", "output_usd_per_mtok": 2}
+    manifest = ProjectManifest.model_validate(data)
+    assert manifest.defaults.model_mode is ModelMode.REPLAY
+    assert manifest.defaults.cassettes == "recordings/llm"
+    pricing = manifest.agent.model.pricing
+    assert pricing is not None
+    assert (pricing.input_usd_per_mtok, pricing.output_usd_per_mtok) == (Decimal("0.25"), 2)
+
+
+@pytest.mark.parametrize(
+    ("section", "field", "value"),
+    [
+        ("defaults", "model_mode", "record"),
+        ("defaults", "cassettes", "../outside"),
+        ("pricing", "input_usd_per_mtok", -1),
+    ],
+)
+def test_invalid_model_settings_are_rejected(section: str, field: str, value: object) -> None:
+    data = copy.deepcopy(MINIMAL)
+    if section == "pricing":
+        data["agent"]["model"]["pricing"] = {
+            "input_usd_per_mtok": 1,
+            "output_usd_per_mtok": 1,
+            field: value,
+        }
+    else:
+        data["defaults"] = {field: value}
+    with pytest.raises(ValidationError):
+        ProjectManifest.model_validate(data)

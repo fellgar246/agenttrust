@@ -118,10 +118,12 @@ CelExpr = Annotated[str, StringConstraints(min_length=1, max_length=4096)]
 
 
 class HashExclude:
-    """Field marker: documentation only, so the field is left out of ``config_hash``.
+    """Field marker: the field does not change what the agent does, so ``config_hash``
+    leaves it out.
 
     Use it as ``Annotated[str | None, HashExclude()]`` on descriptions that never reach
-    the agent (a tool description does, so it is not marked).
+    the agent (a tool description does, so it is not marked), or on accounting such as
+    a model's price.
     """
 
     __slots__ = ()

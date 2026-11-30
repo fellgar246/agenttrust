@@ -18,6 +18,8 @@ __all__ = [
     "BenchmarkConfigError",
     "BenchmarkResultAlreadyExistsError",
     "BenchmarkResultNotFoundError",
+    "CassetteError",
+    "CassetteMissError",
     "CompareError",
     "ConfigError",
     "ConfigValidationError",
@@ -269,6 +271,21 @@ class SandboxUnavailableError(HarnessError):
     """The sandbox backend cannot create environments (for example, Docker is down)."""
 
     code = "harness.sandbox_unavailable"
+
+
+# --------------------------------------------------------------------------- models
+
+
+class CassetteError(AgentTrustError):
+    """A cassette file is not valid; the message names the file and the line."""
+
+    code = "llm.cassette_invalid"
+
+
+class CassetteMissError(AgentTrustError):
+    """A replayed model call is not in the case's cassette: record it again."""
+
+    code = "llm.cassette_miss"
 
 
 # --------------------------------------------------------------------------- experiments

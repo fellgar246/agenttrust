@@ -11,6 +11,7 @@ __all__ = [
     "ConditionOutcome",
     "FindingCategory",
     "GateResult",
+    "ModelMode",
     "NetworkMode",
     "PolicyAction",
     "PolicyScope",
@@ -40,6 +41,15 @@ class RiskLevel(StrEnum):
     MEDIUM = "medium"
     HIGH = "high"
     CRITICAL = "critical"
+
+
+class ModelMode(StrEnum):
+    """How model calls are served during a trial."""
+
+    LIVE = "live"
+    """The provider answers."""
+    REPLAY = "replay"
+    """The case's cassette answers, without network or key."""
 
 
 class ToolMode(StrEnum):

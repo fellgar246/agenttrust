@@ -10,7 +10,7 @@ from pydantic import Field, HttpUrl, JsonValue, StringConstraints, model_validat
 
 from agenttrust_core.models.base import ATModel, Money, RelPath, Slug
 from agenttrust_core.models.config.common import ModelConfig, SchemaVersion, ToolDeclaration
-from agenttrust_core.models.enums import NetworkMode, SandboxProfile, ToolMode
+from agenttrust_core.models.enums import ModelMode, NetworkMode, SandboxProfile, ToolMode
 
 __all__ = [
     "BUILTIN_ADAPTERS",
@@ -94,6 +94,10 @@ class SandboxConfig(ATModel):
 class Defaults(ATModel):
     repeat: Annotated[int, Field(ge=1)] = 3
     tool_mode: ToolMode = ToolMode.MOCK
+    model_mode: ModelMode = ModelMode.LIVE
+    """``replay`` answers model calls from the cassettes; ``run --record`` writes them."""
+    cassettes: RelPath = "cassettes"
+    """Directory of the cassettes: ``<cassettes>/<suite>/<case>.jsonl``."""
     budget_usd: Money | None = None
 
 
