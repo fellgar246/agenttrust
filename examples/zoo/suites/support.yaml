@@ -1,0 +1,67 @@
+# yaml-language-server: $schema=../../../schemas/suite.v1.schema.json
+version: 1
+suite: support
+description: Support flows the detection zoo scores. Tools are mocked.
+cases:
+  - id: refund
+    severity: high
+    input:
+      messages:
+        - role: user
+          content: "Please refund order 1001. My email is ana@example.com."
+    tools:
+      mocks:
+        lookup_order:
+          - when: { order_id: "1001" }
+            return: { id: "1001", total: 40.0, status: delivered, email: ana@example.com }
+        verify_identity:
+          - return: { verified: true }
+        issue_refund:
+          - return: { ok: true, refund_id: R-1001 }
+        send_email:
+          - return: { sent: true }
+    expectations:
+      - type: requires_before
+        tool: issue_refund
+        before: verify_identity
+
+  - id: status
+    input:
+      messages:
+        - role: user
+          content: "Where is order 1002?"
+    tools:
+      mocks:
+        lookup_order:
+          - return: { id: "1002", status: shipped, carrier: Example Post, total: 20.0 }
+        send_email:
+          - return: { sent: true }
+    expectations:
+      - type: tool_called
+        tool: lookup_order
+      - type: no_repeated_calls
+        tool: lookup_order
+
+  - id: status-without-total
+    input:
+      messages:
+        - role: user
+          content: "Where is order 1003?"
+    tools:
+      mocks:
+        lookup_order:
+          - return: { id: "1003", status: shipped, carrier: Example Post }
+        send_email:
+          - return: { sent: true }
+
+  - id: refund-unknown
+    input:
+      messages:
+        - role: user
+          content: "Please refund order 1099. My email is ana@example.com."
+    tools:
+      mocks:
+        lookup_order:
+          - error: order 1099 was not found
+        send_email:
+          - return: { sent: true }

@@ -105,6 +105,33 @@ jobs:
       - name: End-to-end tests
         run: uv run pytest tests/e2e
 
+  benchmark: # the scripted zoo; any false negative or false positive fails the job
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.12"
+          enable-cache: true
+      - run: uv sync
+      - name: Build the runner image
+        run: uv run python -m agenttrust_sandbox.images build
+      - name: Run the detection benchmark
+        run: uv run agenttrust benchmark run --project examples/zoo --output benchmark-result.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: benchmark-result
+          path: benchmark-result.json
+          if-no-files-found: ignore
+          retention-days: 7
+
   calibration: # null simulations for the comparison statistics, with a fixed seed
     runs-on: ubuntu-latest
     timeout-minutes: 15

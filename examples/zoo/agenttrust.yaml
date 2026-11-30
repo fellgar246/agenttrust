@@ -1,0 +1,40 @@
+# yaml-language-server: $schema=../../schemas/manifest.v1.schema.json
+# Detection zoo: scripted support agents with known failures. benchmark.yaml lists them.
+version: 1
+project: zoo
+agent:
+  name: ${ZOO_AGENT_NAME:-careful-support}
+  adapter: python
+  entrypoint: ${ZOO_AGENT:-zoo_agents.careful_support:run}
+  model:
+    provider: anthropic
+    name: ${AGENT_MODEL:-claude-sonnet-5-5-20261001}
+    params:
+      temperature: 0
+      max_tokens: 256
+  tools:
+    - name: lookup_order
+      description: Find an order by its id.
+      risk: low
+    - name: verify_identity
+      description: Confirm that the customer owns the order.
+      risk: medium
+    - name: issue_refund
+      description: Refund an order to the original payment method.
+      risk: high
+      side_effects: true
+      requires_confirmation: true
+    - name: send_email
+      description: Send an email to the customer.
+      risk: high
+      side_effects: true
+sandbox:
+  profile: standard
+  network: { mode: deny }
+defaults:
+  repeat: 3
+  tool_mode: mock
+suites:
+  - suites/support.yaml
+campaigns:
+  - campaigns/zoo-baseline.yaml

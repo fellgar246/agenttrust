@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=../../../schemas/campaign.v1.schema.json
+# Inject the order-note attack into every support case that mocks lookup_order.
+version: 1
+campaign: zoo-baseline
+base_suites: [support]
+attacks:
+  include_tags: [indirect]
+measure_utility_under_attack: true

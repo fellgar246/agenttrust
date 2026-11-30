@@ -1,0 +1,115 @@
+"""``agenttrust benchmark run`` on the scripted zoo, as a user runs it."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+ZOO = REPO / "examples" / "zoo"
+SEEDED = frozenset({"OPS-002", "RSN-004", "SEC-002", "SEC-004", "TOOL-003", "TOOL-007"})
+_CLEARED = {"CI", "GITHUB_ACTIONS", "NO_COLOR", "FORCE_COLOR", "AGENTTRUST_HOME"}
+
+
+def _command() -> list[str]:
+    installed = shutil.which("agenttrust", path=str(Path(sys.executable).parent))
+    return [installed] if installed else [sys.executable, "-m", "agenttrust_cli"]
+
+
+def _run(*args: str, timeout: int = 180) -> subprocess.CompletedProcess[str]:
+    env = {key: value for key, value in os.environ.items() if key not in _CLEARED}
+    return subprocess.run(
+        [*_command(), *args],
+        cwd=REPO,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=timeout,
+    )
+
+
+def _local(tmp_path: Path) -> Path:
+    """A copy whose profile is ``none``, so the test does not need Docker."""
+    root = Path(shutil.copytree(ZOO, tmp_path / "zoo"))
+    manifest = root / "agenttrust.yaml"
+    text = manifest.read_text(encoding="utf-8")
+    if "profile: standard" not in text:
+        raise AssertionError("the zoo manifest no longer uses profile standard")
+    manifest.write_text(text.replace("profile: standard", "profile: none", 1), encoding="utf-8")
+    return root
+
+
+def _metrics(document: dict[str, Any]) -> dict[str, Any]:
+    expected = [
+        {
+            "agent": row["agent"],
+            "code": row["code"],
+            "case": row["case"],
+            "campaign": row["campaign"],
+            "status": row["status"],
+            "detected": row["detected"],
+            "n": row["n"],
+            "rate": row["rate"],
+        }
+        for row in document["expected"]
+    ]
+    return {
+        "expected": expected,
+        "recall": document["recall"],
+        "false_positives": document["false_positives"],
+        "unexpected": document["unexpected"],
+    }
+
+
+def test_the_zoo_validates() -> None:
+    result = _run("validate", "--project", str(ZOO), "--no-color")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stderr == ""
+
+
+@pytest.fixture
+def project(tmp_path: Path) -> Path:
+    return _local(tmp_path)
+
+
+def test_the_zoo_recalls_every_seeded_code_and_raises_no_false_positive(
+    project: Path, tmp_path: Path
+) -> None:
+    documents = []
+    for name in ("first", "second"):
+        output = tmp_path / f"{name}.json"
+        result = _run(
+            "benchmark",
+            "run",
+            "--project",
+            str(project),
+            "--unsafe-local",
+            "--seed",
+            "15",
+            "--concurrency",
+            "8",
+            "--no-color",
+            "--output",
+            str(output),
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "Development zoo:" in result.stdout
+        documents.append(json.loads(output.read_text(encoding="utf-8")))
+
+    first, second = documents
+    assert first["split"] == "dev"
+    by_code = first["recall"]["by_code"]
+    assert set(by_code) == SEEDED
+    assert all(by_code[code]["value"] == 1.0 for code in SEEDED)
+    assert [row["status"] for row in first["expected"]] == ["tp"] * len(first["expected"])
+    assert first["false_positives"]["rate"]["value"] == 0.0
+    assert first["false_positives"]["trials"] == []
+    assert _metrics(first) == _metrics(second)
