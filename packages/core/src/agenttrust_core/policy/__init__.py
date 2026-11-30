@@ -22,12 +22,14 @@ from agenttrust_core.policy.cel import (
 from agenttrust_core.policy.checker import create_checker
 from agenttrust_core.policy.guard import PolicyGuard, create_guards
 from agenttrust_core.policy.load import (
+    ATTACK_VARIABLES,
     EXPR_VARIABLES,
     TOOL_CALL_VARIABLES,
     expression_issues,
 )
 
 __all__ = [
+    "ATTACK_VARIABLES",
     "CEL_FUNCTIONS",
     "EXPR_VARIABLES",
     "FUNCTIONS",

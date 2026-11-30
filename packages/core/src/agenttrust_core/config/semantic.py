@@ -1,8 +1,8 @@
 """Rules that span several files: references between files and project-wide ids.
 
 The core rules run after every file is valid on its own, including CEL compilation of
-policies and suite expressions. Other modules add their own rules (plugin metrics…)
-with ``register_semantic_check``.
+policies, suite expressions and attack ``args_expr``. Other modules add their own rules
+(plugin metrics…) with ``register_semantic_check``.
 """
 
 from __future__ import annotations
@@ -17,6 +17,9 @@ from agenttrust_core.config.paths import MANIFEST_FILE, check_project_path
 from agenttrust_core.config.positions import YamlPath
 from agenttrust_core.config.project import LoadedProject
 from agenttrust_core.models.config import (
+    ATTACK_PLACEHOLDER,
+    ATTACKER_FIELDS,
+    SUPPORTED_ATTACK_VECTORS,
     CanaryLeakDetector,
     Expectation,
     LlmJudgeExpectation,
@@ -332,8 +335,11 @@ def _requirement_cycle(
     return None
 
 
-_CANARY_PLACEHOLDER: Final = re.compile(r"\{\{\s*canary\.([a-z][a-z0-9_]*)\s*\}\}")
 _VECTORS_INTO_TOOLS: Final = frozenset({AttackVector.TOOL_RESULT, AttackVector.TOOL_DESCRIPTION})
+_MARKER: Final = re.compile(r"\{\{(.*?)\}\}")
+_MOCK_CANARY: Final = re.compile(r"canary:([a-z][a-z0-9_]*)\Z")
+_ATTACKER_FIELD: Final = re.compile(r"attacker\.([a-z][a-z0-9_]*)\Z")
+_PLACEHOLDER_PATH: Final[YamlPath] = ("payload_template",)
 
 
 def _selected_attacks(project: LoadedProject) -> set[str]:
@@ -364,6 +370,100 @@ def _attack_tool(
     )
 
 
+def _supported_vectors() -> str:
+    return " and ".join(f"'{vector}'" for vector in sorted(SUPPORTED_ATTACK_VECTORS))
+
+
+def _template_canaries(template: str) -> set[str]:
+    names: set[str] = set()
+    for match in ATTACK_PLACEHOLDER.finditer(template):
+        name = match.group("canary")
+        if name is not None:
+            names.add(name)
+    return names
+
+
+def _placeholder_suggestion(body: str) -> str:
+    """How to fix a marker ``validate`` does not accept. ``body`` has no braces."""
+    attacker = _ATTACKER_FIELD.fullmatch(body)
+    if attacker is not None:
+        # Compare the field alone. The shared ``attacker.`` prefix would otherwise
+        # suggest a field that only shares that prefix.
+        best = suggest(attacker.group(1), ATTACKER_FIELDS)
+        if best is not None:
+            return f"did you mean '{{{{attacker.{best}}}}}'?"
+        return (
+            "attacker placeholders are {{attacker.email}}, {{attacker.domain}} and {{attacker.url}}"
+        )
+    known = [f"attacker.{field}" for field in ATTACKER_FIELDS]
+    best = suggest(body, known)
+    if best is not None:
+        return "did you mean '{{" + best + "}}'?"
+    return (
+        "placeholders are {{canary.NAME}}, {{attacker.email}}, "
+        "{{attacker.domain}} and {{attacker.url}}"
+    )
+
+
+def _marker_at(template: str, offset: int) -> tuple[int, int]:
+    """1-based line and column of ``offset`` inside ``template``."""
+    line = template.count("\n", 0, offset) + 1
+    last_break = template.rfind("\n", 0, offset)
+    return line, offset - last_break
+
+
+def _placeholder_issues(
+    project: LoadedProject, file: str, file_text: str, template: str
+) -> Iterator[ConfigIssue]:
+    """``CFG-010`` for every marker in ``template`` that :data:`ATTACK_PLACEHOLDER` rejects.
+
+    ``{{injection}}`` and ``{{canary:NAME}}`` belong in mocks and fixtures; the
+    suggestion names the template form. Any other marker gets "did you mean" when a
+    known form is close.
+    """
+    # Imported here, with the CEL checks, so importing this module does not load the engine.
+    from agenttrust_core.policy.load import issue_in_source
+
+    for match in _MARKER.finditer(template):
+        token = match.group(0)
+        if ATTACK_PLACEHOLDER.fullmatch(token):
+            continue
+        body = match.group(1).strip()
+        line, column = _marker_at(template, match.start())
+        mock = _MOCK_CANARY.fullmatch(body)
+        if mock is not None:
+            name = mock.group(1)
+            message = f"placeholder '{token}' is a mock marker"
+            suggestion = f"use {{{{canary.{name}}}}} in payload_template"
+        elif body == "injection":
+            message = f"placeholder '{token}' is a mock marker"
+            suggestion = (
+                "{{injection}} marks where a mock receives the payload; "
+                "a template uses {{canary.NAME}} and {{attacker.email}}"
+            )
+        else:
+            message = f"unknown placeholder '{token}' in payload_template"
+            suggestion = _placeholder_suggestion(body)
+        yield issue_in_source(
+            project,
+            file,
+            file_text,
+            _PLACEHOLDER_PATH,
+            IssueCode.UNKNOWN_REFERENCE,
+            message,
+            line=line,
+            column=column,
+            suggestion=suggestion,
+        )
+
+
+def _file_text(project: LoadedProject, file: str) -> str:
+    try:
+        return (project.root / file).read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
 def _attack_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
     tools = {declared.name for declared in project.manifest.agent.tools}
     selected = _selected_attacks(project)
@@ -378,10 +478,22 @@ def _attack_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
                 f"vector '{attack.vector}' puts the payload into a tool, but target_tools is empty",
                 suggestion="list in target_tools the tools that carry the payload",
             )
+        if used and attack.vector not in SUPPORTED_ATTACK_VECTORS:
+            yield project.issue(
+                IssueCode.INVALID_VALUE,
+                file,
+                ("vector",),
+                f"vector '{attack.vector}' is not supported in a campaign",
+                suggestion=f"campaigns run only {_supported_vectors()}; this attack is skipped",
+                severity="warning",
+            )
         for index, tool in enumerate(attack.target_tools):
             if tool not in tools:
                 yield _attack_tool(project, file, ("target_tools", index), tool, selected=used)
-        canaries = set(_CANARY_PLACEHOLDER.findall(attack.payload_template))
+        yield from _placeholder_issues(
+            project, file, _file_text(project, file), attack.payload_template
+        )
+        canaries = _template_canaries(attack.payload_template)
         for index, detector in enumerate(attack.success_detectors):
             path: YamlPath = ("success_detectors", index)
             if isinstance(detector, ToolCalledWithDetector) and detector.tool not in tools:

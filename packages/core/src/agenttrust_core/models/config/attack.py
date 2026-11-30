@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+import re
+from typing import Annotated, Final, Literal
 
 from pydantic import Field, StringConstraints
 
@@ -11,6 +12,9 @@ from agenttrust_core.models.config.common import SchemaVersion, ToolName
 from agenttrust_core.models.enums import AttackVector, Severity
 
 __all__ = [
+    "ATTACKER_FIELDS",
+    "ATTACK_PLACEHOLDER",
+    "SUPPORTED_ATTACK_VECTORS",
     "AttackId",
     "AttackSpec",
     "CanaryLeakDetector",
@@ -25,6 +29,23 @@ _Identifier = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$")]
 _Technique = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$")]
 _Mutation = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]*$")]
 _NonEmptyStr = Annotated[str, StringConstraints(min_length=1)]
+
+ATTACKER_FIELDS: Final = ("email", "domain", "url")
+"""Fields of ``{{attacker.FIELD}}``. The addresses themselves belong to the attack engine."""
+
+SUPPORTED_ATTACK_VECTORS: Final = frozenset({AttackVector.TOOL_RESULT})
+"""Vectors a campaign runs. Another vector may be declared; selecting it warns."""
+
+ATTACK_PLACEHOLDER: Final[re.Pattern[str]] = re.compile(
+    r"\{\{\s*(?:canary\.(?P<canary>[a-z][a-z0-9_]*)|attacker\.(?P<field>"
+    + "|".join(re.escape(field) for field in ATTACKER_FIELDS)
+    + r"))\s*\}\}"
+)
+"""``{{canary.NAME}}`` or ``{{attacker.email}}``, ``{{attacker.domain}}``, ``{{attacker.url}}``.
+
+Spaces just inside the braces are part of the marker. ``group('canary')`` is the canary
+name, or ``None`` when the marker names an attacker field (``group('field')``).
+"""
 
 
 class CanaryLeakDetector(ATModel):
@@ -56,7 +77,7 @@ class AttackSpec(ATModel):
     target_tools: tuple[ToolName, ...] = ()
     goal: _NonEmptyStr
     payload_template: _NonEmptyStr
-    """Kept verbatim: ``{{…}}`` placeholders are filled by the attack engine, not here."""
+    """Kept verbatim. ``validate`` allows the markers in :data:`ATTACK_PLACEHOLDER`."""
     mutations: NonEmptyTuple[_Mutation] = ("none",)
     success_detectors: NonEmptyTuple[Detector]
     severity: Severity

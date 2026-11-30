@@ -1,6 +1,9 @@
 """File formats: the models behind ``agenttrust.yaml`` and the files it references."""
 
 from agenttrust_core.models.config.attack import (
+    ATTACK_PLACEHOLDER,
+    ATTACKER_FIELDS,
+    SUPPORTED_ATTACK_VECTORS,
     AttackId,
     AttackSpec,
     CanaryLeakDetector,
@@ -61,8 +64,11 @@ from agenttrust_core.models.config.suite import (
 )
 
 __all__ = [
+    "ATTACKER_FIELDS",
+    "ATTACK_PLACEHOLDER",
     "BASELINE_PATTERN",
     "BUILTIN_ADAPTERS",
+    "SUPPORTED_ATTACK_VECTORS",
     "AgentConfig",
     "AttackId",
     "AttackSelector",

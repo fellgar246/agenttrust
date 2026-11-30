@@ -1,4 +1,4 @@
-"""Check policy and suite expressions while a project is loading.
+"""Check policy, suite and attack expressions while a project is loading.
 
 Syntax errors and unknown names fail here, with a file, a field path and a position,
 instead of failing closed on every call at runtime. Scopes this version does not
@@ -12,10 +12,10 @@ import re
 from collections.abc import Iterable
 from typing import Final
 
-from agenttrust_core.config.diagnostics import ConfigIssue, IssueCode, suggest
+from agenttrust_core.config.diagnostics import ConfigIssue, IssueCode, IssueSeverity, suggest
 from agenttrust_core.config.positions import Position, format_path
 from agenttrust_core.config.project import LoadedProject
-from agenttrust_core.models.config import ExprExpectation
+from agenttrust_core.models.config import ExprExpectation, ToolCalledWithDetector
 from agenttrust_core.models.enums import PolicyScope
 from agenttrust_core.policy.cel import (
     CEL_FUNCTIONS,
@@ -25,13 +25,26 @@ from agenttrust_core.policy.cel import (
     referenced_names,
 )
 
-__all__ = ["EXPR_VARIABLES", "TOOL_CALL_VARIABLES", "expression_issues"]
+__all__ = [
+    "ATTACK_VARIABLES",
+    "EXPR_VARIABLES",
+    "TOOL_CALL_VARIABLES",
+    "expression_issues",
+    "issue_in_source",
+]
 
 TOOL_CALL_VARIABLES: Final = frozenset({"call", "tool", "history", "env"})
 """Root names a ``tool_call`` expression may use."""
 
 EXPR_VARIABLES: Final = frozenset({"trace", "output"})
 """Root names a suite ``expr`` expectation may use."""
+
+ATTACK_VARIABLES: Final = frozenset({"args", "attacker", "canaries"})
+"""Root names an attack ``args_expr`` may use.
+
+``args`` is the call's arguments, ``attacker`` has ``email``, ``domain`` and ``url``,
+and ``canaries`` maps each canary of the attack to its value.
+"""
 
 _ALLOWED_FUNCTIONS: Final = CEL_FUNCTIONS | frozenset(FUNCTIONS)
 
@@ -84,6 +97,23 @@ def expression_issues(project: LoadedProject) -> list[ConfigIssue]:
                         where="an expr expectation",
                     )
                 )
+    for attack_file in project.attacks.values():
+        source = _read(project, attack_file.path)
+        attack_id = attack_file.model.id
+        for index, detector in enumerate(attack_file.model.success_detectors):
+            if not isinstance(detector, ToolCalledWithDetector):
+                continue
+            issues.extend(
+                _check(
+                    project,
+                    attack_file.path,
+                    source,
+                    ("success_detectors", index, "args_expr"),
+                    detector.args_expr,
+                    variables=ATTACK_VARIABLES,
+                    where=f"attack '{attack_id}'",
+                )
+            )
     return issues
 
 
@@ -163,6 +193,40 @@ def _name_at(source: str, name: str) -> tuple[int, int]:
     return line, match.start() - last_break
 
 
+def issue_in_source(
+    project: LoadedProject,
+    file: str,
+    file_text: str,
+    path: tuple[str | int, ...],
+    code: IssueCode,
+    message: str,
+    *,
+    line: int,
+    column: int,
+    suggestion: str | None = None,
+    severity: IssueSeverity = "error",
+) -> ConfigIssue:
+    """An issue at ``line``/``column`` inside the scalar ``path`` points at.
+
+    ``line`` and ``column`` are 1-based positions in the scalar's value, the same way a
+    CEL error is located inside ``when`` or ``expr``.
+    """
+    located = project.locate(file, path)
+    if located is None:
+        return project.issue(code, file, path, message, suggestion=suggestion, severity=severity)
+    file_line, file_column = _expression_site(file_text, located, line, column)
+    return ConfigIssue(
+        code=code,
+        severity=severity,
+        file=file,
+        line=file_line,
+        column=file_column,
+        path=format_path(path),
+        message=message,
+        suggestion=suggestion,
+    )
+
+
 def _at(
     project: LoadedProject,
     file: str,
@@ -175,18 +239,15 @@ def _at(
     column: int,
     suggestion: str | None = None,
 ) -> ConfigIssue:
-    located = project.locate(file, path)
-    if located is None:
-        return project.issue(code, file, path, message, suggestion=suggestion)
-    file_line, file_column = _expression_site(file_text, located, line, column)
-    return ConfigIssue(
-        code=code,
-        severity="error",
-        file=file,
-        line=file_line,
-        column=file_column,
-        path=format_path(path),
-        message=message,
+    return issue_in_source(
+        project,
+        file,
+        file_text,
+        path,
+        code,
+        message,
+        line=line,
+        column=column,
         suggestion=suggestion,
     )
 
