@@ -238,6 +238,9 @@ elif behavior == "agent_error":
 elif behavior == "crash_after_ready":
     span("agent.run", "s1")
     sys.exit(4)
+elif behavior == "killed_after_ready":
+    span("agent.run", "s1")
+    sys.exit(137)  # what docker run returns when the container got SIGKILL
 elif behavior == "close_output":
     protocol.close()
     time.sleep(60)

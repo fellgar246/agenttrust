@@ -53,6 +53,8 @@ RUNNER_IMAGE: Final = f"agenttrust-runner:{__version__}"
 CONTAINER_RUNNER: Final = ("python", "-m", "agenttrust.runner")
 CONTAINER_USER: Final = "65532:65532"
 GVISOR_RUNTIME: Final = "runsc"
+_SIGKILL_EXIT: Final = 137
+"""Exit code of a container whose main process got SIGKILL (128 + 9)."""
 PIDS_LIMIT: Final = 256
 WORK_TMPFS_MB: Final = 256
 TMP_TMPFS_MB: Final = 64
@@ -157,6 +159,8 @@ class DockerSession(TrialSession):
         self._project = project
         self.name = f"agenttrust-{setup.trial_id.lower()}"
         self._process: subprocess.Popen[bytes] | None = None
+        self._signalled = False
+        """Whether this session sent the container a signal (a timeout or a stop)."""
 
     def _docker(self, *args: str) -> subprocess.CompletedProcess[str] | None:
         return self._backend.docker_command(*args)
@@ -187,18 +191,26 @@ class DockerSession(TrialSession):
         )
 
     def _kill(self, signal_name: str) -> None:
+        self._signalled = True
         self._docker("kill", "--signal", signal_name, self.name)
 
     def _classify_exit(self, code: int | None) -> ErrorInfo | None:
+        limit = self.setup.limits.memory_mb
         state = self._docker("inspect", "--format", "{{.State.OOMKilled}}", self.name)
         if state is not None and state.stdout.strip() == "true":
-            limit = self.setup.limits.memory_mb
-            return ErrorInfo(
-                type="MemoryLimitExceeded",
-                message=f"the agent used more than its memory limit of {limit} MB",
-                code="sandbox.MemoryLimitExceeded",
+            message = f"the agent used more than its memory limit of {limit} MB"
+        elif code == _SIGKILL_EXIT and not self._signalled:
+            # Docker does not always set OOMKilled (cgroup v2). Nothing else in the
+            # container sends SIGKILL, and this session sent none: it was the limit.
+            message = (
+                f"the agent was killed with SIGKILL, most likely for using more than its "
+                f"memory limit of {limit} MB"
             )
-        return None
+        else:
+            return None
+        return ErrorInfo(
+            type="MemoryLimitExceeded", message=message, code="sandbox.MemoryLimitExceeded"
+        )
 
     def _finished(self, result: AgentResult) -> AgentResult:
         code = self._process.returncode if self._process is not None else None

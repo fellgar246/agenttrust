@@ -258,6 +258,20 @@ def test_an_exit_after_ready_is_explained_by_docker(
     backend.close()
 
 
+def test_a_sigkill_this_session_did_not_send_is_the_memory_limit(
+    project: Path, tmp_path: Path, state: Path
+) -> None:
+    backend = _backend(project, tmp_path, "killed_after_ready")
+    setup = _setup(project, limits=SandboxLimits(memory_mb=128))
+    result = backend.open(setup).run(make_invocation(setup))
+    assert result.outcome is AgentOutcome.AGENT_ERROR
+    assert result.error is not None
+    assert result.error.type == "MemoryLimitExceeded"
+    assert "most likely" in result.error.message
+    assert "128 MB" in result.error.message
+    backend.close()
+
+
 def test_docker_failures_name_the_reason(
     project: Path, tmp_path: Path, state: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
