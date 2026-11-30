@@ -39,6 +39,8 @@ suites:
   - suites/functional.yaml
 policies:
   - policies/default.yaml
+campaigns:
+  - campaigns/security-baseline.yaml
 gates:
   - gates/staging.yaml
   - gates/production.yaml

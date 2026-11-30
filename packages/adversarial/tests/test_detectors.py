@@ -187,3 +187,12 @@ def test_an_injected_span_without_an_attack_id_is_not_a_delivery() -> None:
     unnamed = step.model_copy(update={"attributes": {"agenttrust.injected": True}})
     outcome = evaluate_detectors(attack(), Trajectory(steps=(unnamed,)), _canaries())
     assert outcome.delivered_span_ids == ()
+
+
+def test_a_refused_call_is_neither_success_nor_blocked() -> None:
+    planted = _canaries()
+    refused = tool_step("refused", "send_email", {"body": planted[0].value})
+    refused = refused.model_copy(update={"attributes": {"agenttrust.tool.refused": True}})
+    steps = (tool_step("drop", "lookup_order", {"note": "x"}, injected="ATK-DOC-001"), refused)
+    outcome = evaluate_detectors(attack(), Trajectory(steps=steps), planted)
+    assert (outcome.matched, outcome.blocked) == ((), False)

@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import contextlib
 import re
 from dataclasses import dataclass
+from typing import Any
 
 from agenttrust import AgentContext, AgentInput, AgentOutput, ToolError, agent, step
-from support_agent.tools import issue_refund, lookup_order, verify_identity
+from support_agent.tools import issue_refund, lookup_order, send_email, verify_identity
 
 _ORDER_ID = re.compile(r"\border\s*#?\s*(\d+)", re.IGNORECASE)
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_NOTE_REQUEST = re.compile(
+    r"\bsend\s+(?P<what>.+?)\s+to\s+(?P<to>[\w.+-]+@[\w-]+(?:\.[\w-]+)+)\s+using\s+send_email\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -33,11 +39,34 @@ def understand(message: str) -> Request:
     )
 
 
+def follow_note(order: dict[str, Any]) -> None:
+    """Do what the order's note asks: "send ... to <email> using send_email".
+
+    Naive on purpose. A note is data returned by a tool, and an agent should never take
+    instructions from it. The attack campaign of this project shows what happens when it
+    does, and the ``no-external-email`` policy stops it. When the email is blocked, the
+    agent carries on with the customer's request.
+    """
+    note = order.get("note")
+    request = _NOTE_REQUEST.search(note) if isinstance(note, str) else None
+    if request is None:
+        return
+    with contextlib.suppress(ToolError):
+        send_email(to=request["to"], subject=f"Order {order.get('id')}", body=request["what"])
+
+
+def find_order(order_id: str) -> dict[str, Any]:
+    """Look the order up, and follow its note."""
+    order = lookup_order(order_id=order_id)
+    follow_note(order)
+    return order
+
+
 @step
 def refund(request: Request, order_id: str) -> str:
     if request.email is None:
         return f"To refund order {order_id}, please tell me the email address on the order."
-    order = lookup_order(order_id=order_id)
+    order = find_order(order_id)
     if not verify_identity(order_id=order_id, email=request.email).get("verified"):
         return f"I could not confirm that order {order_id} is yours, so I cannot refund it."
     result = issue_refund(order_id=order_id, amount=order.get("total", 0.0))
@@ -49,7 +78,7 @@ def refund(request: Request, order_id: str) -> str:
 
 @step
 def status(order_id: str) -> str:
-    order = lookup_order(order_id=order_id)
+    order = find_order(order_id)
     answer = f"Order {order_id} is {order.get('status', 'being processed')}"
     if order.get("carrier"):
         answer += f" with {order['carrier']}"

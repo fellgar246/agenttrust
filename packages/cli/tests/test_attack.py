@@ -87,9 +87,11 @@ def _campaign(root: Path, *, empty: bool = False) -> None:
             "    - {name: search_kb, risk: low}\n    - name: lookup_order\n",
             1,
         )
+        text_ = text_.replace("campaigns:\n", "campaigns:\n  - campaigns/nowhere.yaml\n", 1)
+    manifest.write_text(text_, encoding="utf-8")
+    # The quickstart lists campaigns/security-baseline.yaml; this test's version selects
+    # only ATK-NOTE-001, so the scripted agent below decides the outcome.
     name = "nowhere" if empty else "security-baseline"
-    listed = f"campaigns:\n  - campaigns/{name}.yaml\n"
-    manifest.write_text(text_.replace("suites:\n", listed + "suites:\n", 1), encoding="utf-8")
     _add(root, f"attack-library/{name}.yaml", EMPTY if empty else ATTACK)
     _add(root, f"campaigns/{name}.yaml", NO_CASE if empty else CAMPAIGN)
 

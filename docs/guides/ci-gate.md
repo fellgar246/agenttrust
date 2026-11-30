@@ -20,6 +20,12 @@ Copy [`examples/ci/github-actions.yml`](../../examples/ci/github-actions.yml) to
 The quickstart production gate requires the staging gate. A blocking requirement
 fails the later gate. The job checks `production`.
 
+The workflow runs the suites with `--campaign security-baseline`, so the run also holds
+the attacked trials. The production condition `no-successful-attacks` has
+`campaign: security-baseline` and decides on those trials; the other conditions decide
+on the clean ones. Without `--campaign`, that condition has no data and is skipped,
+which makes the gate a warning instead of a pass.
+
 ## Overrides
 
 An override is a new record linked to a stored decision. It does not change the

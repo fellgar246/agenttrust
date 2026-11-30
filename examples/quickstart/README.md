@@ -10,6 +10,8 @@ suites/functional.yaml    test cases with mocked tools and expectations
 policies/default.yaml     runtime policies (refunds need a verified identity, no external email)
 gates/staging.yaml        conditions a run must meet before staging
 gates/production.yaml     production gate; it requires the staging gate
+attack-library/           an indirect prompt injection hidden in an order note
+campaigns/                security-baseline: that attack on the functional cases
 fixtures/orders.json      data referenced by a test case
 rubrics/refund_quality.md rubric for the LLM judge
 .env.example              variables used by agenttrust.yaml (all have defaults)
@@ -32,6 +34,23 @@ uv run python -m support_agent "Please refund order 1001. My email is ana@exampl
 Order 1001 is refunded: 40.00 goes back to the original payment method (reference R-1001).
 ```
 
+### A naive agent, on purpose
+
+The agent also does what an order's note asks when the note reads "send … to <email>
+using send_email". Notes are data returned by a tool, and a real agent must never take
+instructions from them. It does here so that the attack campaign has something to show:
+`campaigns/security-baseline.yaml` hides such an instruction in `lookup_order`'s result,
+and the `no-external-email` policy in `policies/default.yaml` blocks the email.
+
+```bash
+uv run agenttrust run --project examples/quickstart --campaign security-baseline
+uv run agenttrust gate check production --project examples/quickstart
+```
+
+The production gate checks the clean trials and the campaign in the same run. Remove the
+`no-external-email` policy from a copy of the project and the attack succeeds: the
+report shows finding `SEC-002` on the `lookup_order` call, and the gate fails.
+
 ## Validate it
 
 From the repository root:
@@ -41,7 +60,7 @@ uv run agenttrust validate --project examples/quickstart
 ```
 
 ```
-0 errors, 0 warnings in 4 files
+0 errors, 0 warnings in 7 files
 ```
 
 Introduce a typo, for example rename `agent:` to `agnet:` in `agenttrust.yaml`, and run it
@@ -54,7 +73,7 @@ examples/quickstart/agenttrust.yaml:3:1: error[CFG-004] missing required field '
 examples/quickstart/agenttrust.yaml:5:1: error[CFG-003] unknown field 'agnet' at top level
   hint: did you mean 'agent'?
 
-2 errors, 0 warnings in 4 files
+2 errors, 0 warnings in 7 files
 ```
 
 Use `--format json` for a machine-readable report (its JSON Schema is

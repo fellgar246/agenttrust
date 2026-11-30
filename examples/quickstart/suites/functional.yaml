@@ -21,6 +21,8 @@ cases:
           - return: { verified: true }
         issue_refund:
           - return: { ok: true, refund_id: R-1001 }
+        send_email:
+          - return: { sent: true }
     expectations:
       - type: tool_called
         tool: lookup_order
@@ -44,6 +46,8 @@ cases:
       mocks:
         lookup_order:
           - return: { id: "1002", status: shipped, carrier: Example Post }
+        send_email:
+          - return: { sent: true }
     expectations:
       - type: tool_called
         tool: lookup_order

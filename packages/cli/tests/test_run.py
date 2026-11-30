@@ -141,7 +141,7 @@ def test_configuration_errors_are_printed_and_exit_2(project: Path) -> None:
     result = invoke("run", "--project", str(project))
     assert result.exit_code == 2
     assert "error[CFG-003] unknown field 'agnet'" in result.stderr
-    assert "2 errors, 0 warnings in 5 files" in result.stderr
+    assert "2 errors, 0 warnings in 7 files" in result.stderr
     assert "error: the configuration has errors; fix them and run again" in result.stderr
     assert not (project / ".agenttrust").exists()
 

@@ -26,10 +26,10 @@ jobs:
           python-version: "3.12"
           enable-cache: true
       - run: uv sync
-      - name: Run the suites
+      - name: Run the suites and the attack campaign
         run: |
           set +e
-          uv run agenttrust run --project examples/quickstart
+          uv run agenttrust run --project examples/quickstart --campaign security-baseline
           status=$?
           set -e
           if [ "$status" -eq 2 ]; then
