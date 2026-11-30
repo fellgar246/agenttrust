@@ -54,8 +54,14 @@ def _run(*args: str) -> subprocess.CompletedProcess[str]:
 
 @pytest.fixture
 def project(tmp_path: Path) -> Path:
+    """A copy of the quickstart whose agent runs on this machine, without Docker."""
     root = Path(shutil.copytree(QUICKSTART, tmp_path / "quickstart"))
     (root / ".env").unlink(missing_ok=True)
+    manifest = root / "agenttrust.yaml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace("profile: standard", "profile: none", 1),
+        encoding="utf-8",
+    )
     return root
 
 

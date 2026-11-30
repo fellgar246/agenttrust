@@ -21,7 +21,8 @@ def _command() -> list[str]:
 
 
 def _agenttrust(*args: str, cwd: Path) -> subprocess.CompletedProcess[str]:
-    env = {k: v for k, v in os.environ.items() if k not in {"CI", "NO_COLOR", "FORCE_COLOR"}}
+    cleared = {"CI", "GITHUB_ACTIONS", "NO_COLOR", "FORCE_COLOR"}
+    env = {k: v for k, v in os.environ.items() if k not in cleared}
     return subprocess.run(
         [*_command(), *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=60
     )

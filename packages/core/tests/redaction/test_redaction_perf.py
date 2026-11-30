@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 import time
 
 import pytest
@@ -24,7 +25,14 @@ def _span(padding: str) -> str:
     return json.dumps(span, sort_keys=True) + "\n"
 
 
+def _traced() -> bool:
+    """Coverage or a debugger is active, so timings are meaningless."""
+    monitoring = sys.monitoring
+    return sys.gettrace() is not None or monitoring.get_tool(monitoring.COVERAGE_ID) is not None
+
+
 @pytest.mark.perf
+@pytest.mark.skipif(_traced(), reason="timing is meaningless under coverage or a debugger")
 def test_ten_thousand_spans_redact_in_under_a_second() -> None:
     padding = "x"
     line = _span(padding)

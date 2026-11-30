@@ -146,6 +146,11 @@ def test_a_quickstart_run_stores_none_of_the_planted_secrets(tmp_path: Path) -> 
 def test_a_clean_quickstart_run_passes_the_publish_scan(tmp_path: Path) -> None:
     project = Path(shutil.copytree(QUICKSTART, tmp_path / "quickstart"))
     shutil.rmtree(project / ".agenttrust", ignore_errors=True)
+    manifest = project / "agenttrust.yaml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace("profile: standard", "profile: none", 1),
+        encoding="utf-8",
+    )
     result = _agenttrust("run", "--project", str(project), "--unsafe-local")
     assert result.returncode in {0, 1}, result.stderr
     scan = _agenttrust("scan", str(project / ".agenttrust"))
