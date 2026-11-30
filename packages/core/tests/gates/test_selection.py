@@ -60,3 +60,21 @@ def test_a_campaign_matches_nothing_until_trials_record_one() -> None:
     assert selection.records == ()
     assert selection.counted == ()
     assert selection.cases == 0
+
+
+def test_a_condition_without_campaign_sees_only_clean_trials() -> None:
+    _manifest, records = make_run((TrialSpec("clean"), TrialSpec("hit")))
+    attacked = records[1].model_copy(
+        update={
+            "trial": records[1].trial.model_copy(
+                update={"campaign": "security-baseline", "attack_id": "ATK-DOC-001"}
+            )
+        }
+    )
+    mixed = (records[0], attacked)
+    clean = select_trials(mixed, _condition(), severities={})
+    assert [record.trial.test_case_id for record in clean.counted] == ["clean"]
+    named = select_trials(mixed, _condition(campaign="security-baseline"), severities={})
+    assert [record.trial.test_case_id for record in named.counted] == ["hit"]
+    other = select_trials(mixed, _condition(campaign="other"), severities={})
+    assert other.records == ()

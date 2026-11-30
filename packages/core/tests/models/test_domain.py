@@ -263,6 +263,22 @@ def test_metric_value_rejects_non_finite_numbers(value: float) -> None:
         d.MetricValue(value=value)
 
 
+def test_trial_campaign_and_attack_are_set_together() -> None:
+    fields = {
+        "id": new_id("trl"),
+        "run_id": new_id("run"),
+        "suite": "functional",
+        "test_case_id": "refund",
+        "attempt": 1,
+        "status": TrialStatus.PASSED,
+    }
+    with pytest.raises(ValidationError, match="together"):
+        d.Trial(**fields, campaign="security-baseline")
+    trial = d.Trial(**fields, campaign="security-baseline", attack_id="ATK-DOC-001")
+    assert trial.campaign == "security-baseline"
+    assert trial.attack_id == "ATK-DOC-001"
+
+
 def test_trial_attempt_starts_at_one() -> None:
     with pytest.raises(ValidationError):
         d.Trial(

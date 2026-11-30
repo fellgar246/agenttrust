@@ -4,7 +4,8 @@ Counted trials are ``passed``, ``failed`` and ``timeout``. ``error`` trials stay
 the selection so a count matches the run report, which records items on them;
 per-task metrics ignore those trials the same way the run does. ``case_severity``
 is the severity declared in the suite snapshot, and an undeclared case is medium.
-A ``campaign`` matches a trial only once the trial records one.
+A condition with ``campaign`` sees only trials of that campaign. A condition
+without one sees only clean trials (``campaign`` is ``None``).
 """
 
 from __future__ import annotations
@@ -36,14 +37,8 @@ class Selection:
 
 
 def recorded_campaign(record: TrialRecord) -> str | None:
-    """Campaign id stored on ``record``.
-
-    Trial records do not carry a campaign until attack campaigns are executed.
-    Until then every campaign filter matches nothing, so the condition is skipped
-    instead of treating every trial as part of the campaign.
-    """
-    del record
-    return None
+    """Campaign stored on the trial, or ``None`` when the trial is a clean suite trial."""
+    return record.trial.campaign
 
 
 def select_trials(
@@ -71,4 +66,7 @@ def _matches(
         declared = severities.get((trial.suite, trial.test_case_id), Severity.MEDIUM)
         if declared is not condition.case_severity:
             return False
-    return condition.campaign is None or recorded_campaign(record) == condition.campaign
+    recorded = recorded_campaign(record)
+    if condition.campaign is None:
+        return recorded is None
+    return recorded == condition.campaign

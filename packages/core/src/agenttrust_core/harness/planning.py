@@ -205,6 +205,8 @@ class PlannedTrial(ATModel):
     case: TestCase
     attempt: Annotated[int, Field(ge=1)]
     seed: Annotated[int, Field(ge=0, le=MAX_SEED)]
+    campaign: Slug | None = None
+    """Attack campaign this trial belongs to. ``None`` for a clean suite trial."""
 
 
 class RunPlan(ATModel):

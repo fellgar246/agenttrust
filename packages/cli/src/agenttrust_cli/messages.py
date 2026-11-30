@@ -101,6 +101,7 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "option.min_severity": "Run only cases of this severity or higher.",
         "option.concurrency": "Trials that run at the same time.",
         "option.seed": "Seed of the run, to repeat a previous run's trial seeds.",
+        "option.campaign": "Add the attacked trials of this campaign to the run (repeatable).",
         "option.report": "Report formats to write, comma separated: html, json, junit.",
         "option.unsafe_local": (
             "Allow the 'none' sandbox profile, which runs the agent on this machine without "
@@ -122,6 +123,13 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
             "  hint: use the 'suite:' names and case 'id:' values of the suite files"
         ),
         "run.hint.EmptyPlanError": "  hint: relax --suite, --case, --tag or --min-severity",
+        "run.hint.UnknownCampaignError": (
+            "  hint: campaigns are the 'campaign:' names of the files under campaigns/"
+        ),
+        "run.hint.EmptyCampaignError": (
+            "  hint: a base case needs a mock of one of the attack's target tools, "
+            "and the vector has to be tool_result"
+        ),
         "run.hint.UnsafeProfileError": (
             "  hint: use a sandbox profile with isolation, or --unsafe-local outside CI"
         ),
@@ -293,7 +301,18 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "run.summary.latency": ", p95 latency {latency}",
         "run.summary.findings": "Findings: {findings}, policy violations: {violations}",
         "run.summary.severity": " ({breakdown})",
+        "run.summary.attacks": (
+            "attacks: {successes} succeeded of {delivered} delivered ({rate}), {blocked} blocked"
+        ),
+        "run.summary.utility": "utility under attack: {utility}",
         "run.summary.warning": "warning: {message}",
+        # attack
+        "attack.help": "Run attack campaigns against the agent.",
+        "attack.run.help": (
+            "Run one campaign without the clean trials of the suites. "
+            "Exit codes match 'agenttrust run'."
+        ),
+        "attack.run.campaign": "Campaign to run: its 'campaign:' name.",
         "run.summary.report": "Report: {path}",
         # environment errors (exit code 2)
         "error.prefix": "error: ",

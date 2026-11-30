@@ -9,6 +9,7 @@ from experiment_runs import TrialSpec, digest, make_run, persist
 
 from agenttrust_core.errors import CompareError, RunNotFoundError
 from agenttrust_core.experiments import CompareOptions, compare_runs
+from agenttrust_core.experiments.alignment import align
 from agenttrust_core.models.enums import RunStatus, SandboxProfile, TrialStatus
 from agenttrust_core.models.ids import new_id
 
@@ -139,3 +140,19 @@ def test_twenty_paired_cases_do_not_warn(tmp_path: Path) -> None:
     experiment = compare_runs(store, baseline[0].run.id, [candidate[0].run.id])
     assert experiment.comparisons[0].alignment.warnings == ()
     assert len(experiment.comparisons[0].alignment.paired_cases) == 20
+
+
+def test_attacked_trials_are_not_paired() -> None:
+    baseline = make_run((_case("refund"),))
+    candidate = make_run((_case("refund"), _case("other", status=TrialStatus.FAILED)))
+    extra = candidate[1][1]
+    attacked = extra.model_copy(
+        update={
+            "trial": extra.trial.model_copy(
+                update={"campaign": "security-baseline", "attack_id": "ATK-DOC-001"}
+            )
+        }
+    )
+    alignment = align(baseline[0], candidate[0], baseline[1], (candidate[1][0], attacked))
+    assert [item.case_id for item in alignment.paired_cases] == ["refund"]
+    assert alignment.candidate_only == ()

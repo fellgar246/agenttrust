@@ -7,7 +7,13 @@ version = "0.0.0"
 description = "AgentTrust monorepo root (not published)."
 requires-python = ">=3.12"
 license = "Apache-2.0"
-dependencies = ["agenttrust-core", "agenttrust-cli", "agenttrust-sandbox", "agenttrust"]
+dependencies = [
+    "agenttrust-core",
+    "agenttrust-adversarial",
+    "agenttrust-cli",
+    "agenttrust-sandbox",
+    "agenttrust",
+]
 
 [dependency-groups]
 dev = [
@@ -32,6 +38,7 @@ members = ["packages/*"]
 
 [tool.uv.sources]
 agenttrust-core = { workspace = true }
+agenttrust-adversarial = { workspace = true }
 agenttrust-cli = { workspace = true }
 agenttrust-sandbox = { workspace = true }
 agenttrust = { workspace = true }
@@ -40,7 +47,13 @@ agenttrust = { workspace = true }
 [tool.ruff]
 target-version = "py312"
 line-length = 100
-src = ["packages/core/src", "packages/cli/src", "packages/sandbox/src", "packages/sdk/src"]
+src = [
+    "packages/core/src",
+    "packages/adversarial/src",
+    "packages/cli/src",
+    "packages/sandbox/src",
+    "packages/sdk/src",
+]
 # Code blocks in Markdown docs are illustrative: ruff leaves them alone.
 extend-exclude = ["*.md"]
 
@@ -73,13 +86,25 @@ select = [
 "packages/sandbox/tests/runners/**" = ["S101", "S108", "S603", "S606", "T201"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["agenttrust_core", "agenttrust_cli", "agenttrust_sandbox", "agenttrust"]
+known-first-party = [
+    "agenttrust_core",
+    "agenttrust_adversarial",
+    "agenttrust_cli",
+    "agenttrust_sandbox",
+    "agenttrust",
+]
 
 # ---------------------------------------------------------------- mypy
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["packages/core/src", "packages/cli/src", "packages/sandbox/src", "packages/sdk/src"]
+files = [
+    "packages/core/src",
+    "packages/adversarial/src",
+    "packages/cli/src",
+    "packages/sandbox/src",
+    "packages/sdk/src",
+]
 warn_unreachable = true
 enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
 plugins = ["pydantic.mypy"]
@@ -94,6 +119,7 @@ warn_required_dynamic_aliases = true
 minversion = "8.0"
 testpaths = [
     "packages/core/tests",
+    "packages/adversarial/tests",
     "packages/cli/tests",
     "packages/sandbox/tests",
     "packages/sdk/tests",
@@ -108,6 +134,7 @@ pythonpath = [
     "packages/core/tests/gates",
     "packages/core/tests/reporting",
     "packages/core/tests/evaluators",
+    "packages/adversarial/tests",
     "packages/cli/tests",
     "packages/sandbox/tests",
     "packages/sdk/tests",
@@ -123,7 +150,13 @@ markers = [
 
 # ---------------------------------------------------------------- coverage
 [tool.coverage.run]
-source = ["agenttrust_core", "agenttrust_cli", "agenttrust_sandbox", "agenttrust"]
+source = [
+    "agenttrust_core",
+    "agenttrust_adversarial",
+    "agenttrust_cli",
+    "agenttrust_sandbox",
+    "agenttrust",
+]
 branch = true
 
 [tool.coverage.report]

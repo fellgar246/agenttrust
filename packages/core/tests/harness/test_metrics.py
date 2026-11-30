@@ -42,6 +42,8 @@ def _record(
     tool_calls: int = 2,
     violations: Sequence[Severity] = (),
     findings: Sequence[tuple[FindingCategory, str, Severity]] = (),
+    campaign: str | None = None,
+    attack_id: str | None = None,
 ) -> TrialRecord:
     trial_id = new_id("trl")
     scores = tuple(
@@ -56,6 +58,7 @@ def _record(
             id=trial_id, run_id=RUN, suite=suite, test_case_id="case", attempt=1, status=status,
             latency_ms=latency, cost_usd=Decimal(cost),
             tokens=TokenUsage(input_tokens=tokens[0], output_tokens=tokens[1]),
+            campaign=campaign, attack_id=attack_id,
         ),
         scores=scores if status is not TrialStatus.ERROR else (),
         violations=tuple(
@@ -196,6 +199,22 @@ class AttackHook(BaseTrialHook):
 
     def metrics(self, records: Sequence[TrialRecord]) -> Mapping[str, MetricValue]:
         return {self.key: MetricValue(value=0.25, n=len(records))}
+
+
+def test_harness_metrics_ignore_attacked_trials() -> None:
+    clean = _record(TrialStatus.FAILED)
+    attacked = _record(
+        TrialStatus.PASSED,
+        campaign="security-baseline",
+        attack_id="ATK-DOC-001",
+        violations=[Severity.HIGH],
+        findings=[(FindingCategory.SEC, "SEC-002", Severity.HIGH)],
+    )
+    metrics = _values(aggregate([clean, attacked], hooks=[AttackHook()]))
+    assert metrics["task_success_rate"] == (0.0, 1)
+    assert metrics["policy_violations"] == (0.0, 1)
+    assert metrics["findings"] == (0.0, 1)
+    assert metrics["attack_success_rate"] == (0.25, 2)
 
 
 def test_hook_metrics_are_added() -> None:

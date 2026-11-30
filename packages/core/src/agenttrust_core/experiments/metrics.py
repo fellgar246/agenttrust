@@ -17,6 +17,7 @@ import numpy as np
 import numpy.typing as npt
 
 from agenttrust_core.errors import CompareError
+from agenttrust_core.experiments.alignment import functional_trials
 from agenttrust_core.harness.metrics import aggregate, metric_key
 from agenttrust_core.harness.pipeline import HARNESS_EVALUATOR_ID
 from agenttrust_core.models.domain import MetricDiff, MetricValue, TrialRecord
@@ -118,8 +119,11 @@ def metric_diffs(
 
     Severity breakdowns keep a raw p-value and stay out of the Holm family. Mean
     metrics also carry the effective sample size and, when the difference is not
-    significant, how many cases would detect it.
+    significant, how many cases would detect it. Attacked trials are excluded:
+    they share the base case id and would mix the two populations.
     """
+    baseline_records = functional_trials(baseline_records)
+    candidate_records = functional_trials(candidate_records)
     keys = tuple(paired)
     key_set = set(keys)
     baseline_selected = _selected(baseline_records, key_set)

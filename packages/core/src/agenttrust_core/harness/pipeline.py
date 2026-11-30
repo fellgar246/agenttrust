@@ -317,6 +317,8 @@ class TrialRunner:
             tokens=result.tokens,
             cost_usd=result.cost_usd,
             error=error,
+            campaign=trial.campaign,
+            attack_id=trial.case.attack_ref,
         )
 
     @staticmethod
@@ -340,6 +342,8 @@ class TrialRunner:
                 seed=trial.seed,
                 latency_ms=0,
                 error=self._stage_error(failure),
+                campaign=trial.campaign,
+                attack_id=trial.case.attack_ref,
             )
         )
 

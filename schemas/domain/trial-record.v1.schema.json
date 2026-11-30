@@ -209,10 +209,38 @@
     "Trial": {
       "additionalProperties": false,
       "properties": {
+        "attack_id": {
+          "anyOf": [
+            {
+              "pattern": "^ATK-[A-Z0-9]+(-[A-Z0-9]+)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Attack applied to this trial. Set exactly when `campaign` is set.",
+          "title": "Attack Id"
+        },
         "attempt": {
           "minimum": 1,
           "title": "Attempt",
           "type": "integer"
+        },
+        "campaign": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Attack campaign that produced this trial. `None` for a clean suite trial.",
+          "title": "Campaign"
         },
         "cost_usd": {
           "default": "0",

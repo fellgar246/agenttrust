@@ -16,6 +16,7 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
+    "agenttrust-adversarial",
     "agenttrust-core",
     "rich>=13.9",
     "typer>=0.15",
@@ -32,4 +33,5 @@ build-backend = "hatchling.build"
 packages = ["src/agenttrust_cli"]
 
 [tool.uv.sources]
+agenttrust-adversarial = { workspace = true }
 agenttrust-core = { workspace = true }

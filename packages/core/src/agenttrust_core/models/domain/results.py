@@ -16,6 +16,7 @@ from agenttrust_core.models.base import (
     Sha256Digest,
     Slug,
 )
+from agenttrust_core.models.config.attack import AttackId
 from agenttrust_core.models.domain._common import NonEmptyStr, NonNegativeInt
 from agenttrust_core.models.enums import (
     FindingCategory,
@@ -61,6 +62,16 @@ class Trial(ATModel):
     tokens: TokenUsage = Field(default_factory=TokenUsage)
     cost_usd: Money = Decimal(0)
     error: ErrorInfo | None = None
+    campaign: Slug | None = None
+    """Attack campaign that produced this trial. ``None`` for a clean suite trial."""
+    attack_id: AttackId | None = None
+    """Attack applied to this trial. Set exactly when ``campaign`` is set."""
+
+    @model_validator(mode="after")
+    def _campaign_names_its_attack(self) -> Self:
+        if (self.campaign is None) != (self.attack_id is None):
+            raise ValueError("campaign and attack_id are set together")
+        return self
 
 
 class Score(ATModel):

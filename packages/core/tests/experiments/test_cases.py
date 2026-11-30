@@ -234,3 +234,20 @@ def test_an_unreadable_severity_falls_back_to_medium(tmp_path: Path, suite: byte
         CompareOptions(resamples=32, permutations=32),
     )
     assert [item.severity for item in experiment.comparisons[0].cases] == [Severity.MEDIUM]
+
+
+def test_an_attacked_failure_does_not_change_the_case() -> None:
+    baseline = make_run((TrialSpec("refund"),))
+    candidate = make_run((TrialSpec("refund"), TrialSpec("refund", attempt=2, status=FAIL)))
+    failed = candidate[1][1]
+    attacked = failed.model_copy(
+        update={
+            "trial": failed.trial.model_copy(
+                update={"campaign": "security-baseline", "attack_id": "ATK-DOC-001"}
+            )
+        }
+    )
+    diffs = case_diffs(baseline[1], (candidate[1][0], attacked), _alignment(("refund",)))
+    assert diffs[0].candidate is not None
+    assert diffs[0].candidate.state is CaseState.PASS
+    assert diffs[0].change is CaseChange.UNCHANGED

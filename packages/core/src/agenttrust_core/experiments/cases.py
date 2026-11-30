@@ -12,6 +12,7 @@ from typing import Final
 
 from agenttrust_core.config.yaml_io import parse_yaml
 from agenttrust_core.errors import InvalidObjectKeyError, ObjectNotFoundError
+from agenttrust_core.experiments.alignment import functional_trials
 from agenttrust_core.models.domain import (
     Alignment,
     CaseDiff,
@@ -76,7 +77,10 @@ def case_diffs(
     lists the case there, and missing (``None``) when the case is one-sided.
     ``severities`` is the case severity from the suite; an unknown case is medium,
     the suite default. Error trials are ignored, as they are in the run metrics.
+    Attacked trials are ignored too: a campaign reuses the base case id.
     """
+    baseline_trials = functional_trials(baseline_trials)
+    candidate_trials = functional_trials(candidate_trials)
     baseline = _counted(baseline_trials)
     candidate = _counted(candidate_trials)
     on_baseline, on_candidate = _sides(alignment)

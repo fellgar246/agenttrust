@@ -1,6 +1,7 @@
 [importlinter]
 root_packages =
     agenttrust_core
+    agenttrust_adversarial
     agenttrust_cli
     agenttrust_sandbox
     agenttrust
@@ -40,6 +41,17 @@ forbidden_modules =
     agenttrust
     agenttrust_sandbox
     agenttrust_adversarial
+
+# The attack package implements a harness port. It depends on the core only.
+[importlinter:contract:adversarial-independent-of-runtime]
+name = agenttrust_adversarial does not depend on the CLI, the SDK or the sandbox
+type = forbidden
+source_modules =
+    agenttrust_adversarial
+forbidden_modules =
+    agenttrust
+    agenttrust_cli
+    agenttrust_sandbox
 
 # The sandbox runs the agent runner as a separate process: it talks to it through the
 # protocol defined in the core, never by importing the SDK, and knows nothing of the CLI.

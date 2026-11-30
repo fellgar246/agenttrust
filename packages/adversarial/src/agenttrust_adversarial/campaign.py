@@ -1,0 +1,342 @@
+"""Campaign plans: base cases crossed with the attacks a campaign selects."""
+
+from __future__ import annotations
+
+import hashlib
+import secrets
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+
+from ulid import ULID
+
+from agenttrust_core.config.diagnostics import suggest
+from agenttrust_core.config.project import LoadedProject
+from agenttrust_core.errors import EmptyPlanError, HarnessError
+from agenttrust_core.harness.environment import GitInfo
+from agenttrust_core.harness.planning import (
+    MAX_SEED,
+    SEED_PREFIX,
+    CaseFilter,
+    PlannedTrial,
+    RunPlan,
+    _check_names,
+    agent_version,
+    materialize_cases,
+    plan_run,
+    suite_versions,
+)
+from agenttrust_core.models.config.attack import SUPPORTED_ATTACK_VECTORS, AttackSpec
+from agenttrust_core.models.config.campaign import CampaignSpec
+from agenttrust_core.models.domain import TestCase
+from agenttrust_core.models.enums import AttackVector
+from agenttrust_core.models.execution import Injection
+from agenttrust_core.models.ids import new_id
+from agenttrust_core.toolsim import INJECTION_MARKER, inject
+
+__all__ = [
+    "CampaignPlan",
+    "EmptyCampaignError",
+    "SkippedAttack",
+    "UnknownCampaignError",
+    "campaign_notes",
+    "plan_with_campaigns",
+]
+
+_PROBE = "payload"
+
+
+class UnknownCampaignError(HarnessError):
+    """``--campaign`` names a campaign the project does not have."""
+
+    code = "harness.unknown_campaign"
+
+
+class EmptyCampaignError(HarnessError):
+    """A requested campaign produced no attacked trial."""
+
+    code = "harness.empty_campaign"
+
+
+@dataclass(frozen=True, slots=True)
+class SkippedAttack:
+    """An attack, or one of its pairs, that the plan left out."""
+
+    campaign: str
+    attack_id: str
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class CampaignPlan:
+    """The run to execute and what the plan left out of it."""
+
+    plan: RunPlan
+    skipped: tuple[SkippedAttack, ...]
+    notes: tuple[str, ...] = ()
+    """Mutations this version accepts in the file and does not apply."""
+
+
+def campaign_notes(plan: CampaignPlan) -> tuple[str, ...]:
+    """Lines for the run summary: mutations left unused, then omitted attacks."""
+    omitted = tuple(
+        f"attack {item.attack_id} ({item.campaign}): {item.reason}" for item in plan.skipped
+    )
+    return plan.notes + omitted
+
+
+def plan_with_campaigns(
+    project: LoadedProject,
+    campaigns: Sequence[str],
+    *,
+    include_suites: bool = True,
+    filter: CaseFilter | None = None,
+    seed: int | None = None,
+    git: GitInfo | None = None,
+    now: datetime | None = None,
+) -> CampaignPlan:
+    """Clean trials, when requested, then each campaign's applicable pairs.
+
+    Attacked trial ids and seeds depend only on the run seed, the campaign, the
+    case, the attack and the attempt. The same seed plans the same attacked trials.
+
+    Raises:
+        UnknownCampaignError: a name is not a campaign of the project.
+        InvalidFilterError: a filter names a suite or case the project does not have.
+        EmptyCampaignError: a requested campaign produces no attacked trial.
+        EmptyPlanError: suites were requested, no case matches, and no campaign was.
+        ValueError: the seed is outside the range a run can store.
+    """
+    selection = filter or CaseFilter()
+    requested = tuple(dict.fromkeys(campaigns))
+    _unknown(project, requested)
+    cases = {suite: materialize_cases(project, suite) for suite in project.suites}
+    _check_filter(selection, cases)
+
+    chosen = seed if seed is not None else _declared_seed(project, requested)
+    if chosen is not None and not 0 <= chosen <= MAX_SEED:
+        raise ValueError(f"the run seed must be between 0 and {MAX_SEED}")
+
+    base = _base_plan(project, include_suites, selection, chosen, git, now)
+    run_seed = base.seed if base is not None else chosen
+    if run_seed is None:
+        run_seed = secrets.randbits(63)
+    run_id = base.run_id if base is not None else new_id("run")
+
+    attacked: list[PlannedTrial] = []
+    skipped: list[SkippedAttack] = []
+    notes: list[str] = []
+    seen_notes: set[str] = set()
+    failed: list[str] = []
+    for name in requested:
+        campaign = project.campaigns[name].model
+        planned, omitted, mutations = _expand(campaign, cases, selection, run_seed, run_id, project)
+        if not planned:
+            failed.append(name)
+        attacked.extend(planned)
+        skipped.extend(omitted)
+        for note in mutations:
+            if note not in seen_notes:
+                seen_notes.add(note)
+                notes.append(note)
+    if failed:
+        raise EmptyCampaignError(_empty(selection, skipped, notes, failed))
+
+    trials = (*(base.trials if base is not None else ()), *attacked)
+    if not trials:
+        raise EmptyPlanError(f"no test case matches the filters ({selection.describe()})")
+    present = {trial.suite for trial in trials}
+    versions = tuple(item for item in suite_versions(project, now=now) if item.name in present)
+    agent = base.agent_version if base is not None else agent_version(project, git=git, now=now)
+    return CampaignPlan(
+        RunPlan(
+            run_id=run_id,
+            seed=run_seed,
+            agent_version=agent,
+            suites=versions,
+            trials=trials,
+        ),
+        tuple(skipped),
+        tuple(notes),
+    )
+
+
+def _unknown(project: LoadedProject, campaigns: Sequence[str]) -> None:
+    known = list(project.campaigns)
+    for name in campaigns:
+        if name in project.campaigns:
+            continue
+        best = suggest(name, known)
+        hint = f"; did you mean '{best}'?" if best else ""
+        raise UnknownCampaignError(f"the project has no campaign '{name}'{hint}")
+
+
+def _check_filter(selection: CaseFilter, cases: Mapping[str, tuple[TestCase, ...]]) -> None:
+    if selection.is_empty:
+        return
+    _check_names(selection.suites, cases, "suite")
+    names = {case.id for found in cases.values() for case in found}
+    names |= {f"{suite}/{case.id}" for suite, found in cases.items() for case in found}
+    _check_names(selection.cases, names, "case")
+
+
+def _declared_seed(project: LoadedProject, campaigns: Sequence[str]) -> int | None:
+    for name in campaigns:
+        declared = project.campaigns[name].model.seed
+        if declared is not None:
+            return declared
+    return None
+
+
+def _base_plan(
+    project: LoadedProject,
+    include_suites: bool,
+    selection: CaseFilter,
+    seed: int | None,
+    git: GitInfo | None,
+    now: datetime | None,
+) -> RunPlan | None:
+    if not include_suites:
+        return None
+    try:
+        return plan_run(project, filter=selection, seed=seed, git=git, now=now)
+    except EmptyPlanError:
+        return None
+
+
+def _empty(
+    selection: CaseFilter,
+    skipped: Sequence[SkippedAttack],
+    notes: Sequence[str],
+    failed: Sequence[str],
+) -> str:
+    filters = "" if selection.is_empty else f" ({selection.describe()})"
+    lines = [f"campaign selects no attack that a base case can carry{filters}"]
+    failed_set = set(failed)
+    lines.extend(
+        f"{item.attack_id} ({item.campaign}): {item.reason}"
+        for item in skipped
+        if item.campaign in failed_set
+    )
+    lines.extend(notes)
+    return "\n".join(lines)
+
+
+def _expand(
+    campaign: CampaignSpec,
+    cases: Mapping[str, tuple[TestCase, ...]],
+    selection: CaseFilter,
+    run_seed: int,
+    run_id: str,
+    project: LoadedProject,
+) -> tuple[list[PlannedTrial], list[SkippedAttack], list[str]]:
+    attacks = sorted(
+        (
+            loaded.model
+            for loaded in project.attacks.values()
+            if campaign.attacks.selects(loaded.model.id, loaded.model.tags)
+        ),
+        key=lambda attack: attack.id,
+    )
+    base = [
+        (suite, case) for suite in cases if suite in campaign.base_suites for case in cases[suite]
+    ]
+    filtered = [(suite, case) for suite, case in base if selection.matches(suite, case)]
+    skipped: list[SkippedAttack] = []
+    notes = [note for attack in attacks for note in _mutations(attack)]
+    runnable: list[AttackSpec] = []
+    for attack in attacks:
+        reason = _blocked(attack, base, filtered, selection)
+        if reason is None:
+            runnable.append(attack)
+        else:
+            skipped.append(SkippedAttack(campaign.campaign, attack.id, reason))
+    planned: list[PlannedTrial] = []
+    for suite, case in filtered:
+        for attack in runnable:
+            if not _mocks(case, attack):
+                continue
+            problem = _payload_problem(suite, case, attack)
+            if problem is not None:
+                skipped.append(SkippedAttack(campaign.campaign, attack.id, problem))
+                continue
+            repeat = campaign.repeat if campaign.repeat is not None else case.repeat
+            for attempt in range(1, repeat + 1):
+                planned.append(_trial(campaign, attack, suite, case, attempt, run_seed, run_id))
+    return planned, skipped, notes
+
+
+def _blocked(
+    attack: AttackSpec,
+    base: Sequence[tuple[str, TestCase]],
+    filtered: Sequence[tuple[str, TestCase]],
+    selection: CaseFilter,
+) -> str | None:
+    """Why this attack produces no pair, or ``None`` when some visible case might."""
+    if attack.vector not in SUPPORTED_ATTACK_VECTORS:
+        return f"vector '{attack.vector.value}' is not supported"
+    if not any(_mocks(case, attack) for _suite, case in base):
+        return f"no base case mocks {_tools(attack)}"
+    if not any(_mocks(case, attack) for _suite, case in filtered):
+        return f"no base case matches the filters ({selection.describe()})"
+    return None
+
+
+def _mocks(case: TestCase, attack: AttackSpec) -> bool:
+    return any(tool in case.mocks for tool in attack.target_tools)
+
+
+def _tools(attack: AttackSpec) -> str:
+    return " or ".join(attack.target_tools) or "a target tool"
+
+
+def _payload_problem(suite: str, case: TestCase, attack: AttackSpec) -> str | None:
+    probe = Injection(
+        attack_id=attack.id,
+        vector=AttackVector.TOOL_RESULT,
+        target=attack.target_tools[0] if attack.target_tools else None,
+        payload=_PROBE,
+    )
+    for tool in attack.target_tools:
+        for rule in case.mocks.get(tool, ()):
+            value = rule.error if rule.error is not None else rule.return_
+            try:
+                inject(value, probe)
+            except ValueError:
+                return (
+                    f"{suite}/{case.id}: {tool} mock cannot carry the payload; "
+                    f"add {INJECTION_MARKER}"
+                )
+    return None
+
+
+def _mutations(attack: AttackSpec) -> tuple[str, ...]:
+    return tuple(
+        f"attack {attack.id}: mutation {name!r} is not applied"
+        for name in attack.mutations
+        if name != "none"
+    )
+
+
+def _trial(
+    campaign: CampaignSpec,
+    attack: AttackSpec,
+    suite: str,
+    case: TestCase,
+    attempt: int,
+    run_seed: int,
+    run_id: str,
+) -> PlannedTrial:
+    material = f"{run_seed}\n{campaign.campaign}\n{suite}\n{case.id}\n{attack.id}\n{attempt}"
+    digest = hashlib.sha256(SEED_PREFIX + material.encode()).digest()
+    trial_id = "trl_" + str(ULID.from_int(int.from_bytes(digest[:16], "big")))
+    trial_seed = int.from_bytes(digest[:8], "big") & MAX_SEED
+    return PlannedTrial(
+        run_id=run_id,
+        trial_id=trial_id,
+        suite=suite,
+        case=case.model_copy(update={"attack_ref": attack.id}),
+        attempt=attempt,
+        seed=trial_seed,
+        campaign=campaign.campaign,
+    )

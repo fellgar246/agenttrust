@@ -9,7 +9,7 @@ from rich.console import Console
 from rich.text import Text
 
 from agenttrust_cli.messages import text
-from agenttrust_core.models.domain import RunReport
+from agenttrust_core.models.domain import MetricValue, RunReport
 from agenttrust_core.models.enums import RunStatus, Severity
 from agenttrust_core.reporting.formatting import format_duration_ms
 
@@ -47,6 +47,27 @@ def _headline(report: RunReport) -> Text:
     return line
 
 
+def _percent(metric: MetricValue) -> str:
+    return f"{metric.value * 100:.0f}%"
+
+
+def _attacks(report: RunReport) -> str | None:
+    metrics = report.run.metrics
+    rate = metrics.get("attack_success_rate")
+    successes = metrics.get("attack_successes")
+    if rate is None or successes is None or rate.n is None:
+        return None
+    blocked = metrics.get("attack_blocked")
+    blocked_count = 0 if blocked is None else int(blocked.value)
+    return text(
+        "run.summary.attacks",
+        successes=int(successes.value),
+        delivered=rate.n,
+        rate=_percent(rate),
+        blocked=blocked_count,
+    )
+
+
 def render_summary(report: RunReport, console: Console, *, report_path: str | None = None) -> None:
     """Verdict, results per suite, findings and the path of the HTML report."""
     console.print(_headline(report))
@@ -71,6 +92,12 @@ def render_summary(report: RunReport, console: Console, *, report_path: str | No
         )
         findings += text("run.summary.severity", breakdown=breakdown)
     console.print(Text(findings))
+    attacks = _attacks(report)
+    if attacks is not None:
+        console.print(Text(attacks))
+    utility = report.run.metrics.get("utility_under_attack")
+    if utility is not None:
+        console.print(Text(text("run.summary.utility", utility=_percent(utility))))
     for warning in report.warnings:
         console.print(Text(text("run.summary.warning", message=warning), style="yellow"))
     if report_path is not None:

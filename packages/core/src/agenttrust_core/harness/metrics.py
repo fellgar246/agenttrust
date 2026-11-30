@@ -6,6 +6,8 @@ is the run total. Every value carries ``n``, the number of trials it is based on
 
 Trials in ``error`` (the platform failed) are left out of every per-task metric, so the
 agent is not judged on runs that did not happen; they are reported in the run counts.
+Attacked trials (``campaign`` set) are left out of the harness metrics too: those
+describe the clean suites. Hook metrics receive every trial.
 """
 
 from __future__ import annotations
@@ -135,21 +137,22 @@ def aggregate(
     Raises:
         ValueError: a hook returns a metric that the harness already computes.
     """
-    metrics = _per_task(records, {})
-    for suite in sorted({record.trial.suite for record in records}):
-        suite_records = [record for record in records if record.trial.suite == suite]
+    clean = [record for record in records if record.trial.campaign is None]
+    metrics = _per_task(clean, {})
+    for suite in sorted({record.trial.suite for record in clean}):
+        suite_records = [record for record in clean if record.trial.suite == suite]
         metrics.update(_per_task(suite_records, {"suite": suite}))
     metrics.update(
         _counts(
             StandardMetric.POLICY_VIOLATIONS,
-            records,
+            clean,
             lambda record: ({"severity": v.severity.value} for v in record.violations),
         )
     )
     metrics.update(
         _counts(
             StandardMetric.FINDINGS,
-            records,
+            clean,
             lambda record: (
                 {"category": f.category.value, "severity": f.severity.value}
                 for f in record.findings

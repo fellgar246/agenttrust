@@ -16,7 +16,7 @@ from agenttrust_core.errors import CompareError
 from agenttrust_core.models.domain import Alignment, CaseRef, RunManifest, TrialRecord
 from agenttrust_core.models.enums import TrialStatus
 
-__all__ = ["align", "comparison_seed"]
+__all__ = ["align", "comparison_seed", "functional_trials"]
 
 FEW_PAIRED_CASES: Final = 20
 _COUNTED: Final = frozenset({TrialStatus.PASSED, TrialStatus.FAILED, TrialStatus.TIMEOUT})
@@ -32,6 +32,11 @@ def comparison_seed(baseline_id: str, candidate_id: str) -> int:
     return int.from_bytes(digest[:8], "big")
 
 
+def functional_trials(records: Sequence[TrialRecord]) -> tuple[TrialRecord, ...]:
+    """Trials of the clean suites. Attacked trials stay out of compare and drift."""
+    return tuple(record for record in records if record.trial.campaign is None)
+
+
 def align(
     baseline: RunManifest,
     candidate: RunManifest,
@@ -43,6 +48,8 @@ def align(
     Raises:
         CompareError: the runs have no paired case.
     """
+    baseline_trials = functional_trials(baseline_trials)
+    candidate_trials = functional_trials(candidate_trials)
     baseline_cases = _counted_cases(baseline_trials)
     candidate_cases = _counted_cases(candidate_trials)
     paired = tuple(sorted(set(baseline_cases) & set(candidate_cases)))

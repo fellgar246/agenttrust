@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import signal
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from types import FrameType
 from typing import Annotated, Final
@@ -14,6 +15,7 @@ import typer
 from rich.console import Console
 from rich.text import Text
 
+from agenttrust_adversarial import AttackHook, campaign_notes, plan_with_campaigns
 from agenttrust_cli.components import ComponentUnavailableError, load_components
 from agenttrust_cli.logs import capture_log
 from agenttrust_cli.messages import CATALOG, text
@@ -30,7 +32,7 @@ from agenttrust_core.harness import (
     RunPlan,
     execute_run,
 )
-from agenttrust_core.harness.environment import ci_provider
+from agenttrust_core.harness.environment import ci_provider, git_info
 from agenttrust_core.logging import get_logger
 from agenttrust_core.models.domain import RunManifest, TrialRecord
 from agenttrust_core.models.enums import RunStatus, RunTrigger, SandboxProfile, Severity
@@ -38,7 +40,7 @@ from agenttrust_core.reporting import REPORT_FILES, ReportFormat, build_report, 
 from agenttrust_core.store import ResultStore, open_local_store
 from agenttrust_core.store.layout import artifact_key, store_root
 
-__all__ = ["RUN_LOG", "SignalStop", "parse_formats", "run"]
+__all__ = ["RUN_LOG", "SignalStop", "execute", "parse_formats", "run"]
 
 RUN_LOG: Final = "logs/run.log"
 _DEFAULT_REPORTS: Final = "html,json,junit"
@@ -159,6 +161,15 @@ def _load_components(loaded: LoadedProject, errors: Console) -> HarnessComponent
         ) from None
 
 
+def _cannot_start(errors: Console, error: HarnessError) -> typer.Exit:
+    hint = f"run.hint.{type(error).__name__}"
+    return fail(
+        errors,
+        text("run.cannot_start", reason=error),
+        text(hint) if hint in CATALOG else None,
+    )
+
+
 def _execute(
     loaded: LoadedProject,
     store: ResultStore,
@@ -167,23 +178,25 @@ def _execute(
     signals: SignalStop,
     progress: _RunLog,
     errors: Console,
+    plan: RunPlan | None = None,
 ) -> RunManifest | None:
     """Run it; ``None`` when a second Ctrl-C stopped it (the run is closed as cancelled)."""
     try:
         with _handle_signals(signals):
             return execute_run(
-                loaded, store, components, options, observer=progress, stop=signals.stop
+                loaded,
+                store,
+                components,
+                options,
+                observer=progress,
+                stop=signals.stop,
+                plan=plan,
             )
     except KeyboardInterrupt:
         signals.received = signals.received or signal.SIGINT
         return None
     except HarnessError as error:
-        hint = f"run.hint.{type(error).__name__}"
-        raise fail(
-            errors,
-            text("run.cannot_start", reason=error),
-            text(hint) if hint in CATALOG else None,
-        ) from None
+        raise _cannot_start(errors, error) from None
 
 
 def run(
@@ -209,6 +222,10 @@ def run(
     seed: Annotated[
         int | None, typer.Option("--seed", help=text("option.seed"), show_default=False)
     ] = None,
+    campaign: Annotated[
+        list[str] | None,
+        typer.Option("--campaign", help=text("option.campaign"), show_default=False),
+    ] = None,
     report: Annotated[str, typer.Option("--report", help=text("option.report"))] = _DEFAULT_REPORTS,
     unsafe_local: Annotated[
         bool, typer.Option("--unsafe-local", help=text("option.unsafe_local"))
@@ -221,6 +238,43 @@ def run(
     ] = False,
     no_color: Annotated[bool, typer.Option("--no-color", help=text("option.no_color"))] = False,
 ) -> None:
+    """Run the suites, and the attacked trials of ``--campaign`` when it is set."""
+    execute(
+        project=project,
+        suite=suite,
+        case=case,
+        tag=tag,
+        min_severity=min_severity,
+        concurrency=concurrency,
+        seed=seed,
+        report=report,
+        unsafe_local=unsafe_local,
+        strict_env=strict_env,
+        lenient_env=lenient_env,
+        no_color=no_color,
+        campaigns=tuple(campaign or ()),
+        include_suites=True,
+    )
+
+
+def execute(
+    *,
+    project: Path | None,
+    suite: Sequence[str] | None,
+    case: Sequence[str] | None,
+    tag: Sequence[str] | None,
+    min_severity: Severity | None,
+    concurrency: int,
+    seed: int | None,
+    report: str,
+    unsafe_local: bool,
+    strict_env: bool,
+    lenient_env: bool,
+    no_color: bool,
+    campaigns: Sequence[str] = (),
+    include_suites: bool = True,
+) -> None:
+    """Shared body of ``agenttrust run`` and ``agenttrust attack run``."""
     formats = parse_formats(report)
     mode = resolve_mode(strict_env=strict_env, lenient_env=lenient_env)
     errors = make_console(no_color=no_color, stderr=True)
@@ -250,6 +304,32 @@ def run(
     )
 
     components = _load_components(loaded, errors)
+    plan = None
+    campaign_lines: list[str] = []
+    if campaigns:
+        try:
+            planned = plan_with_campaigns(
+                loaded,
+                campaigns,
+                include_suites=include_suites,
+                filter=options.filter,
+                seed=options.seed,
+                git=git_info(loaded.root),
+            )
+        except HarnessError as error:
+            raise _cannot_start(errors, error) from None
+        plan = planned.plan
+        campaign_lines = list(campaign_notes(planned))
+        components = replace(
+            components,
+            hooks=(
+                *components.hooks,
+                AttackHook(
+                    {item_id: item.model for item_id, item in loaded.attacks.items()},
+                    {name: loaded.campaigns[name].model for name in campaigns},
+                ),
+            ),
+        )
     try:
         store = open_local_store(root)
     except OSError as error:
@@ -259,13 +339,13 @@ def run(
     progress = _RunLog()
     with capture_log() as run_log:
         try:
-            manifest = _execute(loaded, store, components, options, signals, progress, errors)
+            manifest = _execute(loaded, store, components, options, signals, progress, errors, plan)
         except OSError as error:
             raise _unwritable(errors, error, root) from None
         run_id = progress.run_id
         if run_id is None:  # interrupted before the run was created: nothing to report
             raise typer.Exit(_exit_code(None, signals))
-        notes = [text("run.unsafe_local.note")] if unsafe else []
+        notes = ([text("run.unsafe_local.note")] if unsafe else []) + campaign_lines
         try:
             built = build_report(store, run_id, project=loaded, warnings=notes)
             written = write_reports(store, built, formats)

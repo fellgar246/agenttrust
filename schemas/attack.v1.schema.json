@@ -136,7 +136,7 @@
       "type": "string"
     },
     "payload_template": {
-      "description": "Kept verbatim: `{{…}}` placeholders are filled by the attack engine, not here.",
+      "description": "Kept verbatim. `validate` allows the markers in :data:`ATTACK_PLACEHOLDER`.",
       "minLength": 1,
       "title": "Payload Template",
       "type": "string"
