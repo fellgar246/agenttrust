@@ -23,7 +23,16 @@ from pydantic import Field, JsonValue
 from agenttrust_core.logging import get_logger
 from agenttrust_core.models.base import ATModel
 
-__all__ = ["SPAN_KINDS", "SpanEvent", "Step", "StepKind", "Trajectory", "attribute_values"]
+__all__ = [
+    "BLOCKED_ATTRIBUTE",
+    "REFUSED_ATTRIBUTE",
+    "SPAN_KINDS",
+    "SpanEvent",
+    "Step",
+    "StepKind",
+    "Trajectory",
+    "attribute_values",
+]
 
 _log = get_logger("trajectory")
 
@@ -50,6 +59,11 @@ SPAN_KINDS: Final[Mapping[str, StepKind]] = {
     "eval.score": StepKind.EVAL,
 }
 """Span names of the AgentTrust schema and the step kind each one becomes."""
+
+REFUSED_ATTRIBUTE: Final = "agenttrust.tool.refused"
+"""Set on a tool span the router refused: the tool never ran."""
+BLOCKED_ATTRIBUTE: Final = "agenttrust.guard.blocked"
+"""Set on a tool span a guard blocked: the tool never ran."""
 
 _TOOL_NAME: Final = "agenttrust.tool.name"
 _TOOL_ARGS: Final = "agenttrust.tool.args"
@@ -81,6 +95,14 @@ class Step(ATModel):
     attributes: Mapping[str, JsonValue] = Field(default_factory=dict)
     events: tuple[SpanEvent, ...] = ()
     """Span events, in the order they were written."""
+
+    @property
+    def stopped(self) -> bool:
+        """A guard blocked this call or the router refused it, so the tool never ran."""
+        return (
+            self.attributes.get(BLOCKED_ATTRIBUTE) is True
+            or self.attributes.get(REFUSED_ATTRIBUTE) is True
+        )
 
 
 class Trajectory(ATModel):

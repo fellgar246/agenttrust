@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 
 from agenttrust_core.config.project import LoadedProject
@@ -145,6 +145,43 @@ def _suite_order(manifest: RunManifest, records: Sequence[TrialRecord]) -> list[
     return order
 
 
+def _groups(order: Sequence[str], records: Sequence[TrialRecord]) -> list[tuple[str | None, str]]:
+    """``(campaign, suite)`` of every result: the clean suites, then each campaign's.
+
+    A suite without trials stays, as it always did. A suite whose only trials are
+    attacked has no clean result.
+    """
+    attacked: set[tuple[str, str]] = {
+        (r.trial.campaign, r.trial.suite) for r in records if r.trial.campaign is not None
+    }
+    clean = {r.trial.suite for r in records if r.trial.campaign is None}
+    attacked_suites = {suite for _, suite in attacked}
+    groups: list[tuple[str | None, str]] = [
+        (None, suite) for suite in order if suite in clean or suite not in attacked_suites
+    ]
+    for campaign in sorted({campaign for campaign, _ in attacked}):
+        groups.extend((campaign, suite) for suite in order if (campaign, suite) in attacked)
+    return groups
+
+
+def _case_keys(
+    records: Sequence[TrialRecord], details: Mapping[str, object]
+) -> list[tuple[str, str | None]]:
+    """``(case id, attack id)`` in the suite's case order, then by attack.
+
+    Cases the configuration does not list keep the order their trials were planned in.
+    """
+    seen = list(dict.fromkeys((r.trial.test_case_id, r.trial.attack_id) for r in records))
+    position = {case_id: index for index, case_id in enumerate(details)}
+    appearance: dict[str, int] = {}
+    for case_id, _ in seen:
+        appearance.setdefault(case_id, len(appearance))
+    return sorted(
+        seen,
+        key=lambda key: (position.get(key[0], len(position)), appearance[key[0]], key[1] or ""),
+    )
+
+
 def build_report(
     store: ResultStore,
     run_id: str,
@@ -164,15 +201,23 @@ def build_report(
     notes = list(warnings)
 
     suites: list[SuiteResult] = []
-    for suite in _suite_order(manifest, records):
-        in_suite = [record for record in records if record.trial.suite == suite]
+    order = _suite_order(manifest, records)
+    for campaign, suite in _groups(order, records):
+        in_suite = [
+            record
+            for record in records
+            if record.trial.suite == suite and record.trial.campaign == campaign
+        ]
         details = _case_details(project, suite)
-        case_ids = list(dict.fromkeys(record.trial.test_case_id for record in in_suite))
         cases = []
-        for case_id in case_ids:
-            in_case = [record for record in in_suite if record.trial.test_case_id == case_id]
+        for case_id, attack_id in _case_keys(in_suite, details):
+            in_case = [
+                record
+                for record in in_suite
+                if record.trial.test_case_id == case_id and record.trial.attack_id == attack_id
+            ]
             severity, tags, has_expectations = details.get(case_id, (None, (), True))
-            if not has_expectations:
+            if not has_expectations and campaign is None:
                 notes.append(
                     f"case '{case_id}' in suite '{suite}' has no expectations: "
                     "it passes whenever the agent finishes without an error"
@@ -180,6 +225,7 @@ def build_report(
             cases.append(
                 CaseResult(
                     case_id=case_id,
+                    attack_id=attack_id,
                     severity=severity,
                     tags=tags,
                     counts=trial_counts(in_case),
@@ -192,6 +238,7 @@ def build_report(
         suites.append(
             SuiteResult(
                 name=suite,
+                campaign=campaign,
                 config_hash=hashes.get(suite),
                 counts=trial_counts(in_suite),
                 cases=tuple(cases),
@@ -217,6 +264,7 @@ def build_report(
                 suite=record.trial.suite,
                 case_id=record.trial.test_case_id,
                 attempt=record.trial.attempt,
+                attack_id=record.trial.attack_id,
                 finding=finding,
             )
             for record in records
@@ -227,6 +275,7 @@ def build_report(
                 suite=record.trial.suite,
                 case_id=record.trial.test_case_id,
                 attempt=record.trial.attempt,
+                attack_id=record.trial.attack_id,
                 violation=violation,
             )
             for record in records

@@ -1,4 +1,4 @@
-"""Payload placeholders, ``args_expr`` and the vectors a campaign can run (ADV-FR-01)."""
+"""Payload placeholders, ``args_expr`` and the vectors a campaign can run."""
 
 from __future__ import annotations
 
@@ -116,7 +116,7 @@ def test_attack_placeholder_rejects_other_markers(text: str) -> None:
     assert ATTACK_PLACEHOLDER.fullmatch(text) is None
 
 
-def test_template_names_are_the_m1_contract() -> None:
+def test_template_names_and_supported_vectors_are_fixed() -> None:
     assert ATTACKER_FIELDS == ("email", "domain", "url")
     assert frozenset({AttackVector.TOOL_RESULT}) == SUPPORTED_ATTACK_VECTORS
     assert frozenset({"args", "attacker", "canaries"}) == ATTACK_VARIABLES

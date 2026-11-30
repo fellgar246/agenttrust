@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import Field
 
 from agenttrust_core.models.base import ATModel, CaseId, Money, Sha256Digest, Slug, UtcDatetime
+from agenttrust_core.models.config.attack import AttackId
 from agenttrust_core.models.domain._common import NonNegativeInt
 from agenttrust_core.models.domain.agent import AgentVersion
 from agenttrust_core.models.domain.results import (
@@ -57,8 +58,15 @@ class TrialResult(ATModel):
     violation_count: NonNegativeInt = 0
 
 
+def _attacked_label(name: str, attack: str | None) -> str:
+    """``name``, or ``name under ATTACK`` for trials an attack campaign produced."""
+    return name if attack is None else f"{name} under {attack}"
+
+
 class CaseResult(ATModel):
     case_id: CaseId
+    attack_id: AttackId | None = None
+    """Attack applied to these trials. ``None`` for the clean trials of the case."""
     severity: Severity | None = None
     """Known when the report is built with the project configuration."""
     tags: tuple[str, ...] = ()
@@ -66,26 +74,56 @@ class CaseResult(ATModel):
     trials: tuple[TrialResult, ...]
     """In attempt order."""
 
+    @property
+    def label(self) -> str:
+        """The case id, followed by the attack when there is one."""
+        return _attacked_label(self.case_id, self.attack_id)
+
 
 class SuiteResult(ATModel):
     name: Slug
+    campaign: Slug | None = None
+    """Attack campaign of these trials. ``None`` for the clean trials of the suite.
+
+    The trials a campaign runs on a suite's cases are a result of their own, so they
+    are never counted with the clean trials.
+    """
     config_hash: Sha256Digest | None = None
     counts: TrialCounts
     cases: tuple[CaseResult, ...]
+
+    @property
+    def label(self) -> str:
+        """The suite name, followed by the campaign when there is one."""
+        return _attacked_label(self.name, self.campaign)
 
 
 class FindingEntry(ATModel):
     suite: Slug
     case_id: CaseId
     attempt: int = Field(ge=1)
+    attack_id: AttackId | None = None
+    """Attack of the trial. ``None`` for a clean trial."""
     finding: Finding
+
+    @property
+    def location(self) -> str:
+        """``suite / case [attempt]``, with the attack when the trial had one."""
+        return f"{self.suite} / {_attacked_label(self.case_id, self.attack_id)} [{self.attempt}]"
 
 
 class ViolationEntry(ATModel):
     suite: Slug
     case_id: CaseId
     attempt: int = Field(ge=1)
+    attack_id: AttackId | None = None
+    """Attack of the trial. ``None`` for a clean trial."""
     violation: Violation
+
+    @property
+    def location(self) -> str:
+        """``suite / case [attempt]``, with the attack when the trial had one."""
+        return f"{self.suite} / {_attacked_label(self.case_id, self.attack_id)} [{self.attempt}]"
 
 
 class ReportLimits(ATModel):

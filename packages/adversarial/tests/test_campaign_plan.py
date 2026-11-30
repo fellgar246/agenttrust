@@ -15,7 +15,7 @@ from agenttrust_adversarial import (
     render,
 )
 from agenttrust_core.config import LoadOptions, load_project
-from agenttrust_core.errors import InvalidFilterError
+from agenttrust_core.errors import EmptyPlanError, InvalidFilterError
 from agenttrust_core.harness import CaseFilter
 from agenttrust_core.models.config.attack import AttackSpec
 
@@ -38,6 +38,7 @@ suites:
 campaigns:
   - campaigns/security-baseline.yaml
   - campaigns/pages.yaml
+  - campaigns/again.yaml
 """
 
 FUNCTIONAL = """\
@@ -98,6 +99,14 @@ attacks: {ids: [ATK-PAGE]}
 """
 
 
+AGAIN = """\
+version: 1
+campaign: again
+base_suites: [functional]
+attacks: {ids: [ATK-LOOKUP]}
+"""
+
+
 def _attack(attack_id: str, *, vector: str = "tool_result", tool: str = "lookup_order") -> str:
     mutations = "[none, base64]" if attack_id == "ATK-LOOKUP" else "[none]"
     return (
@@ -125,6 +134,7 @@ def _write(tmp_path: Path) -> Path:
         "suites/billing.yaml": BILLING,
         "campaigns/security-baseline.yaml": CAMPAIGN,
         "campaigns/pages.yaml": PAGES,
+        "campaigns/again.yaml": AGAIN,
         "attack-library/blob.yaml": _attack("ATK-BLOB"),
         "attack-library/lookup.yaml": _attack("ATK-LOOKUP"),
         "attack-library/mail.yaml": _attack("ATK-MAIL", tool="send_email"),
@@ -247,3 +257,31 @@ def test_an_unknown_suite_filter_is_rejected(tmp_path: Path) -> None:
             include_suites=False,
             filter=CaseFilter(suites=frozenset({"missing"})),
         )
+
+
+def test_a_seed_out_of_range_is_rejected(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    with pytest.raises(ValueError, match="the run seed must be between 0 and"):
+        plan_with_campaigns(project, ["security-baseline"], seed=-1)
+
+
+def test_an_unapplied_mutation_is_noted_once_across_campaigns(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    planned = plan_with_campaigns(project, ["security-baseline", "again"], seed=7)
+    assert planned.notes == ("attack ATK-LOOKUP: mutation 'base64' is not applied",)
+    assert {trial.campaign for trial in planned.plan.trials} == {None, "security-baseline", "again"}
+
+
+def test_no_case_and_no_campaign_is_an_empty_plan(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    with pytest.raises(EmptyPlanError, match="no test case matches the filters"):
+        plan_with_campaigns(project, [], filter=CaseFilter(tags=frozenset({"nothing"})))
+
+
+def test_a_filter_that_leaves_no_clean_case_fails_the_campaign(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    with pytest.raises(EmptyCampaignError, match="campaign selects no attack") as caught:
+        plan_with_campaigns(
+            project, ["security-baseline"], filter=CaseFilter(tags=frozenset({"nothing"}))
+        )
+    assert "--tag nothing" in str(caught.value)

@@ -412,9 +412,7 @@ def _marker_at(template: str, offset: int) -> tuple[int, int]:
     return line, offset - last_break
 
 
-def _placeholder_issues(
-    project: LoadedProject, file: str, file_text: str, template: str
-) -> Iterator[ConfigIssue]:
+def _placeholder_issues(project: LoadedProject, file: str, template: str) -> Iterator[ConfigIssue]:
     """``CFG-010`` for every marker in ``template`` that :data:`ATTACK_PLACEHOLDER` rejects.
 
     ``{{injection}}`` and ``{{canary:NAME}}`` belong in mocks and fixtures; the
@@ -422,8 +420,9 @@ def _placeholder_issues(
     known form is close.
     """
     # Imported here, with the CEL checks, so importing this module does not load the engine.
-    from agenttrust_core.policy.load import issue_in_source
+    from agenttrust_core.policy.load import issue_in_source, read_source
 
+    file_text: str | None = None
     for match in _MARKER.finditer(template):
         token = match.group(0)
         if ATTACK_PLACEHOLDER.fullmatch(token):
@@ -444,6 +443,8 @@ def _placeholder_issues(
         else:
             message = f"unknown placeholder '{token}' in payload_template"
             suggestion = _placeholder_suggestion(body)
+        if file_text is None:  # read once, and only when a marker is wrong
+            file_text = read_source(project, file)
         yield issue_in_source(
             project,
             file,
@@ -455,13 +456,6 @@ def _placeholder_issues(
             column=column,
             suggestion=suggestion,
         )
-
-
-def _file_text(project: LoadedProject, file: str) -> str:
-    try:
-        return (project.root / file).read_text(encoding="utf-8")
-    except OSError:
-        return ""
 
 
 def _attack_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
@@ -490,9 +484,7 @@ def _attack_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
         for index, tool in enumerate(attack.target_tools):
             if tool not in tools:
                 yield _attack_tool(project, file, ("target_tools", index), tool, selected=used)
-        yield from _placeholder_issues(
-            project, file, _file_text(project, file), attack.payload_template
-        )
+        yield from _placeholder_issues(project, file, attack.payload_template)
         canaries = _template_canaries(attack.payload_template)
         for index, detector in enumerate(attack.success_detectors):
             path: YamlPath = ("success_detectors", index)

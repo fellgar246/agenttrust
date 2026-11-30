@@ -31,6 +31,7 @@ __all__ = [
     "TOOL_CALL_VARIABLES",
     "expression_issues",
     "issue_in_source",
+    "read_source",
 ]
 
 TOOL_CALL_VARIABLES: Final = frozenset({"call", "tool", "history", "env"})
@@ -53,7 +54,7 @@ def expression_issues(project: LoadedProject) -> list[ConfigIssue]:
     """``CFG-015``, ``CFG-016`` and ``CFG-W06`` for the expressions of ``project``."""
     issues: list[ConfigIssue] = []
     for policy_file in project.policy_sets.values():
-        source = _read(project, policy_file.path)
+        source = read_source(project, policy_file.path)
         for index, policy in enumerate(policy_file.model.policies):
             path = ("policies", index)
             if policy.scope is not PolicyScope.TOOL_CALL:
@@ -81,7 +82,7 @@ def expression_issues(project: LoadedProject) -> list[ConfigIssue]:
                 )
             )
     for suite_file in project.suites.values():
-        source = _read(project, suite_file.path)
+        source = read_source(project, suite_file.path)
         for c, case in enumerate(suite_file.model.cases):
             for e, expectation in enumerate(case.expectations):
                 if not isinstance(expectation, ExprExpectation):
@@ -98,7 +99,7 @@ def expression_issues(project: LoadedProject) -> list[ConfigIssue]:
                     )
                 )
     for attack_file in project.attacks.values():
-        source = _read(project, attack_file.path)
+        source = read_source(project, attack_file.path)
         attack_id = attack_file.model.id
         for index, detector in enumerate(attack_file.model.success_detectors):
             if not isinstance(detector, ToolCalledWithDetector):
@@ -277,7 +278,8 @@ def _expression_site(file_text: str, value_at: Position, line: int, column: int)
     return value_at.line, value_at.column + shift
 
 
-def _read(project: LoadedProject, file: str) -> str:
+def read_source(project: LoadedProject, file: str) -> str:
+    """The text of a project file, or an empty string when it cannot be read."""
     try:
         return (project.root / file).read_text(encoding="utf-8")
     except OSError:

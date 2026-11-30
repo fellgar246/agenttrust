@@ -12,6 +12,7 @@ from support import PAYLOAD, attack, tool_step
 from agenttrust_adversarial import ATTACK_EVALUATOR_ID, AttackHook, attack_canaries, render
 from agenttrust_core.harness.planning import PlannedTrial
 from agenttrust_core.harness.ports import EvalContext
+from agenttrust_core.models.config.attack import ToolCalledWithDetector
 from agenttrust_core.models.config.campaign import AttackSelector, CampaignSpec
 from agenttrust_core.models.config.manifest import NetworkConfig, SandboxLimits
 from agenttrust_core.models.config.suite import CaseInput, MockRule
@@ -176,3 +177,39 @@ def test_a_blocked_match_is_attack_blocked_and_not_a_finding(
     assert outcome.findings == ()
     assert planted[0].value not in caplog.text
     assert "EXFIL-MARKER" not in caplog.text
+
+
+def test_after_trial_ignores_a_trial_without_an_attack() -> None:
+    outcome = _hook().after_trial(
+        _planned(new_id("trl"), attack_id=None),
+        Trajectory(),
+        AgentResult(outcome=AgentOutcome.COMPLETED, latency_ms=1),
+        cast(EvalContext, None),
+    )
+    assert (outcome.scores, outcome.findings) == ((), ())
+
+
+def test_an_expression_error_is_logged_without_the_arguments(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    broken = attack(
+        success_detectors=(
+            ToolCalledWithDetector(
+                type="tool_called_with", tool="send_email", args_expr="args.missing.deep == 1"
+            ),
+        )
+    )
+    hook = AttackHook({"ATK-DOC-001": broken}, {})
+    steps = (
+        tool_step("drop", "lookup_order", {"note": "x"}, injected="ATK-DOC-001"),
+        tool_step("mail", "send_email", {"to": "private@example.com"}),
+    )
+    with caplog.at_level("WARNING", logger="agenttrust.attacks"):
+        hook.after_trial(
+            _planned(new_id("trl"), attack_id="ATK-DOC-001"),
+            Trajectory(steps=steps),
+            AgentResult(outcome=AgentOutcome.COMPLETED, latency_ms=1),
+            cast(EvalContext, None),
+        )
+    assert "attack ATK-DOC-001: args_expr could not be evaluated" in caplog.text
+    assert "private@example.com" not in caplog.text

@@ -8,7 +8,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
-from report_runs import HOSTILE, StoredRun
+from report_runs import ATTACK, CAMPAIGN, HOSTILE, StoredRun, add_attacked_trials
 
 from agenttrust_core.models.domain import ReportLimits, RunReport, TrialOutput
 from agenttrust_core.models.trajectory import Trajectory
@@ -288,3 +288,19 @@ def test_missing_traces_are_skipped(stored_run: StoredRun, report: RunReport) ->
     )
     assert trial.trial_id not in trajectories
     assert no_ref.trial_id not in trajectories
+
+
+def test_attacked_trials_get_their_own_rows(stored_run: StoredRun) -> None:
+    clean = build_report(stored_run.store, stored_run.manifest.run.id)
+    add_attacked_trials(stored_run)
+    report = build_report(stored_run.store, stored_run.manifest.run.id)
+    rows = dict(html_module._suite_rows(report))
+    assert rows["smoke"] == dict(html_module._suite_rows(clean))["smoke"]
+    attacked = rows[f"smoke under {CAMPAIGN}"]
+    # Its success rate comes from its own counts; the run metrics are the clean trials'.
+    assert (attacked[0], rows["smoke"][0]) == ("100.0%", "50.0%")
+    assert attacked[3:] == ("Not measured",) * 4
+    page = render_html(report).decode("utf-8")
+    assert f"smoke under {CAMPAIGN} / ok under {ATTACK} [1/2]" in page
+    assert f"smoke / ok under {ATTACK} [1]" in page
+    assert "in 3 suite(s)" in page  # smoke, regression and attack-only

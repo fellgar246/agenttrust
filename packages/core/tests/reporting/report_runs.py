@@ -94,3 +94,44 @@ def make_stored_run(make_project: ProjectFactory) -> StoredRun:
     )
     manifest = execute_run(project, store, components, RunOptions(seed=9, concurrency=1))
     return StoredRun(project=project, store=store, manifest=manifest)
+
+
+CAMPAIGN = "security-baseline"
+ATTACK = "ATK-IND-NOTE-001"
+
+
+def add_attacked_trials(stored: StoredRun) -> None:
+    """Copy each clean trial of ``ok`` as a trial of ``CAMPAIGN``, and add one more
+    attacked trial in ``attack-only``, a suite with no clean trial."""
+    run_id = stored.manifest.run.id
+    ok = sorted(
+        (r for r in stored.store.iter_trials(run_id) if r.trial.test_case_id == "ok"),
+        key=lambda r: (r.trial.suite, r.trial.attempt),
+    )
+    for index, record in enumerate([*ok, ok[0]]):
+        suite = "attack-only" if index == len(ok) else record.trial.suite
+        trial = record.trial.model_copy(
+            update={
+                "id": f"trl_0{index}ZZZZZZZZZZZZZZZZZZZZZZZZ",
+                "suite": suite,
+                "campaign": CAMPAIGN,
+                "attack_id": ATTACK,
+            }
+        )
+        stored.store.write_trial(
+            run_id,
+            record.model_copy(
+                update={
+                    "trial": trial,
+                    "scores": tuple(
+                        s.model_copy(update={"trial_id": trial.id}) for s in record.scores
+                    ),
+                    "findings": tuple(
+                        f.model_copy(update={"trial_id": trial.id}) for f in record.findings
+                    ),
+                    "violations": tuple(
+                        v.model_copy(update={"trial_id": trial.id}) for v in record.violations
+                    ),
+                }
+            ),
+        )

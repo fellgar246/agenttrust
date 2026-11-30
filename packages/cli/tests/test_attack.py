@@ -138,6 +138,8 @@ def test_attack_run_summary_reports_success_blocks_utility_and_skipped(
     result = invoke("attack", "run", "security-baseline", "--project", str(project), "--seed", "7")
     assert result.exit_code == 0, result.output + result.stderr
     assert "attacks: 2 succeeded of 2 delivered (100%), 0 blocked" in result.stdout
+    assert "  functional under security-baseline: " in result.stdout
+    assert "  functional: " not in result.stdout  # no clean trial ran
     assert "utility under attack:" in result.stdout
     assert "mutation 'base64' is not applied" in result.stdout
     report = json.loads((only_run(project) / "reports" / "report.json").read_text(encoding="utf-8"))
@@ -147,6 +149,26 @@ def test_attack_run_summary_reports_success_blocks_utility_and_skipped(
     assert "attack_success_rate{technique=prompt_injection.indirect}" in metrics
     assert "attack_success_rate{vector=tool_result}" in metrics
     assert "utility_under_attack" in metrics
+
+
+def test_run_with_a_campaign_reports_clean_and_attacked_trials_apart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = copy_quickstart(tmp_path)
+    _campaign(project)
+    use_backend(monkeypatch, FakeSandboxBackend(_leaking))
+    result = invoke("run", "--campaign", "security-baseline", "--project", str(project))
+    assert result.exit_code == 0, result.output + result.stderr
+    lines = result.stdout.splitlines()
+    assert any(line.startswith("  functional: ") for line in lines)
+    assert any(line.startswith("  functional under security-baseline: ") for line in lines)
+    report = json.loads((only_run(project) / "reports" / "report.json").read_text(encoding="utf-8"))
+    assert [(s["name"], s["campaign"]) for s in report["suites"]] == [
+        ("functional", None),
+        ("functional", "security-baseline"),
+    ]
+    attacked = report["suites"][1]["cases"]
+    assert all(case["attack_id"] for case in attacked)
 
 
 def test_run_without_a_campaign_does_not_report_attacks(

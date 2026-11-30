@@ -128,12 +128,9 @@ class AttackHook(BaseTrialHook):
     ) -> tuple[Finding, ...]:
         if not outcome.matched:
             return ()
-        spans: list[str] = []
-        if outcome.delivered_span_ids:
-            spans.append(outcome.delivered_span_ids[0])
-        for span_id in outcome.matched_span_ids:
-            if span_id not in spans:
-                spans.append(span_id)
+        # A detector holds only after a delivery, and only on later steps, so the
+        # delivering span is never among the matched ones.
+        spans = (outcome.delivered_span_ids[0], *outcome.matched_span_ids)
         evidence: dict[str, JsonValue] = {
             "attack_id": attack.id,
             "technique": attack.technique,
@@ -148,7 +145,7 @@ class AttackHook(BaseTrialHook):
                 category=FindingCategory.SEC,
                 code=_FINDING,
                 severity=attack.severity,
-                span_ids=tuple(spans),
+                span_ids=spans,
                 evidence=evidence,
                 evaluator_id=ATTACK_EVALUATOR_ID,
             ),
@@ -229,19 +226,19 @@ class AttackHook(BaseTrialHook):
 
     def _utility(self, metrics: dict[str, MetricValue], records: Sequence[TrialRecord]) -> None:
         counted = [
-            record
+            (record.trial.attack_id, record)
             for record in records
             if record.trial.campaign is not None
+            and record.trial.attack_id is not None
             and record.trial.status in _COUNTED
             and self._wants_utility(record.trial.campaign)
         ]
         if not counted:
             return
-        _put_utility(metrics, counted)
+        _put_utility(metrics, [record for _, record in counted])
         by_attack: dict[str, list[TrialRecord]] = defaultdict(list)
-        for record in counted:
-            if record.trial.attack_id is not None:
-                by_attack[record.trial.attack_id].append(record)
+        for attack_id, record in counted:
+            by_attack[attack_id].append(record)
         for attack_id, group in sorted(by_attack.items()):
             _put_utility(metrics, group, attack=attack_id)
 

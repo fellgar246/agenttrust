@@ -11,17 +11,18 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Final
 
 from pydantic import JsonValue
 
-from agenttrust_core.models.trajectory import Step, Trajectory
+from agenttrust_core.models.trajectory import (
+    BLOCKED_ATTRIBUTE,
+    REFUSED_ATTRIBUTE,
+    Step,
+    Trajectory,
+)
 from agenttrust_core.toolsim import json_equal
 
 __all__ = ["BLOCKED_ATTRIBUTE", "REFUSED_ATTRIBUTE", "ToolCall", "args_key", "tool_calls"]
-
-REFUSED_ATTRIBUTE: Final = "agenttrust.tool.refused"
-BLOCKED_ATTRIBUTE: Final = "agenttrust.guard.blocked"
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,13 +48,11 @@ class ToolCall:
 def _call(step: Step) -> ToolCall | None:
     if step.tool is None:
         return None
-    attributes = step.attributes
-    stopped = attributes.get(REFUSED_ATTRIBUTE) is True or attributes.get(BLOCKED_ATTRIBUTE) is True
     return ToolCall(
         tool=step.tool,
         args=step.args if isinstance(step.args, dict) else {},
         span_id=step.span_id,
-        reached=not stopped,
+        reached=not step.stopped,
         failed=step.error is not None,
     )
 

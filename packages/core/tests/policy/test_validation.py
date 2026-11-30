@@ -219,7 +219,7 @@ def test_a_file_that_cannot_be_read_is_located_inside_the_expression(
 ) -> None:
     project = load_project(_policy(make_project, when="true"), NO_ENV).project
     assert project is not None
-    assert load_module._read(project, "policies/gone.yaml") == ""
+    assert load_module.read_source(project, "policies/gone.yaml") == ""
     assert load_module._expression_site("", Position(line=8, column=11), 1, 4) == (1, 4)
 
 

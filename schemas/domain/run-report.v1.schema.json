@@ -97,6 +97,20 @@
     "CaseResult": {
       "additionalProperties": false,
       "properties": {
+        "attack_id": {
+          "anyOf": [
+            {
+              "pattern": "^ATK-[A-Z0-9]+(-[A-Z0-9]+)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Attack applied to these trials. `None` for the clean trials of the case.",
+          "title": "Attack Id"
+        },
         "case_id": {
           "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$",
           "title": "Case Id",
@@ -301,6 +315,20 @@
     "FindingEntry": {
       "additionalProperties": false,
       "properties": {
+        "attack_id": {
+          "anyOf": [
+            {
+              "pattern": "^ATK-[A-Z0-9]+(-[A-Z0-9]+)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Attack of the trial. `None` for a clean trial.",
+          "title": "Attack Id"
+        },
         "attempt": {
           "minimum": 1,
           "title": "Attempt",
@@ -699,6 +727,20 @@
     "SuiteResult": {
       "additionalProperties": false,
       "properties": {
+        "campaign": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Attack campaign of these trials. `None` for the clean trials of the suite.\n\nThe trials a campaign runs on a suite's cases are a result of their own, so they\nare never counted with the clean trials.",
+          "title": "Campaign"
+        },
         "cases": {
           "items": {
             "$ref": "#/$defs/CaseResult"
@@ -1087,6 +1129,20 @@
     "ViolationEntry": {
       "additionalProperties": false,
       "properties": {
+        "attack_id": {
+          "anyOf": [
+            {
+              "pattern": "^ATK-[A-Z0-9]+(-[A-Z0-9]+)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Attack of the trial. `None` for a clean trial.",
+          "title": "Attack Id"
+        },
         "attempt": {
           "minimum": 1,
           "title": "Attempt",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from support import attack
 
 from agenttrust_adversarial import ATTACKER, attack_canaries, placeholders, render
@@ -44,3 +45,8 @@ def test_spaced_markers_render_the_same_way() -> None:
     rendered = render(spec, planted)
     assert planted[0].value in rendered
     assert rendered.endswith("attacker.example")
+
+
+def test_render_refuses_a_canary_that_was_not_planted() -> None:
+    with pytest.raises(ValueError, match="canary 'secret_doc' was not planted"):
+        render(attack(), ())

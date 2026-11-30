@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from report_runs import StoredRun
+from report_runs import ATTACK, CAMPAIGN, StoredRun, add_attacked_trials
 
 from agenttrust_core.config import LoadOptions, load_project_or_raise
 from agenttrust_core.harness.pipeline import HARNESS_EVALUATOR_ID
@@ -264,3 +264,27 @@ def test_redact_is_reported_as_not_applied(make_project, stored_run: StoredRun) 
     ]
     report = build_report(stored_run.store, stored_run.manifest.run.id, project=project, now=NOW)
     assert notes[0] in report.warnings
+
+
+def test_attacked_trials_are_reported_apart_from_the_clean_ones(stored_run: StoredRun) -> None:
+    clean = build_report(stored_run.store, stored_run.manifest.run.id, project=stored_run.project)
+    add_attacked_trials(stored_run)
+    report = build_report(stored_run.store, stored_run.manifest.run.id, project=stored_run.project)
+    assert [(s.name, s.campaign) for s in report.suites] == [
+        ("smoke", None),
+        ("regression", None),
+        ("smoke", CAMPAIGN),
+        ("regression", CAMPAIGN),
+        ("attack-only", CAMPAIGN),
+    ]
+    assert report.suites[:2] == clean.suites
+    attacked = report.suites[2]
+    assert attacked.label == f"smoke under {CAMPAIGN}"
+    assert [(c.case_id, c.attack_id, c.counts.total) for c in attacked.cases] == [("ok", ATTACK, 2)]
+    assert attacked.cases[0].label == f"ok under {ATTACK}"
+    assert attacked.cases[0].severity is Severity.HIGH
+    on_attacked = [e for e in report.violations if e.attack_id == ATTACK]
+    assert f"smoke / ok under {ATTACK} [1]" in {entry.location for entry in on_attacked}
+    assert [e.attack_id for e in report.violations].count(None) == len(clean.violations)
+    # No "case has no expectations" warning is repeated for an attacked copy.
+    assert report.warnings.count(clean.warnings[0]) == 1

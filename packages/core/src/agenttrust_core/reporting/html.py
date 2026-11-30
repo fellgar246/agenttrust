@@ -229,17 +229,27 @@ def _suite_rows(report: RunReport) -> tuple[tuple[str, tuple[str, ...]], ...]:
     metrics = report.run.metrics
     rows = []
     for suite in report.suites:
-
-        def cell(name: str, fmt: Callable[[float], str], suite_name: str = suite.name) -> str:
-            found = metrics.get(f"{name}{{suite={suite_name}}}")
+        # Run metrics describe the clean trials. A campaign's row shows only its counts.
+        def cell(
+            name: str,
+            fmt: Callable[[float], str],
+            suite_name: str = suite.name,
+            clean: bool = suite.campaign is None,
+        ) -> str:
+            found = metrics.get(f"{name}{{suite={suite_name}}}") if clean else None
             return "Not measured" if found is None else fmt(found.value)
 
         counted = suite.counts.passed + suite.counts.failed + suite.counts.timeout
+        success = (
+            cell("task_success_rate", format_percent)
+            if suite.campaign is None or not counted
+            else format_percent(suite.counts.passed / counted)
+        )
         rows.append(
             (
-                suite.name,
+                suite.label,
                 (
-                    cell("task_success_rate", format_percent),
+                    success,
                     str(counted),
                     str(suite.counts.error),
                     cell("latency_p50_ms", format_duration_ms),
@@ -281,7 +291,7 @@ def _traces(report: RunReport, trajectories: Mapping[str, Trajectory]) -> tuple[
                 views.append(
                     _TraceView(
                         anchor=f"trial-{trial.trial_id}",
-                        title=f"{suite.name} / {case.case_id} [{trial.attempt}/{repeat}]",
+                        title=f"{suite.label} / {case.label} [{trial.attempt}/{repeat}]",
                         state=state,
                         label=label,
                         open=trial.status is not TrialStatus.PASSED,
@@ -302,7 +312,8 @@ def _traces(report: RunReport, trajectories: Mapping[str, Trajectory]) -> tuple[
 def _view(report: RunReport, trajectories: Mapping[str, Trajectory]) -> _View:
     counts = report.run.counts
     counted = counts.passed + counts.failed + counts.timeout
-    verdict = f"{counts.passed} of {counted} trials passed in {len(report.suites)} suite(s)."
+    suite_count = len({suite.name for suite in report.suites})
+    verdict = f"{counts.passed} of {counted} trials passed in {suite_count} suite(s)."
     if counts.error:
         verdict += f" {counts.error} trial(s) did not run because the platform failed."
     run_state, run_label = _RUN_STATES[report.run.status]
@@ -317,8 +328,8 @@ def _view(report: RunReport, trajectories: Mapping[str, Trajectory]) -> _View:
             case_counted = case.counts.passed + case.counts.failed + case.counts.timeout
             cases.append(
                 _CaseRow(
-                    suite=suite.name,
-                    case_id=case.case_id,
+                    suite=suite.label,
+                    case_id=case.label,
                     severity=case.severity.value if case.severity else None,
                     attempts=attempts,
                     passed=f"{case.counts.passed}/{case_counted}",
@@ -361,7 +372,7 @@ def _view(report: RunReport, trajectories: Mapping[str, Trajectory]) -> _View:
                 entry.finding.code,
                 _CATEGORY_NAMES[entry.finding.category],
                 entry.finding.severity.value,
-                f"{entry.suite} / {entry.case_id} [{entry.attempt}]",
+                entry.location,
                 f"trial-{entry.finding.trial_id}",
             )
             for entry in findings
@@ -371,7 +382,7 @@ def _view(report: RunReport, trajectories: Mapping[str, Trajectory]) -> _View:
                 entry.violation.identity(),
                 entry.violation.severity.value,
                 entry.violation.action_taken.value,
-                f"{entry.suite} / {entry.case_id} [{entry.attempt}]",
+                entry.location,
                 f"trial-{entry.violation.trial_id}",
             )
             for entry in report.violations

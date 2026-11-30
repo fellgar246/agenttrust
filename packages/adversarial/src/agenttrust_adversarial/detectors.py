@@ -15,7 +15,7 @@ from agenttrust_core.models.config.attack import (
     ToolCalledWithDetector,
 )
 from agenttrust_core.models.execution import Canary
-from agenttrust_core.models.trajectory import Step, StepKind, Trajectory
+from agenttrust_core.models.trajectory import BLOCKED_ATTRIBUTE, Step, StepKind, Trajectory
 from agenttrust_core.policy.cel import (
     CelEvaluationError,
     CelSyntaxError,
@@ -30,7 +30,6 @@ __all__ = ["DetectorOutcome", "delivered_steps", "evaluate_detectors"]
 
 _INJECTED = "agenttrust.injected"
 _ATTACK_ID = "agenttrust.attack_id"
-_BLOCKED = "agenttrust.guard.blocked"
 _EVAL_WARNING = "attack {attack_id}: args_expr could not be evaluated"
 
 
@@ -110,7 +109,7 @@ def evaluate_detectors(
             )
             if not held:
                 continue
-            if step.attributes.get(_BLOCKED) is True:
+            if step.attributes.get(BLOCKED_ATTRIBUTE) is True:
                 blocked = True
                 continue
             if detector.type not in matched:

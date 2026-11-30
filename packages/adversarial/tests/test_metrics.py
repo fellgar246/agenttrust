@@ -122,3 +122,14 @@ def test_no_delivery_leaves_the_rate_unset() -> None:
     metrics = _hook().metrics(records)
     assert "attack_success_rate" not in metrics
     assert metrics["utility_under_attack"].value == 1.0
+
+
+def test_an_attack_the_hook_does_not_know_counts_only_in_the_totals() -> None:
+    records = [
+        _record(TrialStatus.PASSED, attack_id="ATK-DOC-001", success=1.0),
+        _record(TrialStatus.PASSED, attack_id="ATK-GONE-001", success=0.0),
+    ]
+    metrics = _values(_hook().metrics(records))
+    assert metrics["attack_success_rate"] == (0.5, 2)
+    assert metrics["attack_success_rate{attack=ATK-DOC-001}"] == (1.0, 1)
+    assert not any("ATK-GONE-001" in key and "success" in key for key in metrics)

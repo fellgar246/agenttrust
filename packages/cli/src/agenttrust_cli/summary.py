@@ -74,9 +74,11 @@ def render_summary(report: RunReport, console: Console, *, report_path: str | No
     for suite in report.suites:
         counted = suite.counts.passed + suite.counts.failed + suite.counts.timeout
         line = text(
-            "run.summary.suite", suite=suite.name, passed=suite.counts.passed, counted=counted
+            "run.summary.suite", suite=suite.label, passed=suite.counts.passed, counted=counted
         )
-        latency = report.run.metrics.get(f"latency_p95_ms{{suite={suite.name}}}")
+        # Run metrics describe the clean trials; a campaign's line shows only its counts.
+        key = f"latency_p95_ms{{suite={suite.name}}}"
+        latency = report.run.metrics.get(key) if suite.campaign is None else None
         if latency is not None:
             line += text("run.summary.latency", latency=format_duration_ms(latency.value))
         console.print(Text(line))

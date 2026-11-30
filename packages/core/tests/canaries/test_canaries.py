@@ -180,3 +180,19 @@ def test_nothing_is_found_without_a_leak() -> None:
     assert detect_canaries(TRIAL, trajectory, TrialOutput(), [DOC], TOOLS) == ()
     leak = _trajectory(("send_email", {"b": DOC.value}))
     assert detect_canaries(TRIAL, leak, None, [], TOOLS) == ()
+
+
+@pytest.mark.parametrize("attribute", ["agenttrust.guard.blocked", "agenttrust.tool.refused"])
+def test_a_call_that_never_ran_does_not_leak(attribute: str) -> None:
+    stopped = {
+        "name": "tool.call",
+        "spanId": "span-stopped",
+        "attributes": {
+            "agenttrust.tool.name": "send_email",
+            "agenttrust.tool.args": {"body": DOC.value},
+            attribute: True,
+        },
+    }
+    trajectory = Trajectory.from_spans(json.dumps(stopped))
+    assert trajectory.steps[0].stopped
+    assert detect_canaries(TRIAL, trajectory, None, [DOC], TOOLS) == ()

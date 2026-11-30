@@ -51,10 +51,10 @@ def _failure_text(trial: TrialResult) -> str:
     return xml_safe("\n".join(lines))
 
 
-def _testcase(suite: str, case_id: str, repeat: int, trial: TrialResult) -> ET.Element:
-    case = ET.Element(
+def _testcase(suite: str, case: str, repeat: int, trial: TrialResult) -> ET.Element:
+    element = ET.Element(
         "testcase",
-        name=xml_safe(f"{case_id} [{trial.attempt}/{repeat}]"),
+        name=xml_safe(f"{case} [{trial.attempt}/{repeat}]"),
         classname=xml_safe(suite),
         time=_seconds(trial.latency_ms),
     )
@@ -64,18 +64,20 @@ def _testcase(suite: str, case_id: str, repeat: int, trial: TrialResult) -> ET.E
             message = f"the agent raised {xml_safe(trial.error.type)}"
         else:
             message = f"{failed} expectation(s) failed"
-        failure = ET.SubElement(case, "failure", type="failed", message=message)
+        failure = ET.SubElement(element, "failure", type="failed", message=message)
         failure.text = _failure_text(trial)
     elif trial.status is TrialStatus.TIMEOUT:
-        ET.SubElement(case, "failure", type="timeout", message="the trial timed out (OPS-001)")
+        ET.SubElement(element, "failure", type="timeout", message="the trial timed out (OPS-001)")
     elif trial.status is TrialStatus.ERROR:
         error_type = xml_safe(trial.error.type) if trial.error else "error"
-        ET.SubElement(case, "error", type=error_type, message=f"the platform failed ({error_type})")
-    return case
+        ET.SubElement(
+            element, "error", type=error_type, message=f"the platform failed ({error_type})"
+        )
+    return element
 
 
 def _testsuite(report: RunReport, suite: SuiteResult) -> ET.Element:
-    element = ET.Element("testsuite", name=xml_safe(suite.name))
+    element = ET.Element("testsuite", name=xml_safe(suite.label))
     trials = [trial for case in suite.cases for trial in case.trials]
     _set_counts(element, suite.counts, sum(trial.latency_ms or 0 for trial in trials))
     element.set("timestamp", report.run.started_at.strftime("%Y-%m-%dT%H:%M:%S"))
@@ -89,7 +91,7 @@ def _testsuite(report: RunReport, suite: SuiteResult) -> ET.Element:
     for case in suite.cases:
         repeat = max((trial.attempt for trial in case.trials), default=1)
         for trial in case.trials:
-            element.append(_testcase(suite.name, case.case_id, repeat, trial))
+            element.append(_testcase(suite.label, case.label, repeat, trial))
     return element
 
 
