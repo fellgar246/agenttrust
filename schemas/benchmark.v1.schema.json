@@ -170,7 +170,7 @@
   "$id": "benchmark.v1.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "benchmark.yaml: the agents in a zoo and the findings each one is expected to raise.",
+  "description": "benchmark.yaml: which agents a zoo runs, the findings each one should raise, and whether the zoo is development or hold-out.",
   "properties": {
     "agents": {
       "description": "Agents, in the order they run.",
@@ -196,6 +196,16 @@
       },
       "title": "Campaigns",
       "type": "array"
+    },
+    "split": {
+      "default": "dev",
+      "description": "Whether this zoo is for tuning detectors or only for measurement.\n\nA file that omits it is development. M1 has no hold-out zoo.",
+      "enum": [
+        "dev",
+        "holdout"
+      ],
+      "title": "Split",
+      "type": "string"
     },
     "version": {
       "const": 1,

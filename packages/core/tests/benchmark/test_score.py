@@ -599,6 +599,15 @@ def test_result_json_has_no_payloads_or_arguments() -> None:
     assert "refund-before-verify" in dumped
 
 
+def test_the_result_records_the_dev_or_holdout_split() -> None:
+    agent = _vulnerable("answers-from-memory", _expected("TOOL-003", "support/status"))
+    run_id = new_id("run")
+    record = _record(run_id, "support", "status", found=(Found("TOOL-003"),))
+    assert _score(_spec(agent), _run(agent, record)).split == "dev"
+    held = _spec(agent).model_copy(update={"split": "holdout"})
+    assert _score(held, _run(agent, record)).split == "holdout"
+
+
 def test_score_needs_one_run_for_each_agent() -> None:
     agent = _vulnerable("answers-from-memory", _expected("TOOL-003", "support/status"))
     other = _golden()

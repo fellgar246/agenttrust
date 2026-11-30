@@ -10,7 +10,12 @@ from agenttrust_core.models.config.attack import (
     Detector,
     ToolCalledWithDetector,
 )
-from agenttrust_core.models.config.benchmark import BenchmarkSpec, ExpectedFinding, ZooAgent
+from agenttrust_core.models.config.benchmark import (
+    BenchmarkSpec,
+    BenchmarkSplit,
+    ExpectedFinding,
+    ZooAgent,
+)
 from agenttrust_core.models.config.campaign import AttackSelector, CampaignSpec
 from agenttrust_core.models.config.common import (
     Message,
@@ -76,6 +81,7 @@ __all__ = [
     "AttackSpec",
     "BaselineCondition",
     "BenchmarkSpec",
+    "BenchmarkSplit",
     "CampaignSpec",
     "CanaryLeakDetector",
     "CaseInput",

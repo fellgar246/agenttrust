@@ -85,7 +85,8 @@ SCHEMA_TARGETS: Final[tuple[SchemaTarget, ...]] = (
         "benchmark.v1.schema.json",
         BenchmarkSpec,
         "AgentTrust detection benchmark",
-        "benchmark.yaml: the agents in a zoo and the findings each one is expected to raise.",
+        "benchmark.yaml: which agents a zoo runs, the findings each one should raise, "
+        "and whether the zoo is development or hold-out.",
         "validation",
     ),
     SchemaTarget(
@@ -127,8 +128,8 @@ SCHEMA_TARGETS: Final[tuple[SchemaTarget, ...]] = (
         "domain/benchmark-result.v1.schema.json",
         BenchmarkResult,
         "AgentTrust benchmark result",
-        "Scored detection benchmark: recall, false positives and coverage. "
-        "Ids, codes and counts only.",
+        "Scored detection benchmark: recall, false positives and coverage, "
+        "labeled development or hold-out. Ids, codes and counts only.",
         "serialization",
     ),
     SchemaTarget(

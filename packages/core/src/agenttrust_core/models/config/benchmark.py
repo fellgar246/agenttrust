@@ -16,7 +16,10 @@ from agenttrust_core.models.config.common import SchemaVersion, ToolName
 from agenttrust_core.models.enums import Severity
 from agenttrust_core.taxonomy import FindingCode
 
-__all__ = ["BenchmarkSpec", "CaseRef", "ExpectedFinding", "ZooAgent"]
+__all__ = ["BenchmarkSpec", "BenchmarkSplit", "CaseRef", "ExpectedFinding", "ZooAgent"]
+
+BenchmarkSplit = Literal["dev", "holdout"]
+"""``dev`` tunes detectors. ``holdout`` only measures them."""
 
 _IDENT: Final = r"[A-Za-z_][A-Za-z0-9_]*"
 _ENTRYPOINT: Final = rf"^{_IDENT}(\.{_IDENT})*:{_IDENT}(\.{_IDENT})*$"
@@ -93,6 +96,11 @@ class BenchmarkSpec(ATModel):
     version: SchemaVersion
     benchmark: Slug
     """Name of this benchmark, for example ``zoo-dev``."""
+    split: BenchmarkSplit = "dev"
+    """Whether this zoo is for tuning detectors or only for measurement.
+
+    A file that omits it is development. M1 has no hold-out zoo.
+    """
     campaigns: tuple[Slug, ...] = ()
     """Campaigns of the project that run with every agent."""
     agents: NonEmptyTuple[ZooAgent]

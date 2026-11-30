@@ -330,6 +330,7 @@ def _write(path: Path, payload: bytes) -> None:
 
 def _summary(result: BenchmarkResult, stored: Path, copy: Path | None, console: Console) -> None:
     console.print(text("benchmark.heading", name=result.benchmark))
+    console.print(text(f"benchmark.split.{result.split}"))
     console.print(text("benchmark.recall", rate=_rate(result.recall.overall)))
     for category, proportion in result.recall.by_category.items():
         console.print(text("benchmark.recall.category", category=category, rate=_rate(proportion)))

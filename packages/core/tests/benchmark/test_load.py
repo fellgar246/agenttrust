@@ -133,6 +133,17 @@ def test_valid_benchmark_loads(tmp_path: Path) -> None:
     assert finding.min_detection_rate == 0.8
     assert golden.role == "golden"
     assert golden.expected_findings == ()
+    assert spec.split == "dev"
+
+
+def test_split_names_a_holdout_and_rejects_anything_else(tmp_path: Path) -> None:
+    held = VALID.replace("benchmark: zoo-dev\n", "benchmark: zoo-dev\nsplit: holdout\n")
+    (tmp_path / BENCHMARK_FILE).write_text(held, encoding="utf-8")
+    assert load_benchmark(_project(tmp_path)).split == "holdout"
+
+    issue = _only(tmp_path, held.replace("split: holdout", "split: training"))
+    assert issue.code == "CFG-005"
+    assert issue.path == "split"
 
 
 def test_finding_campaign_must_be_one_the_benchmark_runs(tmp_path: Path) -> None:

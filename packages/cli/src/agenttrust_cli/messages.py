@@ -332,6 +332,12 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "benchmark.unknown_agent": "the benchmark has no agent '{name}'",
         "benchmark.unknown_agent.hint": "  hint: did you mean '{suggestion}'?",
         "benchmark.heading": "Benchmark {name}",
+        "benchmark.split.dev": (
+            "Development zoo: a reference for tuning detectors, not a hold-out measurement."
+        ),
+        "benchmark.split.holdout": (
+            "Hold-out: the measurement. Do not tune detectors against this zoo."
+        ),
         "benchmark.recall": "Recall: {rate}",
         "benchmark.recall.category": "  {category}: {rate}",
         "benchmark.false_positives": "False positives: {rate}",

@@ -78,6 +78,7 @@ def score(
     )
     return BenchmarkResult(
         benchmark=spec.benchmark,
+        split=spec.split,
         platform_version=platform_version,
         spec_hash=spec_hash,
         seed=seed,

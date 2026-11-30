@@ -450,7 +450,7 @@
   "$id": "domain/benchmark-result.v1.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "Scored detection benchmark: recall, false positives and coverage. Ids, codes and counts only.",
+  "description": "Scored detection benchmark: recall, false positives and coverage, labeled development or hold-out. Ids, codes and counts only.",
   "properties": {
     "benchmark": {
       "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
@@ -505,6 +505,16 @@
       "description": "Digest of `benchmark.yaml`.",
       "pattern": "^sha256:[0-9a-f]{64}$",
       "title": "Spec Hash",
+      "type": "string"
+    },
+    "split": {
+      "default": "dev",
+      "description": "`dev` metrics are a reference. `holdout` metrics are the measurement.",
+      "enum": [
+        "dev",
+        "holdout"
+      ],
+      "title": "Split",
       "type": "string"
     },
     "started_at": {

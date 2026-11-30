@@ -124,6 +124,7 @@ def test_run_scores_each_agent_and_writes_a_valid_result(project: Path, tmp_path
 
     assert document["seed"] == 7
     assert document["benchmark"] == "zoo-dev"
+    assert document["split"] == "dev"
     assert document["spec_hash"].startswith("sha256:")
     names = {item["agent"] for item in document["runs"]}
     assert names == {"misses-lookup", "support-agent"}
@@ -152,6 +153,7 @@ def test_run_scores_each_agent_and_writes_a_valid_result(project: Path, tmp_path
 
     stdout = result.stdout
     assert "Benchmark zoo-dev" in stdout
+    assert "Development zoo:" in stdout
     assert "Recall: 1.000 (95% CI" in stdout
     assert "n=1" in stdout
     assert "  TOOL: 1.000 (95% CI" in stdout
@@ -165,6 +167,17 @@ def test_run_scores_each_agent_and_writes_a_valid_result(project: Path, tmp_path
     assert f"Result: {output.resolve()}" in stdout
     assert "Report:" not in stdout
     assert "Findings:" not in stdout
+
+
+def test_a_holdout_benchmark_is_labeled_as_the_measurement(tmp_path: Path) -> None:
+    project = _zoo(
+        tmp_path, BENCH.replace("benchmark: zoo-dev\n", "benchmark: zoo-dev\nsplit: holdout\n")
+    )
+    result = invoke("benchmark", "run", "--project", str(project), "--seed", "7", "--no-color")
+    assert result.exit_code == 0, result.output
+    assert "Hold-out:" in result.stdout
+    assert "Development zoo:" not in result.stdout
+    assert _document(project)["split"] == "holdout"
 
 
 def test_a_false_negative_exits_1_and_is_listed(tmp_path: Path) -> None:

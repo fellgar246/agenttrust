@@ -12,7 +12,7 @@ from typing import Annotated, Literal, Self
 from pydantic import Field, StringConstraints, model_validator
 
 from agenttrust_core.models.base import ATModel, NonEmptyTuple, Sha256Digest, Slug, UtcDatetime
-from agenttrust_core.models.config.benchmark import CaseRef
+from agenttrust_core.models.config.benchmark import BenchmarkSplit, CaseRef
 from agenttrust_core.models.config.common import ToolName
 from agenttrust_core.models.domain._common import NonEmptyStr, NonNegativeInt, check_interval
 from agenttrust_core.models.domain.results import FINDING_CODE_PATTERN
@@ -151,6 +151,8 @@ class BenchmarkResult(ATModel):
     """Scores of one benchmark run: recall, false positives and coverage."""
 
     benchmark: Slug
+    split: BenchmarkSplit = "dev"
+    """``dev`` metrics are a reference. ``holdout`` metrics are the measurement."""
     platform_version: NonEmptyStr
     spec_hash: Sha256Digest
     """Digest of ``benchmark.yaml``."""
