@@ -9,7 +9,7 @@ All interfaces are synchronous; the orchestrator calls them from worker threads.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
@@ -28,6 +28,7 @@ from agenttrust_core.models.domain import (
 )
 from agenttrust_core.models.enums import SandboxProfile
 from agenttrust_core.models.execution import AgentInvocation, AgentResult, TrialSetup
+from agenttrust_core.models.llm import ModelRequest, ModelResponse
 from agenttrust_core.models.trajectory import Trajectory
 from agenttrust_core.redaction import Redactor
 
@@ -37,13 +38,44 @@ __all__ = [
     "EvalOutcome",
     "FailedExpectation",
     "HookOutcome",
+    "ModelGateway",
+    "ModelHandler",
     "PolicyChecker",
     "SandboxBackend",
     "SandboxSession",
     "TraceRedactor",
     "TrialEvaluator",
     "TrialHook",
+    "TrialRef",
 ]
+
+
+# --------------------------------------------------------------------------- models
+
+type ModelHandler = Callable[[ModelRequest], ModelResponse]
+"""Answers the model calls of one trial; an exception becomes an error for the agent."""
+
+
+@dataclass(frozen=True, slots=True)
+class TrialRef:
+    """What the model gateway needs to know about the trial a call comes from."""
+
+    run_id: str
+    trial_id: str
+    suite: str
+    case_id: str
+    attempt: int
+    variant: str = ""
+    """Empty for a clean trial, ``<campaign>/<attack>`` for an attacked one."""
+
+
+@runtime_checkable
+class ModelGateway(Protocol):
+    """Answers the agent's model calls from outside the sandbox."""
+
+    def complete(self, trial: TrialRef, request: ModelRequest) -> ModelResponse:
+        """The model's answer; raise an ``AgentTrustError`` the agent should see."""
+        ...
 
 
 # --------------------------------------------------------------------------- sandbox
@@ -53,9 +85,10 @@ __all__ = [
 class SandboxSession(Protocol):
     """One isolated environment, used for exactly one trial."""
 
-    def run(self, invocation: AgentInvocation) -> AgentResult:
+    def run(self, invocation: AgentInvocation, models: ModelHandler | None = None) -> AgentResult:
         """Run the agent once, enforcing ``limits.timeout_s``.
 
+        ``models`` answers the agent's model calls; without it they fail as unavailable.
         Agent failures and timeouts are reported in the result, never raised; raise
         ``SandboxUnavailableError`` only when the platform itself fails.
         """

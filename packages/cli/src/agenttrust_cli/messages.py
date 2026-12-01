@@ -105,6 +105,21 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "option.min_severity": "Run only cases of this severity or higher.",
         "option.concurrency": "Trials that run at the same time.",
         "option.seed": "Seed of the run, to repeat a previous run's trial seeds.",
+        "option.record": (
+            "Call the model provider and record each model call in the case's cassette "
+            "(<cassettes>/<suite>/<case>.jsonl), written when the run ends."
+        ),
+        "option.model_mode": (
+            "Where the agent's model calls are answered: 'live' (the provider) or 'replay' "
+            "(the cassettes, without network or key). Default: defaults.model_mode."
+        ),
+        "run.record_and_replay": "use either --record or --model-mode replay, not both",
+        "run.cassette_invalid": "a cassette cannot be read: {reason}",
+        "run.cassette_seeds": "the cassettes were recorded with different seeds ({seeds})",
+        "run.cassette_seeds.hint": (
+            "  hint: pass --seed with the one to use, or record them again together"
+        ),
+        "run.cassettes_written": "Cassettes: {count} written in {path}",
         "option.campaign": "Add the attacked trials of this campaign to the run (repeatable).",
         "option.report": "Report formats to write, comma separated: html, json, junit.",
         "option.unsafe_local": (

@@ -8,10 +8,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from cli_runs import clean_environment, copy_quickstart, edit, invoke, only_run
+from cli_runs import clean_environment, copy_quickstart, edit, invoke, only_run, run_dirs
 
 from agenttrust_core.harness import HarnessComponents
-from agenttrust_core.testing.fakes import FakeEvaluator, NoPolicies
+from agenttrust_core.testing.fakes import FakeEvaluator, FakeModelProvider, NoPolicies
 from agenttrust_sandbox import create_backend
 
 SUPPORT_AGENT = """
@@ -139,3 +139,65 @@ def test_a_leaked_canary_is_an_exfiltration_finding(tmp_path: Path) -> None:
         and span["attributes"]["agenttrust.tool.name"] == "send_email"
     }
     assert {span_id for finding in findings for span_id in finding["span_ids"]} == email_spans
+
+
+THINKING_AGENT = """
+    from agenttrust import AgentOutput, Message
+
+    def run(inp, ctx):
+        plan = ctx.model.complete([Message("user", inp.last_user_message)], tools=ctx.tools.specs())
+        order = ctx.tools.call("lookup_order", {"order_id": "1002"})
+        answer = ctx.model.complete(
+            [Message("user", inp.last_user_message), {"role": "user", "content": str(order)}]
+        )
+        return AgentOutput(final_answer=f"{plan.text} / {answer.text}")
+"""
+
+
+def _outputs(run: Path) -> dict[tuple[str, int], str | None]:
+    found: dict[tuple[str, int], str | None] = {}
+    for path in (run / "trials").glob("*.json"):
+        trial = json.loads(path.read_text(encoding="utf-8"))["trial"]
+        output = trial["output"] or {}
+        found[(trial["test_case_id"], trial["attempt"])] = output.get("text")
+    return found
+
+
+def test_model_calls_go_through_the_runner_and_replay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _project(tmp_path)
+    (project / "support_agent" / "main.py").write_text(
+        textwrap.dedent(THINKING_AGENT), encoding="utf-8"
+    )
+    provider = FakeModelProvider(lambda request: f"model saw {len(request.messages)} message(s)")
+    monkeypatch.setattr(
+        "agenttrust_cli.commands.run.default_providers", lambda: {"anthropic": provider}
+    )
+    cases = ("--case", "order-status")
+    recorded = invoke("run", "--project", str(project), "--unsafe-local", "--record", *cases)
+    assert recorded.exit_code == 0, recorded.output
+    assert len(provider.requests) == 6  # 3 attempts, 2 calls each
+    assert provider.requests[0].tools[0].name == "lookup_order"
+    first = only_run(project)
+    spans = _spans(first)
+    calls = [span for span in spans if span["name"] == "llm.call"]
+    assert len(calls) == 6
+    assert {span["attributes"]["agenttrust.llm.source"] for span in calls} == {"live"}
+
+    replayed = invoke(
+        "run", "--project", str(project), "--unsafe-local", "--model-mode", "replay", *cases
+    )
+    assert replayed.exit_code == 0, replayed.output
+    assert len(provider.requests) == 6
+    _, second = run_dirs(project)
+    assert _outputs(second) == _outputs(first)
+    assert set(_outputs(first).values()) == {"model saw 1 message(s) / model saw 2 message(s)"}
+    sources = {
+        span["attributes"]["agenttrust.llm.source"]
+        for span in _spans(second)
+        if span["name"] == "llm.call"
+    }
+    assert sources == {"replay"}
+    trial = json.loads(next((second / "trials").glob("*.json")).read_text(encoding="utf-8"))
+    assert trial["trial"]["tokens"] == {"input_tokens": 20, "output_tokens": 10}

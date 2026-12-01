@@ -210,9 +210,9 @@ class RecordingBackend(FakeSandboxBackend):
         session = super().open(setup)
         run, close = session.run, session.close
 
-        def recorded_run(invocation):  # type: ignore[no-untyped-def]
+        def recorded_run(invocation, models=None):  # type: ignore[no-untyped-def]
             self.calls.append("run")
-            return run(invocation)
+            return run(invocation, models)
 
         def recorded_close():  # type: ignore[no-untyped-def]
             self.calls.append("close")
@@ -844,3 +844,16 @@ def test_platform_errors_skip_canary_detection(
 def _trace(store: BlobResultStore, trial: PlannedTrial) -> str:
     with store.open_trace(trial.run_id, trial.trial_id) as stream:
         return stream.read().decode("utf-8")
+
+
+def test_model_calls_without_a_gateway_are_unavailable(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    thinking = ScriptedAgent(tool_calls=GOOD.tool_calls, model_prompts=("plan",))
+    record = _runner(project, store, FakeSandboxBackend(thinking)).run(trial)
+    assert record.trial.status is TrialStatus.ERROR
+    assert record.trial.error is not None
+    assert (record.trial.error.type, record.trial.error.code) == (
+        "ModelUnavailable",
+        "llm.unavailable",
+    )

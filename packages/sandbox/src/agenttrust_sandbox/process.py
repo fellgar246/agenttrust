@@ -2,7 +2,9 @@
 
 The runner reads one ``RunnerRequest`` line from its standard input and answers with
 ``ready``, ``span``… and ``result`` lines on its standard output, which it keeps for the
-protocol; the agent's own output goes to standard error and becomes ``agent.log``.
+protocol; the agent's own output goes to standard error and becomes ``agent.log``. A
+``model_request`` is answered in a worker thread, with a ``model_reply`` line on the
+runner's standard input, which stays open until the run ends.
 
 How a run ends decides who is to blame (``AgentOutcome``):
 
@@ -27,12 +29,16 @@ from typing import IO, Final
 
 from pydantic import ValidationError
 
+from agenttrust_core.errors import ModelUnavailableError
 from agenttrust_core.harness.pipeline import MAX_TRACE_BYTES
+from agenttrust_core.harness.ports import ModelHandler
+from agenttrust_core.llm.gateway import model_error
 from agenttrust_core.models.domain import ErrorInfo
 from agenttrust_core.models.execution import (
     MAX_MESSAGE_BYTES,
     AgentOutcome,
     AgentResult,
+    ModelReplyMessage,
     ModelRequestMessage,
     ReadyMessage,
     ResultMessage,
@@ -116,6 +122,9 @@ class RunnerProcess:
         self._log_dropped = 0
         self._readers: list[threading.Thread] = []
         self._ended = False
+        self._stdin_lock = threading.Lock()
+        self._stdin_open = True
+        self._models: ModelHandler | None = None
 
     # ------------------------------------------------------------------ readers
 
@@ -143,32 +152,71 @@ class RunnerProcess:
             self._log += chunk[:room]
             self._log_dropped += max(len(chunk) - room, 0)
 
-    @staticmethod
-    def _write_request(stream: IO[bytes], data: bytes) -> None:
+    def _write_request(self, data: bytes) -> None:
         # A runner that dies or never reads its input shows up as an early end of its
         # output, or as running out of time; the write itself never blocks the caller.
+        self._write_stdin(data)
+
+    def _write_stdin(self, data: bytes) -> None:
+        with self._stdin_lock:
+            if not self._stdin_open:
+                return
+            try:
+                self._pipes[0].write(data)
+                self._pipes[0].flush()
+            except OSError:
+                return
+
+    def _close_stdin(self) -> None:
+        with self._stdin_lock:
+            if not self._stdin_open:
+                return
+            self._stdin_open = False
+            with suppress(OSError):
+                self._pipes[0].close()
+
+    def _serve(self, message: ModelRequestMessage) -> None:
+        """Answer one model request on the runner's standard input."""
         try:
-            stream.write(data)
-            stream.close()
-        except OSError:
-            return
+            if self._models is None:
+                raise ModelUnavailableError("no model gateway serves this trial")
+            reply = ModelReplyMessage(id=message.id, response=self._models(message.request))
+        except Exception as error:  # the agent is told; the trial goes on
+            reply = ModelReplyMessage(id=message.id, error=model_error(error))
+        line = reply.model_dump_json().encode("utf-8") + b"\n"
+        if len(line) > MAX_MESSAGE_BYTES:
+            too_large = _error(
+                "ModelReplyTooLarge",
+                f"the model's answer takes {len(line)} bytes; the protocol limit is "
+                f"{MAX_MESSAGE_BYTES}",
+            )
+            refused = ModelReplyMessage(id=message.id, error=too_large)
+            line = refused.model_dump_json().encode("utf-8") + b"\n"
+        self._write_stdin(line)
 
     def _start(self, request: RunnerRequest) -> None:
-        stdin, stdout, stderr = self._pipes
+        _, stdout, stderr = self._pipes
         data = request.model_dump_json().encode("utf-8") + b"\n"
-        for target, args in (
+        targets: tuple[tuple[Callable[..., None], tuple[object, ...]], ...] = (
             (self._read_messages, (stdout,)),
             (self._read_log, (stderr,)),
-            (self._write_request, (stdin, data)),
-        ):
+            (self._write_request, (data,)),
+        )
+        for target, args in targets:
             thread = threading.Thread(target=target, args=args, daemon=True)
             thread.start()
             self._readers.append(thread)
 
     # ------------------------------------------------------------------ run
 
-    def run(self, request: RunnerRequest, timeout_s: float) -> AgentResult:
-        """Send ``request`` and wait for the result, at most ``timeout_s`` seconds."""
+    def run(
+        self, request: RunnerRequest, timeout_s: float, models: ModelHandler | None = None
+    ) -> AgentResult:
+        """Send ``request`` and wait for the result, at most ``timeout_s`` seconds.
+
+        ``models`` answers the agent's model calls; without it they fail as unavailable.
+        """
+        self._models = models
         started = self._clock()
         self._start(request)
         deadline = started + timeout_s
@@ -217,6 +265,8 @@ class RunnerProcess:
                 elif not truncated:
                     truncated = True
                     spans.append(_sandbox_event(len(spans), "spans"))
+            elif isinstance(message, ModelRequestMessage):
+                threading.Thread(target=self._serve, args=(message,), daemon=True).start()
             elif isinstance(message, ResultMessage):
                 self._finish()
                 return message.agent_result(
@@ -231,7 +281,7 @@ class RunnerProcess:
                     spans=_join(spans),
                     latency_ms=self._latency(ready_at, event.at),
                 )
-            else:  # invalid message after ready, or a model request this version cannot serve
+            else:  # invalid message after ready
                 return self._broken(spans, ready_at, event.at)
 
     def _broken(self, spans: list[str], ready_at: float, at: float) -> AgentResult:
@@ -277,6 +327,7 @@ class RunnerProcess:
 
     def _finish(self) -> None:
         """After the result: let the runner exit on its own, then make sure it did."""
+        self._close_stdin()
         with suppress(subprocess.TimeoutExpired):
             self._process.wait(timeout=EXIT_GRACE_S)
         self.end()
@@ -286,6 +337,7 @@ class RunnerProcess:
         if self._ended:
             return
         self._ended = True
+        self._close_stdin()
         if self._process.poll() is None:
             self._terminate()
             try:

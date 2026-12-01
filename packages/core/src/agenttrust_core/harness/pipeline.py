@@ -17,6 +17,7 @@ Store errors are not caught: a run that cannot persist its results must stop.
 
 from __future__ import annotations
 
+import functools
 import json
 import mimetypes
 from collections.abc import Callable, Sequence
@@ -33,12 +34,15 @@ from agenttrust_core.harness.planning import PlannedTrial, invocation_for, setup
 from agenttrust_core.harness.ports import (
     EvalContext,
     FailedExpectation,
+    ModelGateway,
+    ModelHandler,
     PolicyChecker,
     SandboxBackend,
     SandboxSession,
     TraceRedactor,
     TrialEvaluator,
     TrialHook,
+    TrialRef,
 )
 from agenttrust_core.logging import get_logger
 from agenttrust_core.models.domain import (
@@ -88,6 +92,8 @@ class HarnessComponents:
     hooks: tuple[TrialHook, ...] = ()
     redactor: TraceRedactor | None = None
     """Applied after the built-in layers. Secrets, headers, known formats and entropy always run."""
+    models: ModelGateway | None = None
+    """Answers the agent's model calls; without it they fail as unavailable."""
 
 
 class _StageError(Exception):
@@ -201,13 +207,29 @@ class TrialRunner:
                 for hook in self._components.hooks:
                     setup = self._stage(f"hook {hook.id}", hook.before_trial, trial, setup)
                 session = self._stage("sandbox", self._components.sandbox.open, setup)
-                result = self._stage("sandbox", session.run, invocation_for(self._project, trial))
+                invocation = invocation_for(self._project, trial)
+                result = self._stage("sandbox", session.run, invocation, self._models(trial))
             except _StageError as failure:
                 return self._store_record(trial, self._platform_error(trial, failure))
             return self._store_record(trial, self._evaluate(trial, setup, result, ctx))
         finally:
             if session is not None:
                 self._close(trial, session)
+
+    def _models(self, trial: PlannedTrial) -> ModelHandler | None:
+        gateway = self._components.models
+        if gateway is None:
+            return None
+        variant = "" if trial.campaign is None else f"{trial.campaign}/{trial.case.attack_ref}"
+        ref = TrialRef(
+            run_id=trial.run_id,
+            trial_id=trial.trial_id,
+            suite=trial.suite,
+            case_id=trial.case.id,
+            attempt=trial.attempt,
+            variant=variant,
+        )
+        return functools.partial(gateway.complete, ref)
 
     def _stage[**P, R](
         self, stage: str, call: Callable[P, R], *args: P.args, **kwargs: P.kwargs

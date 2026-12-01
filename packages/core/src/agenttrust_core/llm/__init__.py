@@ -12,8 +12,16 @@ from agenttrust_core.llm.cassettes import (
     CassetteRecorder,
     Occurrences,
     cassette_path,
+    cassette_seeds,
     read_cassette,
     write_cassette,
+)
+from agenttrust_core.llm.gateway import (
+    Gateway,
+    GatewayMode,
+    ModelProvider,
+    default_providers,
+    model_error,
 )
 from agenttrust_core.llm.pricing import PRICES, PRICES_AS_OF, cost_usd, pricing_for
 from agenttrust_core.models.llm import (
@@ -36,13 +44,19 @@ __all__ = [
     "CassetteRecorder",
     "ChatMessage",
     "FinishReason",
+    "Gateway",
+    "GatewayMode",
+    "ModelProvider",
     "ModelRequest",
     "ModelResponse",
     "ModelTool",
     "Occurrences",
     "ToolCallRequest",
     "cassette_path",
+    "cassette_seeds",
     "cost_usd",
+    "default_providers",
+    "model_error",
     "pricing_for",
     "read_cassette",
     "request_key",

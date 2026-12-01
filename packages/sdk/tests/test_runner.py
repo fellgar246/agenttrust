@@ -304,7 +304,7 @@ def test_read_request() -> None:
         (b"\n", "no request on standard input"),
         (b"x" * (MAX_MESSAGE_BYTES + 5) + b"\n", "longer than"),
         (b"not json\n", "invalid request: request: Invalid JSON"),
-        (b'{"protocol": 2}\n', "invalid request: protocol: Input should be 1"),
+        (b'{"protocol": 1}\n', "invalid request: protocol: Input should be 2"),
     ],
 )
 def test_bad_requests(data: bytes, message: str) -> None:

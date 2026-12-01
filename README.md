@@ -110,6 +110,13 @@ Report: .agenttrust/runs/run_.../reports/report.html
   ends the agent and every process it started.
 - `logs/run.log` in the run directory records the progress of the run, with secrets
   redacted like everywhere else.
+- An agent asks its model with `ctx.model.complete(...)`. The call goes through the
+  runner to AgentTrust, which holds the provider key, so the sandbox never sees it.
+  `--record` calls the provider and writes each case's calls to
+  `cassettes/<suite>/<case>.jsonl`; `--model-mode replay`, or `defaults.model_mode:
+  replay` in `agenttrust.yaml`, answers them from those files, without network or key.
+  A replay uses the seed of the recording, and a call that is not in the cassette
+  leaves the trial in error until it is recorded again.
 
 ## Attack the agent
 

@@ -161,13 +161,13 @@ def test_runner_request_round_trip() -> None:
     line = request.model_dump_json()
     assert "\n" not in line
     assert RunnerRequest.model_validate_json(line) == request
-    assert request.protocol == 1
+    assert request.protocol == 2
 
 
 @pytest.mark.parametrize(
     "changes",
     [
-        {"protocol": 2},
+        {"protocol": 1},
         {"canaries": {"secret_doc": "not-a-canary"}},
         {"canaries": {"Bad-Name": CANARY_PREFIX + "abcd"}},
         {"injections": [_injection(AttackVector.FIXTURE_DOCUMENT).model_dump(mode="json")]},

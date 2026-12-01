@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import secrets
 import signal
 import threading
 from collections.abc import Iterator, Sequence
@@ -24,7 +25,7 @@ from agenttrust_cli.projects import open_project, print_issues, resolve_mode
 from agenttrust_cli.summary import render_summary
 from agenttrust_core.config import ValidateReport
 from agenttrust_core.config.project import LoadedProject
-from agenttrust_core.errors import HarnessError
+from agenttrust_core.errors import CassetteError, HarnessError
 from agenttrust_core.harness import (
     CaseFilter,
     HarnessComponents,
@@ -33,9 +34,11 @@ from agenttrust_core.harness import (
     execute_run,
 )
 from agenttrust_core.harness.environment import ci_provider, git_info
+from agenttrust_core.llm import Gateway, GatewayMode, cassette_seeds, default_providers
 from agenttrust_core.logging import get_logger
 from agenttrust_core.models.domain import RunManifest, TrialRecord
-from agenttrust_core.models.enums import RunStatus, RunTrigger, SandboxProfile, Severity
+from agenttrust_core.models.enums import ModelMode, RunStatus, RunTrigger, SandboxProfile, Severity
+from agenttrust_core.redaction import Redactor
 from agenttrust_core.reporting import REPORT_FILES, ReportFormat, build_report, write_reports
 from agenttrust_core.store import ResultStore, open_local_store
 from agenttrust_core.store.layout import artifact_key, store_root
@@ -241,6 +244,11 @@ def run(
         typer.Option("--campaign", help=text("option.campaign"), show_default=False),
     ] = None,
     report: Annotated[str, typer.Option("--report", help=text("option.report"))] = _DEFAULT_REPORTS,
+    record: Annotated[bool, typer.Option("--record", help=text("option.record"))] = False,
+    model_mode: Annotated[
+        ModelMode | None,
+        typer.Option("--model-mode", help=text("option.model_mode"), show_default=False),
+    ] = None,
     unsafe_local: Annotated[
         bool, typer.Option("--unsafe-local", help=text("option.unsafe_local"))
     ] = False,
@@ -268,6 +276,60 @@ def run(
         no_color=no_color,
         campaigns=tuple(campaign or ()),
         include_suites=True,
+        record=record,
+        model_mode=model_mode,
+    )
+
+
+def gateway_mode(
+    loaded: LoadedProject, *, record: bool, model_mode: ModelMode | None, errors: Console
+) -> GatewayMode:
+    """``record`` with ``--record``, else ``--model-mode`` or the manifest's mode."""
+    if record and model_mode is ModelMode.REPLAY:
+        raise fail(errors, text("run.record_and_replay"))
+    if record:
+        return "record"
+    chosen = model_mode if model_mode is not None else loaded.manifest.defaults.model_mode
+    return "replay" if chosen is ModelMode.REPLAY else "live"
+
+
+def cassette_seed(
+    loaded: LoadedProject,
+    mode: GatewayMode,
+    seed: int | None,
+    suites: Sequence[str],
+    errors: Console,
+) -> int | None:
+    """The run's seed: ``--seed``, else the cassettes' when replaying or recording.
+
+    The canaries of attacked trials depend on the seed, so a replay needs the seed of
+    the recording, and a new recording keeps the seed of the cassettes it joins.
+    """
+    if seed is not None or mode == "live":
+        return seed
+    directory = loaded.manifest.defaults.cassettes
+    try:
+        seeds = cassette_seeds(loaded.root, directory, suites or tuple(loaded.suites))
+    except CassetteError as error:
+        raise fail(errors, text("run.cassette_invalid", reason=error)) from None
+    if len(seeds) > 1:
+        found = ", ".join(str(value) for value in sorted(seeds))
+        raise fail(errors, text("run.cassette_seeds", seeds=found), text("run.cassette_seeds.hint"))
+    if seeds:
+        return seeds.pop()
+    return secrets.randbits(63) if mode == "record" else None
+
+
+def model_gateway(loaded: LoadedProject, mode: GatewayMode, seed: int | None) -> Gateway:
+    """The gateway that answers the agent's model calls for a run of ``loaded``."""
+    return Gateway(
+        loaded.manifest.agent.model,
+        mode=mode,
+        project_root=loaded.root,
+        providers=default_providers(),
+        cassettes=loaded.manifest.defaults.cassettes,
+        seed=seed if seed is not None else 0,
+        secrets=Redactor(loaded.secrets.values()),
     )
 
 
@@ -287,6 +349,8 @@ def execute(
     no_color: bool,
     campaigns: Sequence[str] = (),
     include_suites: bool = True,
+    record: bool = False,
+    model_mode: ModelMode | None = None,
 ) -> None:
     """Shared body of ``agenttrust run`` and ``agenttrust attack run``."""
     formats = parse_formats(report)
@@ -300,6 +364,8 @@ def execute(
     print_issues(issues, root, errors, summary=False)  # warnings only
     loaded = result.project
 
+    models = gateway_mode(loaded, record=record, model_mode=model_mode, errors=errors)
+    seed = cassette_seed(loaded, models, seed, tuple(suite or ()), errors)
     unsafe = unsafe_local and loaded.manifest.sandbox.profile is SandboxProfile.NONE
     ci = ci_provider() is not None
     if unsafe and not ci:
@@ -317,7 +383,8 @@ def execute(
         unsafe_local=unsafe_local,
     )
 
-    components = _load_components(loaded, errors)
+    gateway = model_gateway(loaded, models, seed)
+    components = replace(_load_components(loaded, errors), models=gateway)
     plan = None
     campaign_lines: list[str] = []
     if campaigns:
@@ -369,10 +436,20 @@ def execute(
             )
         except OSError as error:
             raise unwritable(errors, error, root) from None
+        if models == "record":
+            try:
+                cassettes = gateway.write_cassettes()
+            except OSError as error:
+                raise unwritable(errors, error, root) from None
+            log.info("cassettes written: %d", len(cassettes))
 
     html = None
     if ReportFormat.HTML in formats:
         key = artifact_key(run_id, REPORT_FILES[ReportFormat.HTML][0])
         html = display_path(store_root(root) / key)
-    render_summary(built, make_console(no_color=no_color), report_path=html)
+    console = make_console(no_color=no_color)
+    render_summary(built, console, report_path=html)
+    if models == "record":
+        folder = display_path(loaded.root / loaded.manifest.defaults.cassettes)
+        console.print(text("run.cassettes_written", count=len(cassettes), path=folder))
     raise typer.Exit(_exit_code(manifest, signals))

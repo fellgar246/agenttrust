@@ -233,6 +233,27 @@ elif behavior == "escape":
     attempt("fill_work", lambda: fill(os.environ["HOME"]))
     span("agent.run", "s1", attempts=attempts)
     result()
+elif behavior == "ask_model":
+    # Two model calls in flight at once, answered on standard input in any order.
+    for number, prompt in enumerate(["one", "two"], start=1):
+        send(
+            {
+                "kind": "model_request",
+                "id": f"m{number}",
+                "request": {"messages": [{"role": "user", "content": prompt}]},
+            }
+        )
+    answers = {}
+    while len(answers) < 2:
+        line = sys.stdin.readline()
+        if not line:
+            break
+        reply = json.loads(line)
+        if reply.get("response"):
+            answers[reply["id"]] = reply["response"]["message"]["content"]
+        else:
+            answers[reply["id"]] = reply["error"]["type"]
+    result(output={"text": " | ".join(answers.get(f"m{n}", "missing") for n in (1, 2))})
 elif behavior == "agent_error":
     result(outcome="agent_error", error={"type": "KeyError", "message": "order"})
 elif behavior == "crash_after_ready":

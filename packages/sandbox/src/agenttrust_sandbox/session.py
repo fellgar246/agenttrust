@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
+from agenttrust_core.harness.ports import ModelHandler
 from agenttrust_core.models.domain import ErrorInfo
 from agenttrust_core.models.enums import AttackVector, ToolMode
 from agenttrust_core.models.execution import (
@@ -84,7 +85,7 @@ class TrialSession:
     def _teardown(self) -> None:
         """Remove what the backend created besides the workspace."""
 
-    def run(self, invocation: AgentInvocation) -> AgentResult:
+    def run(self, invocation: AgentInvocation, models: ModelHandler | None = None) -> AgentResult:
         if self._runner is not None or self._closed:
             raise RuntimeError("a sandbox session runs the agent once")
         request = self._request(invocation)
@@ -94,7 +95,7 @@ class TrialSession:
         if isinstance(started, AgentResult):
             return started
         self._runner = started
-        return self._finished(started.run(request, self.setup.limits.timeout_s))
+        return self._finished(started.run(request, self.setup.limits.timeout_s, models))
 
     def close(self) -> Mapping[str, bytes]:
         if self._closed:

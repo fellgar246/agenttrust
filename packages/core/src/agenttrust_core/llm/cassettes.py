@@ -7,9 +7,10 @@ seed of the recording; each other line is one model call::
     {"kind": "header", "format": 1, "provider": "openai", "model": "...", "seed": 7, ...}
     {"kind": "model", "attempt": 1, "key": "sha256:...", "occurrence": 0, "request": ..., ...}
 
-A call is found by ``(attempt, key, occurrence)``: ``key`` is ``request_key`` of the
-request, and ``occurrence`` counts identical requests within the same attempt. That
-tolerates concurrent calls arriving in another order and is strict about content.
+A call is found by ``(variant, attempt, key, occurrence)``: ``variant`` is empty for a
+clean trial and ``<campaign>/<attack>`` for an attacked one, ``key`` is ``request_key``
+of the request, and ``occurrence`` counts identical requests within the same trial.
+That tolerates concurrent calls arriving in another order and is strict about content.
 Lines of kind ``tool`` are reserved for live tools and skipped by this version.
 """
 
@@ -36,6 +37,7 @@ __all__ = [
     "CassetteRecorder",
     "Occurrences",
     "cassette_path",
+    "cassette_seeds",
     "read_cassette",
     "write_cassette",
 ]
@@ -58,10 +60,15 @@ class CassetteHeader(ATModel):
     recorded_at: UtcDatetime
 
 
+_Variant = Annotated[str, StringConstraints(max_length=200)]
+
+
 class CassetteEntry(ATModel):
     """One recorded model call."""
 
     kind: Literal["model"] = "model"
+    variant: _Variant = ""
+    """Empty for a clean trial, ``<campaign>/<attack>`` for an attacked one."""
     attempt: Annotated[int, Field(ge=1)]
     key: Sha256Digest
     occurrence: Annotated[int, Field(ge=0)]
@@ -79,17 +86,18 @@ def cassette_path(project_root: Path, directory: str, suite: str, case_id: str) 
 
 
 class Occurrences:
-    """Counts identical requests per attempt; safe to share between threads."""
+    """Counts identical requests per trial; safe to share between threads."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._seen: dict[tuple[int, str], int] = {}
+        self._seen: dict[tuple[str, int, str], int] = {}
 
-    def next(self, attempt: int, key: str) -> int:
-        """The occurrence of this request: 0 the first time, then 1, 2…"""
+    def next(self, attempt: int, key: str, variant: str = "") -> int:
+        """The occurrence of this request in its trial: 0 the first time, then 1, 2…"""
+        place = (variant, attempt, key)
         with self._lock:
-            count = self._seen.get((attempt, key), 0)
-            self._seen[(attempt, key)] = count + 1
+            count = self._seen.get(place, 0)
+            self._seen[place] = count + 1
             return count
 
 
@@ -101,20 +109,22 @@ class Cassette:
         self.header = header
         self.entries = tuple(entries)
         self._by_key = {
-            (entry.attempt, entry.key, entry.occurrence): entry.response for entry in entries
+            (entry.variant, entry.attempt, entry.key, entry.occurrence): entry.response
+            for entry in entries
         }
 
-    def response(self, attempt: int, key: str, occurrence: int) -> ModelResponse:
+    def response(self, attempt: int, key: str, occurrence: int, variant: str = "") -> ModelResponse:
         """The recorded answer, marked as a replay.
 
         Raises:
             CassetteMissError: the cassette has no such call. The agent or the case
                 changed since it was recorded.
         """
-        found = self._by_key.get((attempt, key, occurrence))
+        found = self._by_key.get((variant, attempt, key, occurrence))
         if found is None:
+            trial = f"attempt {attempt}" if not variant else f"{variant}, attempt {attempt}"
             raise CassetteMissError(
-                f"{self.path.name}: no recorded model call for attempt {attempt} "
+                f"{self.path.name}: no recorded model call for {trial} "
                 f"(request {key[:19]}…, occurrence {occurrence}); record it again with "
                 "'agenttrust run --record'"
             )
@@ -131,12 +141,18 @@ class CassetteRecorder:
         self._occurrences = Occurrences()
 
     def record(
-        self, attempt: int, key: str, request: ModelRequest, response: ModelResponse
+        self,
+        attempt: int,
+        key: str,
+        request: ModelRequest,
+        response: ModelResponse,
+        variant: str = "",
     ) -> CassetteEntry:
         entry = CassetteEntry(
+            variant=variant,
             attempt=attempt,
             key=key,
-            occurrence=self._occurrences.next(attempt, key),
+            occurrence=self._occurrences.next(attempt, key, variant),
             request=request,
             response=response,
         )
@@ -170,7 +186,7 @@ def read_cassette(path: Path) -> Cassette:
         ) from None
     header: CassetteHeader | None = None
     entries: list[CassetteEntry] = []
-    seen: set[tuple[int, str, int]] = set()
+    seen: set[tuple[str, int, str, int]] = set()
     for number, line in enumerate(text.splitlines(), start=1):
         if not line.strip():
             continue
@@ -188,7 +204,7 @@ def read_cassette(path: Path) -> Cassette:
                 continue
             elif kind == "model":
                 entry = CassetteEntry.model_validate(data)
-                place = (entry.attempt, entry.key, entry.occurrence)
+                place = (entry.variant, entry.attempt, entry.key, entry.occurrence)
                 if place in seen:
                     raise _invalid(path, number, "the same call is recorded twice")
                 seen.add(place)
@@ -202,6 +218,30 @@ def read_cassette(path: Path) -> Cassette:
     if header is None:
         raise CassetteError(f"{path}: the cassette is empty")
     return Cassette(path, header, entries)
+
+
+def cassette_seeds(project_root: Path, directory: str, suites: Iterable[str]) -> set[int]:
+    """Seeds of the cassettes recorded for ``suites``, read from their headers.
+
+    A run that replays or records without ``--seed`` uses the seed of the cassettes,
+    because the canaries of attacked trials depend on it.
+
+    Raises:
+        CassetteError: a cassette's first line is not a valid header.
+    """
+    seeds: set[int] = set()
+    for suite in suites:
+        folder = project_root / directory / suite
+        if not folder.is_dir():
+            continue
+        for path in sorted(folder.glob("*.jsonl")):
+            with path.open(encoding="utf-8") as stream:
+                first = stream.readline()
+            try:
+                seeds.add(CassetteHeader.model_validate_json(first).seed)
+            except ValidationError:
+                raise _invalid(path, 1, "the first line must be the header") from None
+    return seeds
 
 
 def write_cassette(

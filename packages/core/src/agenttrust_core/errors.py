@@ -41,6 +41,8 @@ __all__ = [
     "JudgeCalibrationNotFoundError",
     "LayoutVersionError",
     "LeaseExpiredError",
+    "ModelProviderError",
+    "ModelUnavailableError",
     "ObjectExistsError",
     "ObjectNotFoundError",
     "PluginError",
@@ -286,6 +288,18 @@ class CassetteMissError(AgentTrustError):
     """A replayed model call is not in the case's cassette: record it again."""
 
     code = "llm.cassette_miss"
+
+
+class ModelUnavailableError(AgentTrustError):
+    """No provider can answer the agent's model, or no gateway serves the trial."""
+
+    code = "llm.unavailable"
+
+
+class ModelProviderError(AgentTrustError):
+    """The provider failed to answer: network, authentication, rate limit or refusal."""
+
+    code = "llm.provider"
 
 
 # --------------------------------------------------------------------------- experiments

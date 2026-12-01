@@ -90,7 +90,7 @@ def test_the_agent_output_goes_to_the_log(tmp_path: Path) -> None:
 
 
 def test_an_invalid_request_exits_before_ready(tmp_path: Path) -> None:
-    finished = _start(tmp_path, tmp_path, b'{"protocol": 1}\n')
+    finished = _start(tmp_path, tmp_path, b'{"protocol": 2}\n')
     assert finished.returncode == EXIT_BAD_REQUEST
     assert finished.stdout == b""
     assert b"agenttrust runner: invalid request: invocation: Field required" in finished.stderr

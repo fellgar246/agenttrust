@@ -62,7 +62,7 @@ __all__ = [
     "parse_runner_message",
 ]
 
-PROTOCOL_VERSION: Final = 1
+PROTOCOL_VERSION: Final = 2
 MAX_MESSAGE_BYTES: Final = 1024 * 1024
 """Longest protocol line, request included; a longer one is a protocol error."""
 
@@ -191,7 +191,7 @@ class AgentResult(ATModel):
 class RunnerRequest(ATModel):
     """The single line the sandbox writes to the runner's standard input."""
 
-    protocol: Literal[1] = PROTOCOL_VERSION
+    protocol: Literal[2] = PROTOCOL_VERSION
     invocation: AgentInvocation
     workdir: str
     """Working directory of the trial, as the runner sees it."""

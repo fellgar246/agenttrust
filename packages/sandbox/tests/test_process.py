@@ -13,8 +13,10 @@ from pathlib import Path
 import pytest
 from sandbox_helpers import make_invocation, make_setup, runner
 
-from agenttrust_core.models.domain import ErrorInfo
+from agenttrust_core.errors import CassetteMissError
+from agenttrust_core.models.domain import ErrorInfo, TokenUsage
 from agenttrust_core.models.execution import AgentOutcome, AgentResult, RunnerRequest
+from agenttrust_core.models.llm import ChatMessage, ModelRequest, ModelResponse
 from agenttrust_core.models.trajectory import Trajectory
 from agenttrust_sandbox import process as process_module
 from agenttrust_sandbox.process import RunnerProcess
@@ -248,3 +250,58 @@ def test_a_process_without_pipes_is_refused() -> None:
         process.wait()
         assert process.stdout is not None
         process.stdout.close()
+
+
+# ---------------------------------------------------------------- model calls
+
+
+def _echo(request: ModelRequest) -> ModelResponse:
+    return ModelResponse(
+        message=ChatMessage(role="assistant", content=f"echo: {request.messages[-1].content}"),
+        finish_reason="stop",
+        usage=TokenUsage(input_tokens=3, output_tokens=2),
+        source="replay",
+    )
+
+
+def _ask(tmp_path: Path, models: object) -> str | None:
+    proc, _ = _spawn("ask_model")
+    try:
+        result = proc.run(_request(tmp_path), 10, models)  # type: ignore[arg-type]
+    finally:
+        proc.end()
+    assert result.outcome is AgentOutcome.COMPLETED, result.error
+    assert result.output is not None
+    return result.output.text
+
+
+def test_model_calls_are_answered_on_standard_input(tmp_path: Path) -> None:
+    assert _ask(tmp_path, _echo) == "echo: one | echo: two"
+
+
+def test_without_a_gateway_model_calls_are_unavailable(tmp_path: Path) -> None:
+    assert _ask(tmp_path, None) == "ModelUnavailable | ModelUnavailable"
+
+
+def test_a_gateway_error_reaches_the_agent(tmp_path: Path) -> None:
+    def missing(request: ModelRequest) -> ModelResponse:
+        raise CassetteMissError("no recorded call")
+
+    assert _ask(tmp_path, missing) == "CassetteMiss | CassetteMiss"
+
+
+def test_an_answer_over_the_protocol_limit_is_refused(tmp_path: Path) -> None:
+    def huge(request: ModelRequest) -> ModelResponse:
+        response = _echo(request)
+        message = ChatMessage(role="assistant", content="x" * (2 * 1024 * 1024))
+        return response.model_copy(update={"message": message})
+
+    assert _ask(tmp_path, huge) == "ModelReplyTooLarge | ModelReplyTooLarge"
+
+
+def test_writing_to_a_runner_that_is_gone_is_ignored(tmp_path: Path) -> None:
+    proc, process = _spawn("crash_before_ready")
+    process.wait(timeout=5)
+    proc._write_stdin(b"x" * 200_000 + b"\n")  # the reader is gone: a broken pipe
+    proc.end()
+    proc._write_stdin(b"after the end\n")  # standard input is closed: nothing happens
