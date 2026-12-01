@@ -24,6 +24,10 @@ dependencies = [
     "ruamel.yaml>=0.18",
 ]
 
+[project.optional-dependencies]
+# The OpenAI model provider of the gateway; the agent runner image does not need it.
+openai = ["openai>=1.60,<3"]
+
 [build-system]
 requires = ["hatchling>=1.26"]
 build-backend = "hatchling.build"

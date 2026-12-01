@@ -14,11 +14,12 @@ the price table when the provider did not report it.
 
 from __future__ import annotations
 
+import importlib.util
 import threading
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Final, Literal, Protocol
 
 from agenttrust_core.errors import AgentTrustError, ModelUnavailableError
 from agenttrust_core.harness.ports import TrialRef
@@ -37,7 +38,14 @@ from agenttrust_core.models.domain import ErrorInfo
 from agenttrust_core.models.llm import ModelRequest, ModelResponse, request_key
 from agenttrust_core.redaction import Redactor
 
-__all__ = ["Gateway", "GatewayMode", "ModelProvider", "default_providers", "model_error"]
+__all__ = [
+    "PROVIDER_KEYS",
+    "Gateway",
+    "GatewayMode",
+    "ModelProvider",
+    "default_providers",
+    "model_error",
+]
 
 GatewayMode = Literal["live", "record", "replay"]
 
@@ -50,9 +58,28 @@ class ModelProvider(Protocol):
         ...
 
 
-def default_providers() -> dict[str, ModelProvider]:
-    """The providers this installation can call, by ``agent.model.provider``."""
-    return {}
+PROVIDER_KEYS: Final = {"openai": "OPENAI_API_KEY"}
+"""The variable that holds each provider's API key."""
+
+
+def _no_secret(name: str) -> str | None:
+    return None
+
+
+def default_providers(
+    secret: Callable[[str], str | None] = _no_secret,
+) -> dict[str, ModelProvider]:
+    """The providers this installation can call, by ``agent.model.provider``.
+
+    ``secret`` looks up a provider's key by name when its first call is made. OpenAI is
+    available when the ``openai`` package is installed (``agenttrust-core[openai]``).
+    """
+    providers: dict[str, ModelProvider] = {}
+    if importlib.util.find_spec("openai") is not None:
+        from agenttrust_core.llm.openai_provider import KEY_VARIABLE, OpenAIProvider
+
+        providers["openai"] = OpenAIProvider(lambda: secret(KEY_VARIABLE))
+    return providers
 
 
 def model_error(error: Exception) -> ErrorInfo:

@@ -120,6 +120,11 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
             "  hint: pass --seed with the one to use, or record them again together"
         ),
         "run.cassettes_written": "Cassettes: {count} written in {path}",
+        "run.provider_key_missing": "the agent's model needs {variable}, which is not set",
+        "run.provider_key_missing.hint": (
+            "  hint: set it in the environment or in .env, or replay the cassettes with "
+            "--model-mode replay"
+        ),
         "option.campaign": "Add the attacked trials of this campaign to the run (repeatable).",
         "option.report": "Report formats to write, comma separated: html, json, junit.",
         "option.unsafe_local": (

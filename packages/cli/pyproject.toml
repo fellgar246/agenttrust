@@ -17,7 +17,7 @@ classifiers = [
 ]
 dependencies = [
     "agenttrust-adversarial",
-    "agenttrust-core",
+    "agenttrust-core[openai]",
     "rich>=13.9",
     "typer>=0.15",
 ]

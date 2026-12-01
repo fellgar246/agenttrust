@@ -35,7 +35,7 @@ def _plain(monkeypatch: pytest.MonkeyPatch) -> None:
 def provider(monkeypatch: pytest.MonkeyPatch) -> FakeModelProvider:
     fake = FakeModelProvider(lambda request: f"model says {request.messages[-1].content}")
     monkeypatch.setattr(
-        "agenttrust_cli.commands.run.default_providers", lambda: {"anthropic": fake}
+        "agenttrust_cli.commands.run.default_providers", lambda secret: {"anthropic": fake}
     )
     return fake
 
@@ -196,3 +196,62 @@ def test_cassettes_that_cannot_be_written_exit_2(
     result = _run(project, "--record")
     assert result.exit_code == 2
     assert "cannot write" in result.stderr
+
+
+def _openai(project: Path) -> None:
+    edit(project / "agenttrust.yaml", "    provider: anthropic\n", "    provider: openai\n")
+    edit(
+        project / "agenttrust.yaml",
+        "claude-sonnet-5-5-20261001",
+        "gpt-5-mini-2025-08-07",
+    )
+
+
+def _capturing(monkeypatch: pytest.MonkeyPatch) -> list[str | None]:
+    keys: list[str | None] = []
+
+    def providers(secret: Any) -> dict[str, Any]:
+        keys.append(secret("OPENAI_API_KEY"))
+        return {"openai": FakeModelProvider()}
+
+    monkeypatch.setattr("agenttrust_cli.commands.run.default_providers", providers)
+    return keys
+
+
+def test_a_live_openai_run_without_a_key_exits_2(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    _openai(project)
+    result = _run(project)
+    assert result.exit_code == 2
+    assert "the agent's model needs OPENAI_API_KEY, which is not set" in result.stderr
+    assert "--model-mode replay" in result.stderr
+    assert run_dirs(project) == []
+
+
+@pytest.mark.parametrize("where", ["environment", "dotenv"])
+def test_the_openai_key_comes_from_the_environment_or_dotenv(
+    project: Path, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    key = "test-openai-key-not-real"
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    if where == "environment":
+        monkeypatch.setenv("OPENAI_API_KEY", key)
+    else:
+        (project / ".env").write_text(f"OPENAI_API_KEY={key}\n", encoding="utf-8")
+    _openai(project)
+    keys = _capturing(monkeypatch)
+    result = _run(project)
+    assert result.exit_code == 0, result.output
+    assert keys == [key]
+    assert key not in result.output
+
+
+def test_a_replay_needs_no_key(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    _openai(project)
+    keys = _capturing(monkeypatch)
+    result = _run(project, "--model-mode", "replay")
+    assert result.exit_code == 1  # no cassettes yet, but the run started
+    assert keys == [None]

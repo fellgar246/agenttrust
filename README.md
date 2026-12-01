@@ -117,6 +117,12 @@ Report: .agenttrust/runs/run_.../reports/report.html
   replay` in `agenttrust.yaml`, answers them from those files, without network or key.
   A replay uses the seed of the recording, and a call that is not in the cassette
   leaves the trial in error until it is recorded again.
+- The OpenAI provider (`agent.model.provider: openai`, with a pinned snapshot as
+  `name`) reads `OPENAI_API_KEY` from the environment or `.env`; a live or recording
+  run stops before it starts when the key is missing. The run reports each model
+  call's tokens and cost. When the built-in price table does not know the model,
+  `validate` warns (`CFG-W08`) and `agent.model.pricing` sets the price in US dollars
+  per million tokens.
 
 ## Attack the agent
 

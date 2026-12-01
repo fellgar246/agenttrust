@@ -395,6 +395,36 @@ def test_manifest_warnings(make_project: ProjectFactory) -> None:
     assert by_code["CFG-W02"].suggestion == "pip install agenttrust-aws"
 
 
+@pytest.mark.parametrize(
+    ("model", "warned"),
+    [
+        ("    provider: openai\n    name: house-model\n", True),
+        ("    provider: openai\n    name: gpt-5-mini-2025-08-07\n", False),
+        (
+            "    provider: openai\n    name: house-model\n"
+            "    pricing: { input_usd_per_mtok: 1, output_usd_per_mtok: 4 }\n",
+            False,
+        ),
+        ("    provider: anthropic\n    name: small-model\n", False),
+    ],
+)
+def test_a_callable_model_without_a_price_is_a_warning(
+    make_project: ProjectFactory, model: str, warned: bool
+) -> None:
+    manifest = MANIFEST.replace("    provider: anthropic\n    name: small-model\n", model)
+    result = load_project(make_project({"agenttrust.yaml": manifest}), LoadOptions(environ={}))
+    assert result.ok
+    price = [issue for issue in result.issues if issue.code == "CFG-W08"]
+    assert bool(price) is warned
+    if warned:
+        (issue,) = price
+        assert (issue.severity, issue.path) == ("warning", "agent.model.name")
+        assert issue.message == (
+            "the price of model 'house-model' is not known, so its cost is reported as 0"
+        )
+        assert issue.suggestion == "set agent.model.pricing (US dollars per million tokens)"
+
+
 # ---------------------------------------------------------------- registered checks
 
 

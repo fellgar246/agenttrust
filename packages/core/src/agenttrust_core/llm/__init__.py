@@ -17,6 +17,7 @@ from agenttrust_core.llm.cassettes import (
     write_cassette,
 )
 from agenttrust_core.llm.gateway import (
+    PROVIDER_KEYS,
     Gateway,
     GatewayMode,
     ModelProvider,
@@ -38,6 +39,7 @@ __all__ = [
     "CASSETTE_FORMAT",
     "PRICES",
     "PRICES_AS_OF",
+    "PROVIDER_KEYS",
     "Cassette",
     "CassetteEntry",
     "CassetteHeader",

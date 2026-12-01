@@ -172,7 +172,7 @@ def test_model_calls_go_through_the_runner_and_replay(
     )
     provider = FakeModelProvider(lambda request: f"model saw {len(request.messages)} message(s)")
     monkeypatch.setattr(
-        "agenttrust_cli.commands.run.default_providers", lambda: {"anthropic": provider}
+        "agenttrust_cli.commands.run.default_providers", lambda secret: {"anthropic": provider}
     )
     cases = ("--case", "order-status")
     recorded = invoke("run", "--project", str(project), "--unsafe-local", "--record", *cases)

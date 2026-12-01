@@ -175,6 +175,7 @@ def _manifest_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
                 suggestion="set 'side_effects: true', or remove 'requires_confirmation'",
                 severity="warning",
             )
+    yield from _model_price(project)
     installed = {entry.name for entry in entry_points(group=PROVIDERS_ENTRY_POINT_GROUP)}
     for name in project.manifest.integrations:
         if name not in installed:
@@ -187,6 +188,23 @@ def _manifest_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
                 severity="warning",
                 kind="key",
             )
+
+
+def _model_price(project: LoadedProject) -> Iterator[ConfigIssue]:
+    """A model AgentTrust can call, whose cost it cannot compute."""
+    # Imported here: the model gateway imports the harness, which imports this package.
+    from agenttrust_core.llm import PROVIDER_KEYS, pricing_for
+
+    model = project.manifest.agent.model
+    if model.provider in PROVIDER_KEYS and pricing_for(model) is None:
+        yield project.issue(
+            IssueCode.UNKNOWN_MODEL_PRICE,
+            MANIFEST_FILE,
+            ("agent", "model", "name"),
+            f"the price of model '{model.name}' is not known, so its cost is reported as 0",
+            suggestion="set agent.model.pricing (US dollars per million tokens)",
+            severity="warning",
+        )
 
 
 def _suite_rules(project: LoadedProject) -> Iterator[ConfigIssue]:

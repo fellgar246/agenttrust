@@ -13,6 +13,7 @@ Pydantic error into a ``ConfigIssue`` that points at the right line and column:
 - ``CFG-016`` CEL variable or function that is not in the expression's context
 - ``CFG-W06`` (warning) policy scope that this version does not evaluate
 - ``CFG-W07`` (warning) ``==`` or ``!=`` on a rate, mean, or percentile, which ignores the interval
+- ``CFG-W08`` (warning) the agent's model has no known price, so its cost is reported as 0
 
 Messages never include the input value: a field that came from a variable is shown by
 its reference (``${OPENAI_API_KEY}``), never by its value.
@@ -89,6 +90,7 @@ class IssueCode(StrEnum):
     INVALID_DOTENV_LINE = "CFG-W05"
     UNEVALUATED_SCOPE = "CFG-W06"
     INTERVAL_EQUALITY = "CFG-W07"
+    UNKNOWN_MODEL_PRICE = "CFG-W08"
 
 
 class ConfigIssue(ATModel):

@@ -15,7 +15,7 @@ from agenttrust_core.errors import (
     ModelUnavailableError,
 )
 from agenttrust_core.harness.ports import ModelGateway, TrialRef
-from agenttrust_core.llm import Gateway, default_providers, model_error, read_cassette
+from agenttrust_core.llm import Gateway, model_error, read_cassette
 from agenttrust_core.models.config import ModelConfig, ModelPricing
 from agenttrust_core.models.domain import TokenUsage
 from agenttrust_core.models.llm import ChatMessage, ModelRequest
@@ -54,7 +54,6 @@ def _gateway(tmp_path: Path, mode: str, provider: FakeModelProvider | None = Non
 
 def test_it_is_a_model_gateway(tmp_path: Path) -> None:
     assert isinstance(_gateway(tmp_path, "live"), ModelGateway)
-    assert default_providers() == {}
 
 
 def test_a_live_call_is_priced_from_the_table(tmp_path: Path) -> None:

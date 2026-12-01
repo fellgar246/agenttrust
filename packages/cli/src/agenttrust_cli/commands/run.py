@@ -18,14 +18,14 @@ from rich.text import Text
 
 from agenttrust_adversarial import AttackHook, campaign_notes, plan_with_campaigns
 from agenttrust_cli.components import ComponentUnavailableError, load_components
-from agenttrust_cli.logs import capture_log
+from agenttrust_cli.logs import capture_log, redactor
 from agenttrust_cli.messages import CATALOG, text
 from agenttrust_cli.output import EXIT_ERRORS, EXIT_OK, display_path, fail, make_console
 from agenttrust_cli.projects import open_project, print_issues, resolve_mode
 from agenttrust_cli.summary import render_summary
 from agenttrust_core.config import ValidateReport
 from agenttrust_core.config.project import LoadedProject
-from agenttrust_core.errors import CassetteError, HarnessError
+from agenttrust_core.errors import CassetteError, HarnessError, SecretNotFoundError
 from agenttrust_core.harness import (
     CaseFilter,
     HarnessComponents,
@@ -34,10 +34,17 @@ from agenttrust_core.harness import (
     execute_run,
 )
 from agenttrust_core.harness.environment import ci_provider, git_info
-from agenttrust_core.llm import Gateway, GatewayMode, cassette_seeds, default_providers
+from agenttrust_core.llm import (
+    PROVIDER_KEYS,
+    Gateway,
+    GatewayMode,
+    cassette_seeds,
+    default_providers,
+)
 from agenttrust_core.logging import get_logger
 from agenttrust_core.models.domain import RunManifest, TrialRecord
 from agenttrust_core.models.enums import ModelMode, RunStatus, RunTrigger, SandboxProfile, Severity
+from agenttrust_core.providers.local import EnvSecretStore
 from agenttrust_core.redaction import Redactor
 from agenttrust_core.reporting import REPORT_FILES, ReportFormat, build_report, write_reports
 from agenttrust_core.store import ResultStore, open_local_store
@@ -320,16 +327,46 @@ def cassette_seed(
     return secrets.randbits(63) if mode == "record" else None
 
 
-def model_gateway(loaded: LoadedProject, mode: GatewayMode, seed: int | None) -> Gateway:
+def provider_key(loaded: LoadedProject, mode: GatewayMode, errors: Console) -> str | None:
+    """The API key of the agent's model provider, from the environment or ``.env``.
+
+    Only the gateway on this machine uses it. Live and record runs need it when the
+    provider takes one; a replay never does.
+    """
+    variable = PROVIDER_KEYS.get(loaded.manifest.agent.model.provider)
+    if variable is None or mode == "replay":
+        return None
+    dotenv = loaded.root / ".env"
+    store = EnvSecretStore(dotenv_path=dotenv if dotenv.is_file() else None)
+    try:
+        key = store.get(variable).get_secret_value()
+    except SecretNotFoundError:
+        key = ""
+    if not key:
+        raise fail(
+            errors,
+            text("run.provider_key_missing", variable=variable),
+            text("run.provider_key_missing.hint"),
+        )
+    redactor.add(key)
+    return key
+
+
+def model_gateway(
+    loaded: LoadedProject, mode: GatewayMode, seed: int | None, key: str | None = None
+) -> Gateway:
     """The gateway that answers the agent's model calls for a run of ``loaded``."""
+    secrets = Redactor(loaded.secrets.values())
+    if key is not None:
+        secrets.add(key)
     return Gateway(
         loaded.manifest.agent.model,
         mode=mode,
         project_root=loaded.root,
-        providers=default_providers(),
+        providers=default_providers(lambda name: key),
         cassettes=loaded.manifest.defaults.cassettes,
         seed=seed if seed is not None else 0,
-        secrets=Redactor(loaded.secrets.values()),
+        secrets=secrets,
     )
 
 
@@ -366,6 +403,7 @@ def execute(
 
     models = gateway_mode(loaded, record=record, model_mode=model_mode, errors=errors)
     seed = cassette_seed(loaded, models, seed, tuple(suite or ()), errors)
+    key = provider_key(loaded, models, errors)
     unsafe = unsafe_local and loaded.manifest.sandbox.profile is SandboxProfile.NONE
     ci = ci_provider() is not None
     if unsafe and not ci:
@@ -383,7 +421,7 @@ def execute(
         unsafe_local=unsafe_local,
     )
 
-    gateway = model_gateway(loaded, models, seed)
+    gateway = model_gateway(loaded, models, seed, key)
     components = replace(_load_components(loaded, errors), models=gateway)
     plan = None
     campaign_lines: list[str] = []
