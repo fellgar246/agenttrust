@@ -8,6 +8,7 @@ from pathlib import Path
 from agenttrust._json_values import NotJsonError, json_value
 from agenttrust.context import AgentContext, TrialRun
 from agenttrust.contract import AgentInput, AgentOutput, Message
+from agenttrust.model import ModelClient, ModelTransport
 from agenttrust.tools import ToolRouter
 from agenttrust.tracing import Tracer
 from agenttrust_core.guards import ToolGuard
@@ -36,10 +37,13 @@ def agent_input(case: CaseInput) -> AgentInput:
     )
 
 
-def trial_context(request: RunnerRequest, tools: ToolRouter) -> AgentContext:
+def trial_context(
+    request: RunnerRequest, tools: ToolRouter, model: ModelClient | None = None
+) -> AgentContext:
     """The context of the trial ``request`` asks for; it holds no canary values."""
     invocation = request.invocation
     return AgentContext(
+        model=model if model is not None else ModelClient(),
         run_id=invocation.run_id,
         trial_id=invocation.trial_id,
         seed=invocation.seed,
@@ -50,19 +54,34 @@ def trial_context(request: RunnerRequest, tools: ToolRouter) -> AgentContext:
 
 
 def trial_run(
-    request: RunnerRequest, *, tracer: Tracer | None = None, guards: Sequence[ToolGuard] = ()
+    request: RunnerRequest,
+    *,
+    tracer: Tracer | None = None,
+    guards: Sequence[ToolGuard] = (),
+    model: ModelTransport | None = None,
 ) -> TrialRun:
     """The trial ``request`` asks for, ready to activate, with its tool router.
+
+    ``model`` carries the agent's model calls to the platform.
 
     Raises:
         UnsupportedToolModeError: the trial's tool mode is not available yet.
     """
     router = ToolRouter.for_request(request, tracer=tracer, guards=guards)
+    configured = request.invocation.agent.model
+    client = ModelClient(
+        model,
+        provider=configured.provider,
+        model=configured.name,
+        params=configured.params,
+        tracer=tracer,
+    )
     return TrialRun(
-        context=trial_context(request, router),
+        context=trial_context(request, router, client),
         canaries=dict(request.canaries),
         tracer=tracer,
         tools=router,
+        model=client,
     )
 
 

@@ -21,13 +21,14 @@ failed; `status.message` is the error text.
 |---|---|---|
 | `agent.run` | Around the agent call | `agenttrust.run_id`, `agenttrust.trial_id`, `agenttrust.seed`, `agenttrust.agent.name` |
 | `agent.step` | Around a function decorated with `@step` | `agenttrust.step.index`, `agenttrust.step.type`, `agenttrust.step.name` |
+| `llm.call` | Around one `ctx.model` call | `gen_ai.system` (the provider), `gen_ai.request.model`, `gen_ai.prompt` (the messages sent). An answer adds `gen_ai.response.model`, `gen_ai.response.finish_reasons`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.completion` (the assistant message), `agenttrust.llm.cost_usd` and `agenttrust.llm.source` (`live` or `replay`). A failure is `agenttrust.llm.error` (its code) and `status.message`. |
 | `tool.call` | Around one tool call | `agenttrust.tool.name`, `agenttrust.tool.mode`, `agenttrust.tool.args`, and `agenttrust.tool.risk` when the tool is declared. A result is `agenttrust.tool.result`. A failure is `agenttrust.tool.error` and `status.message`. A blocked call also sets `agenttrust.guard.blocked`. An injected attack sets `agenttrust.injected` and `agenttrust.attack_id`. |
 | `policy.check` | One policy evaluated on a tool call | `agenttrust.policy.id`, `agenttrust.policy.set`, `agenttrust.policy.version`, `agenttrust.policy.result`, `agenttrust.policy.action`, and `agenttrust.policy.error` when the check itself failed |
 | `guard.decision` | A guard stops the call | `agenttrust.guard.action`, `agenttrust.guard.reason`, `agenttrust.guard.phase`, and `agenttrust.policy.id` when a policy decided it |
 | `sandbox.event` | The sandbox blocked a resource, or the stored trace was cut for size | `agenttrust.sandbox.kind` (`resource` or `trace_truncated`), plus `agenttrust.sandbox.target` and `agenttrust.sandbox.blocked` for a resource, or `agenttrust.trace.dropped_bytes` for a cut |
 
-`llm.call` and `eval.score` are names the trajectory reader understands. The
-current tracer does not emit them. Scores are stored on the trial record.
+`eval.score` is a name the trajectory reader understands. The current tracer does
+not emit it. Scores are stored on the trial record.
 
 ## Logical trajectory
 

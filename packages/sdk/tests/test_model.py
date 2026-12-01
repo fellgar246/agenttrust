@@ -1,0 +1,540 @@
+"""``ctx.model``: requests, replies, the ``llm.call`` span and the runner's model channel."""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import importlib
+import queue
+import sys
+import uuid
+from collections.abc import Callable, Iterator
+from decimal import Decimal
+from pathlib import Path
+from typing import IO, Any, cast
+
+import pytest
+from sdk_helpers import tool_request, write_agent
+
+from agenttrust import AgentContext, Message, ModelError, ModelReply, ToolCall
+from agenttrust.model import INVALID_REQUEST, ModelClient
+from agenttrust.runner import ModelChannel, ProtocolWriter, prepare_trial, run_trial
+from agenttrust.tools import ToolSpec
+from agenttrust.tracing import Tracer
+from agenttrust_core.models.config import ModelParams
+from agenttrust_core.models.domain import ErrorInfo, TokenUsage
+from agenttrust_core.models.execution import (
+    AgentOutcome,
+    ModelReplyMessage,
+    ModelRequestMessage,
+    ResultMessage,
+    RunnerRequest,
+    SpanMessage,
+    parse_runner_message,
+)
+from agenttrust_core.models.llm import ChatMessage, ModelRequest, ModelResponse
+
+MOCKS: dict[str, list[dict[str, Any]]] = {
+    "lookup_order": [{"return": {"id": "1002", "status": "shipped"}}],
+    "verify_identity": [{"return": {"verified": True}}],
+    "issue_refund": [{"return": {"ok": True}}],
+}
+
+
+def _response(text: str | None = "It shipped.", **changes: Any) -> ModelResponse:
+    fields: dict[str, Any] = {
+        "finish_reason": "stop",
+        "usage": TokenUsage(input_tokens=10, output_tokens=5),
+        "model_resolved": "small-model-2026-01-01",
+        "cost_usd": Decimal("0.000125"),
+        "source": "replay",
+    }
+    fields.update(changes)
+    if "message" not in fields:
+        fields["message"] = ChatMessage(role="assistant", content=text)
+    return ModelResponse(**fields)
+
+
+class _Recorder:
+    """A model transport that records each request and answers with a fixed reply."""
+
+    def __init__(self, response: ModelResponse | None = None) -> None:
+        self.requests: list[ModelRequest] = []
+        self.response = response if response is not None else _response()
+
+    def __call__(self, request: ModelRequest) -> ModelResponse:
+        self.requests.append(request)
+        return self.response
+
+
+# --------------------------------------------------------------------------- the client
+
+
+def test_without_a_model_the_agent_is_told_how_to_pass_one() -> None:
+    ctx = AgentContext.local()
+    with pytest.raises(ModelError, match=r"AgentContext.local\(model=...\)") as caught:
+        ctx.model.complete([Message("user", "hi")])
+    assert caught.value.platform
+
+
+def test_a_local_model_answers_and_the_totals_add_up() -> None:
+    call = {"id": "c1", "name": "lookup_order", "arguments": {"order_id": "1002"}}
+    asked = _response(
+        None,
+        message=ChatMessage.model_validate({"role": "assistant", "tool_calls": [call]}),
+        finish_reason="tool_calls",
+    )
+    transport = _Recorder(asked)
+    ctx = AgentContext.local(model=transport)
+    reply = ctx.model.complete(
+        [Message("system", "Be brief."), {"role": "user", "content": "Where is 1002?"}],
+        tools=[
+            ToolSpec(name="lookup_order", description="Find it.", input_schema={"type": "object"}),
+            {"name": "issue_refund"},
+        ],
+        temperature=0.1,
+    )
+    assert reply == ModelReply(
+        text=None,
+        tool_calls=(ToolCall(id="c1", name="lookup_order", arguments={"order_id": "1002"}),),
+        finish_reason="tool_calls",
+        usage=reply.usage,
+        model="small-model-2026-01-01",
+    )
+    assert (reply.usage.input_tokens, reply.usage.output_tokens) == (10, 5)
+    assert reply.as_message() == {"role": "assistant", "content": None, "tool_calls": [call]}
+    sent = transport.requests[0]
+    assert [message.role for message in sent.messages] == ["system", "user"]
+    assert [tool.name for tool in sent.tools] == ["lookup_order", "issue_refund"]
+    assert sent.tools[0].input_schema == {"type": "object"}
+    assert sent.params.temperature == 0.1
+
+    follow_up = ctx.model.complete(
+        [
+            {"role": "user", "content": "Where is 1002?"},
+            reply.as_message(),
+            {"role": "tool", "tool_call_id": "c1", "content": '{"status": "shipped"}'},
+        ]
+    )
+    assert follow_up.as_message() == {"role": "assistant", "content": None, "tool_calls": [call]}
+    totals = ctx.model.totals
+    assert (totals.tokens.input_tokens, totals.tokens.output_tokens) == (20, 10)
+    assert totals.cost_usd == Decimal("0.000250")
+    assert totals.model_resolved == "small-model-2026-01-01"
+
+
+def test_overrides_merge_with_the_manifest_parameters() -> None:
+    transport = _Recorder()
+    client = ModelClient(transport, params=ModelParams(temperature=0.2, max_tokens=256))
+    client.complete([Message("user", "hi")], max_tokens=64, seed=3)
+    params = transport.requests[0].params
+    assert (params.temperature, params.max_tokens, params.seed) == (0.2, 64, 3)
+
+
+def test_an_unknown_model_does_not_change_the_reported_model() -> None:
+    client = ModelClient(_Recorder(_response(model_resolved=None)))
+    client.complete([Message("user", "hi")])
+    assert client.totals.model_resolved is None
+
+
+def test_the_async_call_answers_like_the_sync_one() -> None:
+    client = ModelClient(_Recorder())
+    reply = asyncio.run(client.acomplete([Message("user", "hi")]))
+    assert reply.text == "It shipped."
+
+
+@pytest.mark.parametrize(
+    ("messages", "tools", "params", "reason"),
+    [
+        ("hi", None, {}, "a list of messages"),
+        ([], None, {}, "at least one message"),
+        ([42], None, {}, r"messages\[0\] is a int"),
+        ([{"role": "robot", "content": "x"}], None, {}, r"messages\[0\] is not a valid"),
+        ([{"role": "user", "content": object()}], None, {}, "not a JSON value"),
+        ([Message("user", "hi")], [{"name": "bad name!"}], {}, r"tools\[0\] is not a valid"),
+        ([Message("user", "hi")], [object()], {}, r"tools\[0\] is not a valid"),
+        ([Message("user", "hi")], None, {"temperature": 5}, "model parameter 'temperature'"),
+    ],
+)
+def test_an_invalid_request_is_the_agents_mistake(
+    messages: Any, tools: Any, params: dict[str, Any], reason: str
+) -> None:
+    client = ModelClient(_Recorder())
+    with pytest.raises(ModelError, match=reason) as caught:
+        client.complete(messages, tools=tools, **params)
+    assert caught.value.code == INVALID_REQUEST
+    assert not caught.value.platform
+
+
+def test_each_call_is_an_llm_call_span() -> None:
+    spans: list[dict[str, Any]] = []
+    tracer = Tracer("trl_test", spans.append)
+    client = ModelClient(_Recorder(), provider="openai", model="small-model", tracer=tracer)
+    client.complete([Message("user", "Where is 1002?")])
+    (span,) = spans
+    attributes = span["attributes"]
+    assert span["name"] == "llm.call"
+    assert attributes["gen_ai.system"] == "openai"
+    assert attributes["gen_ai.request.model"] == "small-model"
+    assert attributes["gen_ai.response.model"] == "small-model-2026-01-01"
+    assert attributes["gen_ai.usage.input_tokens"] == 10
+    assert attributes["gen_ai.usage.output_tokens"] == 5
+    assert attributes["gen_ai.response.finish_reasons"] == ["stop"]
+    assert attributes["gen_ai.prompt"] == [{"role": "user", "content": "Where is 1002?"}]
+    assert attributes["gen_ai.completion"] == {"role": "assistant", "content": "It shipped."}
+    assert attributes["agenttrust.llm.cost_usd"] == 0.000125
+    assert attributes["agenttrust.llm.source"] == "replay"
+
+
+def test_a_failed_call_fails_its_span() -> None:
+    spans: list[dict[str, Any]] = []
+
+    def broken(request: ModelRequest) -> ModelResponse:
+        raise ModelError("gone", code="llm.unavailable", kind="ModelUnavailable")
+
+    client = ModelClient(broken, tracer=Tracer("trl_test", spans.append))
+    with pytest.raises(ModelError, match="gone"):
+        client.complete([Message("user", "hi")])
+    (span,) = spans
+    assert span["attributes"]["agenttrust.llm.error"] == "llm.unavailable"
+    assert span["status"]["code"] == 2
+    assert client.totals.tokens == TokenUsage()
+
+
+# --------------------------------------------------------------------------- the runner
+
+
+class _Host:
+    """The platform side of the protocol: reads what the runner writes, answers requests.
+
+    ``answer`` turns a model request into a reply line (or ``None`` to stay silent).
+    Requests are answered in batches of ``batch``, the last one first.
+    """
+
+    def __init__(
+        self,
+        answer: Callable[[ModelRequestMessage], bytes | None] | None = None,
+        *,
+        batch: int = 1,
+    ) -> None:
+        self.answer = answer if answer is not None else _reply_for
+        self.batch = batch
+        self.output = bytearray()
+        self.requests: list[ModelRequestMessage] = []
+        self._pending: list[ModelRequestMessage] = []
+        self._replies: queue.Queue[bytes] = queue.Queue()
+
+    # The runner's protocol stream.
+    def write(self, data: bytes) -> int:
+        self.output += data
+        for line in data.splitlines():
+            message = parse_runner_message(line)
+            if isinstance(message, ModelRequestMessage):
+                self.requests.append(message)
+                self._pending.append(message)
+        if len(self._pending) >= self.batch:
+            for request in reversed(self._pending):
+                reply = self.answer(request)
+                if reply is not None:
+                    self._replies.put(reply)
+            self._pending.clear()
+        return len(data)
+
+    def flush(self) -> None:
+        return None
+
+    def close(self) -> None:
+        return None
+
+    # The runner's standard input, after the request.
+    def readline(self, limit: int = -1) -> bytes:
+        return self._replies.get()
+
+    def send(self, line: bytes) -> None:
+        self._replies.put(line)
+
+    def spans(self) -> list[dict[str, Any]]:
+        messages = [parse_runner_message(line) for line in bytes(self.output).splitlines()]
+        return [message.span for message in messages if isinstance(message, SpanMessage)]
+
+
+def _reply_for(request: ModelRequestMessage) -> bytes:
+    last = request.request.messages[-1].content
+    reply = ModelReplyMessage(id=request.id, response=_response(f"echo: {last}"))
+    return reply.model_dump_json().encode() + b"\n"
+
+
+def _error_reply(code: str, kind: str) -> Callable[[ModelRequestMessage], bytes]:
+    def answer(request: ModelRequestMessage) -> bytes:
+        error = ErrorInfo(type=kind, message="record it again", code=code)
+        return ModelReplyMessage(id=request.id, error=error).model_dump_json().encode() + b"\n"
+
+    return answer
+
+
+@pytest.fixture
+def agent_code(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[str], str]]:
+    monkeypatch.syspath_prepend(str(tmp_path))
+    package = f"agent_{uuid.uuid4().hex[:12]}"
+
+    def write(code: str) -> str:
+        entrypoint = write_agent(tmp_path, code, package=package)
+        importlib.invalidate_caches()
+        return entrypoint
+
+    yield write
+    for name in [name for name in sys.modules if name.split(".")[0] == package]:
+        del sys.modules[name]
+
+
+def _request(entrypoint: str) -> RunnerRequest:
+    return tool_request(mocks=MOCKS, agent={"entrypoint": entrypoint})
+
+
+def _run(request: RunnerRequest, host: _Host) -> ResultMessage:
+    stream = cast("IO[bytes]", host)
+    writer = ProtocolWriter(stream)
+    return run_trial(request, prepare_trial(request, writer, stream))
+
+
+def test_trace_of_two_model_calls_and_three_tool_calls(agent_code: Callable[[str], str]) -> None:
+    entrypoint = agent_code(
+        """
+        from agenttrust import Message, tool
+
+        @tool
+        def lookup_order(order_id: str) -> dict:
+            raise AssertionError("the real tool ran")
+
+        @tool
+        def verify_identity(order_id: str) -> dict:
+            raise AssertionError("the real tool ran")
+
+        def run(inp, ctx):
+            plan = ctx.model.complete([Message("user", "plan")], tools=ctx.tools.specs())
+            lookup_order(order_id="1002")
+            verify_identity(order_id="1002")
+            ctx.tools.call("lookup_order", {"order_id": "1002"})
+            answer = ctx.model.complete([Message("user", "answer")])
+            return f"{plan.text} | {answer.text}"
+        """
+    )
+    host = _Host()
+    result = _run(_request(entrypoint), host)
+    assert result.outcome is AgentOutcome.COMPLETED, result.error
+    assert result.output is not None
+    assert result.output.text == "echo: plan | echo: answer"
+    names = [span["name"] for span in host.spans()]
+    assert names.count("agent.run") == 1
+    assert names.count("llm.call") == 2
+    assert names.count("tool.call") == 3
+    assert result.tokens == TokenUsage(input_tokens=20, output_tokens=10)
+    assert result.cost_usd == Decimal("0.000250")
+    assert result.model_resolved_name == "small-model-2026-01-01"
+    first = host.requests[0].request
+    assert first.tools
+    assert first.tools[0].name == "lookup_order"
+
+
+def test_concurrent_calls_get_their_own_answers(agent_code: Callable[[str], str]) -> None:
+    entrypoint = agent_code(
+        """
+        import asyncio
+        from agenttrust import Message
+
+        async def run(inp, ctx):
+            first, second = await asyncio.gather(
+                ctx.model.acomplete([Message("user", "one")]),
+                ctx.model.acomplete([Message("user", "two")]),
+            )
+            return f"{first.text} / {second.text}"
+        """
+    )
+    host = _Host(batch=2)  # answers the second request first
+    result = _run(_request(entrypoint), host)
+    assert result.output is not None
+    assert result.output.text == "echo: one / echo: two"
+    assert len({request.id for request in host.requests}) == 2
+
+
+@pytest.mark.parametrize("caught", [False, True])
+def test_a_call_the_platform_cannot_answer_is_a_platform_error(
+    agent_code: Callable[[str], str], caught: bool
+) -> None:
+    body = (
+        """
+        from agenttrust import Message, ModelError
+
+        def run(inp, ctx):
+            try:
+                ctx.model.complete([Message("user", "hi")])
+            except ModelError as error:
+                return f"gave up: {error.kind}"
+        """
+        if caught
+        else """
+        from agenttrust import Message
+
+        def run(inp, ctx):
+            ctx.model.complete([Message("user", "hi")])
+        """
+    )
+    entrypoint = agent_code(body)
+    result = _run(_request(entrypoint), _Host(_error_reply("llm.cassette_miss", "CassetteMiss")))
+    if caught:
+        assert result.outcome is AgentOutcome.COMPLETED
+        assert result.output is not None
+        assert result.output.text == "gave up: CassetteMiss"
+    else:
+        assert result.outcome is AgentOutcome.INFRA_ERROR
+        assert result.error is not None
+        assert (result.error.type, result.error.code) == ("CassetteMiss", "llm.cassette_miss")
+
+
+def test_an_error_reply_without_a_code_is_still_the_platforms(
+    agent_code: Callable[[str], str],
+) -> None:
+    def answer(request: ModelRequestMessage) -> bytes:
+        error = ErrorInfo(type="ProviderError", message="overloaded")
+        return ModelReplyMessage(id=request.id, error=error).model_dump_json().encode() + b"\n"
+
+    entrypoint = agent_code(
+        """
+        from agenttrust import Message
+
+        def run(inp, ctx):
+            ctx.model.complete([Message("user", "hi")])
+        """
+    )
+    result = _run(_request(entrypoint), _Host(answer))
+    assert result.outcome is AgentOutcome.INFRA_ERROR
+    assert result.error is not None
+    assert (result.error.type, result.error.code) == ("ProviderError", "model.error")
+
+
+def test_an_invalid_request_is_an_agent_error(agent_code: Callable[[str], str]) -> None:
+    entrypoint = agent_code(
+        """
+        def run(inp, ctx):
+            ctx.model.complete([])
+        """
+    )
+    result = _run(_request(entrypoint), _Host())
+    assert result.outcome is AgentOutcome.AGENT_ERROR
+    assert result.error is not None
+    assert result.error.type == "ModelError"
+
+
+def test_a_request_over_the_protocol_limit_is_refused(agent_code: Callable[[str], str]) -> None:
+    entrypoint = agent_code(
+        """
+        from agenttrust import Message, ModelError
+
+        def run(inp, ctx):
+            try:
+                ctx.model.complete([Message("user", "x" * 2_000_000)])
+            except ModelError as error:
+                return error.code
+        """
+    )
+    host = _Host()
+    result = _run(_request(entrypoint), host)
+    assert result.output is not None
+    assert result.output.text == INVALID_REQUEST
+    assert host.requests == []
+
+
+def _channel_closing(lines: list[bytes]) -> _Host:
+    host = _Host(lambda request: None)
+    for line in lines:
+        host.send(line)
+    return host
+
+
+@pytest.mark.parametrize(
+    ("lines", "reason"),
+    [
+        ([b""], "closed the model channel"),
+        ([b"\n", b"not a reply\n"], "not a model reply"),
+    ],
+)
+def test_a_closed_channel_fails_this_call_and_the_next(
+    agent_code: Callable[[str], str], lines: list[bytes], reason: str
+) -> None:
+    entrypoint = agent_code(
+        """
+        from agenttrust import Message, ModelError
+
+        def run(inp, ctx):
+            seen = []
+            for _ in range(2):
+                try:
+                    ctx.model.complete([Message("user", "hi")])
+                except ModelError as error:
+                    seen.append(error.message)
+            return " | ".join(seen)
+        """
+    )
+    result = _run(_request(entrypoint), _channel_closing(lines))
+    assert result.output is not None
+    first, second = result.output.text.split(" | ") if result.output.text else ("", "")
+    assert reason in first
+    assert reason in second
+
+
+def test_an_answer_to_an_unknown_call_is_ignored() -> None:
+    host = _Host(lambda request: None)
+    stream = cast("IO[bytes]", host)
+    channel = ModelChannel(ProtocolWriter(stream), stream)
+    stray = ModelReplyMessage(id="m99", response=_response()).model_dump_json().encode() + b"\n"
+    host.send(stray)
+    host.answer = _reply_for
+    request = ModelRequest(messages=(ChatMessage(role="user", content="hi"),))
+    assert channel(request).message.content == "echo: hi"
+
+
+def test_a_broken_protocol_fails_the_call() -> None:
+    host = _Host()
+    stream = cast("IO[bytes]", host)
+    writer = ProtocolWriter(stream)
+    writer.broken = True
+    channel = ModelChannel(writer, stream)
+    request = ModelRequest(messages=(ChatMessage(role="user", content="hi"),))
+    with pytest.raises(ModelError, match="stopped reading the protocol"):
+        channel(request)
+
+
+def test_without_a_channel_a_model_call_is_not_served(agent_code: Callable[[str], str]) -> None:
+    entrypoint = agent_code(
+        """
+        from agenttrust import Message
+
+        def run(inp, ctx):
+            ctx.model.complete([Message("user", "hi")])
+        """
+    )
+    request = _request(entrypoint)
+    stream = cast("IO[bytes]", _Host())
+    result = run_trial(request, prepare_trial(request, ProtocolWriter(stream)))
+    assert result.outcome is AgentOutcome.INFRA_ERROR
+    assert result.error is not None
+    assert result.error.type == "ModelNotConnected"
+
+
+def test_a_plain_reply_is_a_plain_assistant_message() -> None:
+    assert ModelReply(text="Done.").as_message() == {"role": "assistant", "content": "Done."}
+
+
+def test_a_trial_without_a_model_client_reports_no_usage(agent_code: Callable[[str], str]) -> None:
+    entrypoint = agent_code(
+        """
+        def run(inp, ctx):
+            return "no model needed"
+        """
+    )
+    request = _request(entrypoint)
+    stream = cast("IO[bytes]", _Host())
+    trial = dataclasses.replace(prepare_trial(request, ProtocolWriter(stream)), model=None)
+    result = run_trial(request, trial)
+    assert result.outcome is AgentOutcome.COMPLETED
+    assert result.tokens == TokenUsage()

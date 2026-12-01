@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import statistics
+import sys
 import time
 from collections.abc import Callable
 
@@ -26,7 +27,14 @@ def _durations_ms(call: Callable[[], object]) -> list[float]:
     return durations
 
 
+def _traced() -> bool:
+    """Coverage or a debugger is active, so timings are meaningless."""
+    monitoring = sys.monitoring
+    return sys.gettrace() is not None or monitoring.get_tool(monitoring.COVERAGE_ID) is not None
+
+
 @pytest.mark.perf
+@pytest.mark.skipif(_traced(), reason="timing is meaningless under coverage or a debugger")
 def test_span_overhead_p95(record_property: Callable[[str, object], None]) -> None:
     trial = TracedTrial()
 

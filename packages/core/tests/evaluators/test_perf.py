@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import statistics
+import sys
 import time
 from collections.abc import Callable
 from typing import Any
@@ -24,7 +25,14 @@ EXPECTATIONS: list[dict[str, Any]] = [
 ]
 
 
+def _traced() -> bool:
+    """Coverage or a debugger is active, so timings are meaningless."""
+    monitoring = sys.monitoring
+    return sys.gettrace() is not None or monitoring.get_tool(monitoring.COVERAGE_ID) is not None
+
+
 @pytest.mark.perf
+@pytest.mark.skipif(_traced(), reason="timing is meaningless under coverage or a debugger")
 def test_evaluation_time(record_property: Callable[[str, object], None]) -> None:
     tools = ("lookup_order", "verify_identity", "issue_refund")
     spans = [

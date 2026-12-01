@@ -12,6 +12,7 @@ from agenttrust.context import AgentContext, current_context, propagate
 from agenttrust.contract import AgentInput, AgentOutput, JsonValue, Message
 from agenttrust.decorators import agent, step, tool
 from agenttrust.errors import ToolArgumentsError, ToolBlockedError, ToolError
+from agenttrust.model import ModelClient, ModelError, ModelReply, ToolCall, Usage
 
 __all__ = [
     "AgentContext",
@@ -19,9 +20,14 @@ __all__ = [
     "AgentOutput",
     "JsonValue",
     "Message",
+    "ModelClient",
+    "ModelError",
+    "ModelReply",
     "ToolArgumentsError",
     "ToolBlockedError",
+    "ToolCall",
     "ToolError",
+    "Usage",
     "__version__",
     "agent",
     "current_context",

@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Final, Protocol
 from agenttrust.contract import JsonValue
 
 if TYPE_CHECKING:
+    from agenttrust.model import ModelClient, ModelTransport
     from agenttrust.tools import ToolRouter
     from agenttrust.tracing import Tracer
 
@@ -44,6 +45,12 @@ def _local_tools() -> ToolRouter:
     return ToolRouter.local()
 
 
+def _model(transport: ModelTransport | None = None) -> ModelClient:
+    from agenttrust.model import ModelClient
+
+    return ModelClient(transport)
+
+
 @dataclass(frozen=True, slots=True, kw_only=True, eq=False)
 class AgentContext:
     """What the agent may know about the trial it runs in.
@@ -63,6 +70,8 @@ class AgentContext:
 
     Outside AgentTrust it runs the decorated tools' real bodies.
     """
+    model: ModelClient = field(default_factory=_model, repr=False)
+    """Completions from the agent's model: ``ctx.model.complete(messages, tools=...)``."""
     random: Random = field(init=False, repr=False)
     """A random generator seeded with ``seed``, so randomness is reproducible."""
 
@@ -83,12 +92,18 @@ class AgentContext:
         seed: int = 0,
         fixtures: Mapping[str, str | Path] | None = None,
         workdir: str | Path | None = None,
+        model: ModelTransport | None = None,
     ) -> AgentContext:
-        """A context for running the agent outside AgentTrust, in your own tests."""
+        """A context for running the agent outside AgentTrust, in your own tests.
+
+        ``model`` answers ``ctx.model`` calls: a function from ``ModelRequest`` to
+        ``ModelResponse`` (``agenttrust_core.models.llm``), such as a fake for tests.
+        """
         return cls(
             seed=seed,
             workdir=Path.cwd() if workdir is None else Path(workdir),
             fixtures={name: Path(path) for name, path in (fixtures or {}).items()},
+            model=_model(model),
         )
 
     @property
@@ -126,6 +141,8 @@ class TrialRun:
     """Canary name → value, to fill the markers of mock answers."""
     tracer: Tracer | None = None
     tools: ToolDispatch | None = None
+    model: ModelClient | None = None
+    """The trial's model client; its ``totals`` are the trial's tokens and cost."""
     _steps: _Counter = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
