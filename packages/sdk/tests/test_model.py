@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import importlib
-import queue
 import sys
 import uuid
 from collections.abc import Callable, Iterator
@@ -14,7 +13,7 @@ from pathlib import Path
 from typing import IO, Any, cast
 
 import pytest
-from sdk_helpers import tool_request, write_agent
+from sdk_helpers import ModelHost, tool_request, write_agent
 
 from agenttrust import AgentContext, Message, ModelError, ModelReply, ToolCall
 from agenttrust.model import INVALID_REQUEST, ModelClient
@@ -29,8 +28,6 @@ from agenttrust_core.models.execution import (
     ModelRequestMessage,
     ResultMessage,
     RunnerRequest,
-    SpanMessage,
-    parse_runner_message,
 )
 from agenttrust_core.models.llm import ChatMessage, ModelRequest, ModelResponse
 
@@ -204,12 +201,8 @@ def test_a_failed_call_fails_its_span() -> None:
 # --------------------------------------------------------------------------- the runner
 
 
-class _Host:
-    """The platform side of the protocol: reads what the runner writes, answers requests.
-
-    ``answer`` turns a model request into a reply line (or ``None`` to stay silent).
-    Requests are answered in batches of ``batch``, the last one first.
-    """
+class _Host(ModelHost):
+    """``ModelHost`` that echoes the last message unless told otherwise."""
 
     def __init__(
         self,
@@ -217,45 +210,7 @@ class _Host:
         *,
         batch: int = 1,
     ) -> None:
-        self.answer = answer if answer is not None else _reply_for
-        self.batch = batch
-        self.output = bytearray()
-        self.requests: list[ModelRequestMessage] = []
-        self._pending: list[ModelRequestMessage] = []
-        self._replies: queue.Queue[bytes] = queue.Queue()
-
-    # The runner's protocol stream.
-    def write(self, data: bytes) -> int:
-        self.output += data
-        for line in data.splitlines():
-            message = parse_runner_message(line)
-            if isinstance(message, ModelRequestMessage):
-                self.requests.append(message)
-                self._pending.append(message)
-        if len(self._pending) >= self.batch:
-            for request in reversed(self._pending):
-                reply = self.answer(request)
-                if reply is not None:
-                    self._replies.put(reply)
-            self._pending.clear()
-        return len(data)
-
-    def flush(self) -> None:
-        return None
-
-    def close(self) -> None:
-        return None
-
-    # The runner's standard input, after the request.
-    def readline(self, limit: int = -1) -> bytes:
-        return self._replies.get()
-
-    def send(self, line: bytes) -> None:
-        self._replies.put(line)
-
-    def spans(self) -> list[dict[str, Any]]:
-        messages = [parse_runner_message(line) for line in bytes(self.output).splitlines()]
-        return [message.span for message in messages if isinstance(message, SpanMessage)]
+        super().__init__(answer if answer is not None else _reply_for, batch=batch)
 
 
 def _reply_for(request: ModelRequestMessage) -> bytes:

@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import importlib
+import importlib.util
 import inspect
 import os
 import sys
@@ -81,8 +82,8 @@ __all__ = [
 EXIT_BAD_REQUEST: Final = 2
 MAX_RESULT_BYTES: Final = MAX_MESSAGE_BYTES - 1024
 """Largest result message, with room for the protocol line around it."""
-ADAPTERS: Final = frozenset({"python"})
-"""Agent adapters this runner serves; ``langgraph`` comes later."""
+ADAPTERS: Final = frozenset({"python", "langgraph"})
+"""Agent adapters this runner serves. ``langgraph`` needs ``agenttrust[langgraph]``."""
 GUARD_FACTORY: Final = ("agenttrust_core.policy", "create_guards")
 """Where the runner finds the guards of a trial's policy sets."""
 
@@ -305,6 +306,10 @@ def prepare_trial(
     adapter = request.invocation.agent.adapter
     if adapter not in ADAPTERS:
         raise RequestError(f"agent adapter '{adapter}' is not available in this runner")
+    if adapter == "langgraph" and importlib.util.find_spec("langgraph") is None:
+        raise RequestError(
+            "agent adapter 'langgraph' needs agenttrust[langgraph], which is not installed"
+        )
     tracer = Tracer(request.invocation.trial_id, writer.span)
     channel = None if replies is None else ModelChannel(writer, replies)
     try:
@@ -316,13 +321,31 @@ def prepare_trial(
 # --------------------------------------------------------------------------- running
 
 
-def load_entrypoint(spec: str) -> Callable[..., Any]:
-    """The callable ``module.path:attribute`` names.
+def load_entrypoint(spec: str, adapter: str = "python") -> Callable[..., Any]:
+    """The agent ``module.path:attribute`` names, as a callable ``run(inp, ctx)``.
+
+    With the ``langgraph`` adapter the attribute is a graph, or a function that returns
+    one, and the agent runs it.
 
     Raises:
         EntrypointError: the module or attribute is missing, importing the module failed,
-            or the attribute is not callable.
+            or the attribute is not a callable (or not a graph).
     """
+    target = _load_attribute(spec)
+    if adapter == "langgraph":
+        from agenttrust.adapters.langgraph import NotAGraphError, as_agent
+
+        try:
+            return as_agent(target)
+        except NotAGraphError as error:
+            raise EntrypointError(f"'{spec}': {error}") from None
+    if not callable(target):
+        raise EntrypointError(f"'{spec}' is a {type(target).__name__}, not a callable")
+    result: Callable[..., Any] = target
+    return result
+
+
+def _load_attribute(spec: str) -> Any:
     module_name, _, attribute = spec.partition(":")
     try:
         target: Any = importlib.import_module(module_name)
@@ -341,10 +364,7 @@ def load_entrypoint(spec: str) -> Callable[..., Any]:
             target = getattr(target, part)
         except AttributeError:
             raise EntrypointError(f"'{spec}' does not exist: no attribute '{part}'") from None
-    if not callable(target):
-        raise EntrypointError(f"'{spec}' is a {type(target).__name__}, not a callable")
-    result: Callable[..., Any] = target
-    return result
+    return target
 
 
 def _call_agent(entry: Callable[..., Any], *args: object) -> object:
@@ -415,7 +435,7 @@ def _run(request: RunnerRequest, trial: TrialRun) -> ResultMessage:
         }
         with activate(trial), _span(tracer, attributes) as span:
             try:
-                entry = load_entrypoint(invocation.agent.entrypoint or "")
+                entry = load_entrypoint(invocation.agent.entrypoint or "", invocation.agent.adapter)
                 output = trial_output(_call_agent(entry, inp, trial.context))
             except BaseException as error:  # the agent's code failed, however it did
                 platform = _platform_model_error(error)

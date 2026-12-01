@@ -204,3 +204,20 @@ def test_spans_of_another_tracer_are_not_parents() -> None:
         with second.tracer.span("agent.run"):
             pass
     assert "parentSpanId" not in second.spans[0]
+
+
+def test_an_open_span_is_recorded_once_with_its_parent() -> None:
+    records: list[dict[str, Any]] = []
+    tracer = Tracer("trl_open", records.append)
+    with tracer.span("agent.run") as root:
+        opened = tracer.begin("agent.step", {"agenttrust.step.name": "agent"})
+        with tracer.span("tool.call") as inner:
+            pass
+    opened.end(RuntimeError("node broke"))
+    opened.end()
+    step = records[-1]
+    assert [record["name"] for record in records] == ["tool.call", "agent.run", "agent.step"]
+    assert step["parentSpanId"] == root.span_id
+    assert records[0]["parentSpanId"] == root.span_id  # not a child of the open span
+    assert inner.parent_id == root.span_id
+    assert step["status"] == {"code": 2, "message": "RuntimeError: node broke"}

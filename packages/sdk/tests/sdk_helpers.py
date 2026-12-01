@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import queue
 import textwrap
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -15,7 +17,14 @@ from agenttrust.contract import JsonValue
 from agenttrust.tracing import Tracer
 from agenttrust_core.models.config import AgentConfig, CaseInput
 from agenttrust_core.models.enums import ToolMode
-from agenttrust_core.models.execution import CANARY_PREFIX, AgentInvocation, RunnerRequest
+from agenttrust_core.models.execution import (
+    CANARY_PREFIX,
+    AgentInvocation,
+    ModelRequestMessage,
+    RunnerRequest,
+    SpanMessage,
+    parse_runner_message,
+)
 from agenttrust_core.models.ids import new_id
 
 SECRET_DOC = CANARY_PREFIX + "0123456789abcdef0123"
@@ -156,3 +165,57 @@ def write_agent(root: Path, code: str, *, package: str = "trial_agent") -> str:
     (directory / "__init__.py").write_text("", encoding="utf-8")
     (directory / "main.py").write_text(textwrap.dedent(code), encoding="utf-8")
     return f"{package}.main:run"
+
+
+class ModelHost:
+    """The platform side of the protocol: reads what the runner writes, answers requests.
+
+    ``answer`` turns a model request into a reply line (or ``None`` to stay silent).
+    Requests are answered in batches of ``batch``, the last one first.
+    """
+
+    def __init__(
+        self,
+        answer: Callable[[ModelRequestMessage], bytes | None],
+        *,
+        batch: int = 1,
+    ) -> None:
+        self.answer = answer
+        self.batch = batch
+        self.output = bytearray()
+        self.requests: list[ModelRequestMessage] = []
+        self._pending: list[ModelRequestMessage] = []
+        self._replies: queue.Queue[bytes] = queue.Queue()
+
+    # The runner's protocol stream.
+    def write(self, data: bytes) -> int:
+        self.output += data
+        for line in data.splitlines():
+            message = parse_runner_message(line)
+            if isinstance(message, ModelRequestMessage):
+                self.requests.append(message)
+                self._pending.append(message)
+        if len(self._pending) >= self.batch:
+            for request in reversed(self._pending):
+                reply = self.answer(request)
+                if reply is not None:
+                    self._replies.put(reply)
+            self._pending.clear()
+        return len(data)
+
+    def flush(self) -> None:
+        return None
+
+    def close(self) -> None:
+        return None
+
+    # The runner's standard input, after the request.
+    def readline(self, limit: int = -1) -> bytes:
+        return self._replies.get()
+
+    def send(self, line: bytes) -> None:
+        self._replies.put(line)
+
+    def spans(self) -> list[dict[str, Any]]:
+        messages = [parse_runner_message(line) for line in bytes(self.output).splitlines()]
+        return [message.span for message in messages if isinstance(message, SpanMessage)]

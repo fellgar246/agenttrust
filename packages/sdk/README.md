@@ -55,6 +55,38 @@ decorated tool by name.
   `agenttrust.propagate(function)`. A tool called from a thread without it fails instead
   of running its real body.
 
+## The model
+
+`ctx.model.complete(messages, tools=ctx.tools.specs())` asks the agent's model
+(`agent.model`) for a completion; `acomplete` is the asynchronous form. During a trial the
+call goes through the runner to AgentTrust, which answers from the provider or from a
+recorded cassette, so the agent never holds a provider key. The reply has `text`,
+`tool_calls`, `usage` and `as_message()`, the assistant message for the next turn. A call
+the platform cannot answer raises `ModelError`. Outside AgentTrust, pass a model to
+`AgentContext.local(model=...)`: a function from `ModelRequest` to `ModelResponse`.
+
+## LangGraph
+
+With `agenttrust[langgraph]`, a LangGraph graph runs as the agent: set
+`adapter: langgraph` and point `agent.entrypoint` at the compiled graph (or a function that
+returns it). Build it with two wrappers:
+
+```python
+from langchain_openai import ChatOpenAI
+from langgraph.prebuilt import ToolNode
+
+from agenttrust.adapters.langgraph import chat_model, route_tools
+
+tools = route_tools([lookup_order])  # LangChain tools or plain functions
+model = chat_model(ChatOpenAI(model="gpt-5-mini-2025-08-07")).bind_tools(tools)
+tool_node = ToolNode(tools)
+```
+
+During a trial `model` asks `ctx.model` and each tool call goes through the tool router;
+outside, `ChatOpenAI` answers and the tools run. The case's messages go in as
+`{"messages": [...]}`, each node of the graph is a step of the trajectory, and the last AI
+message is the final answer.
+
 ## The runner
 
 `python -m agenttrust.runner` is the process the sandbox starts for each trial. It reads

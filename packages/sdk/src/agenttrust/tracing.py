@@ -34,6 +34,7 @@ __all__ = [
     "STATUS_ERROR",
     "STATUS_OK",
     "TRUNCATED_ATTRIBUTE",
+    "OpenSpan",
     "Span",
     "SpanSink",
     "Tracer",
@@ -181,6 +182,25 @@ class Span:
 _CURRENT: Final[ContextVar[Span | None]] = ContextVar("agenttrust_span", default=None)
 
 
+class OpenSpan:
+    """A span started with ``Tracer.begin``; ``end`` records it once."""
+
+    def __init__(self, tracer: Tracer, span: Span, start_ns: int) -> None:
+        self.span = span
+        self._tracer = tracer
+        self._start_ns = start_ns
+        self._ended = False
+
+    def end(self, error: BaseException | None = None) -> None:
+        """Finish the span, failed when ``error`` is set. Later calls do nothing."""
+        if self._ended:
+            return
+        self._ended = True
+        if error is not None:
+            self.span.fail(error)
+        self._tracer._sink(self.span._record(self._start_ns, self._tracer._clock_ns()))
+
+
 class Tracer:
     """Records the spans of one trial and hands each one to ``sink`` when it ends."""
 
@@ -204,6 +224,19 @@ class Tracer:
         """The span of this tracer open in the current thread or task, if any."""
         span = _CURRENT.get()
         return span if span is not None and span._tracer is self else None
+
+    def begin(self, name: str, attributes: Mapping[str, object] | None = None) -> OpenSpan:
+        """Start a span that ends with ``OpenSpan.end``, not with a block.
+
+        For spans whose start and end arrive as separate events (framework callbacks).
+        The span's parent is the span open now; spans started while it is open do not
+        become its children.
+        """
+        parent = self.current()
+        span = Span(self, name, self._next_id(), None if parent is None else parent.span_id)
+        for key, value in (attributes or {}).items():
+            span.set(key, value)
+        return OpenSpan(self, span, self._clock_ns())
 
     @contextmanager
     def span(self, name: str, attributes: Mapping[str, object] | None = None) -> Iterator[Span]:

@@ -315,7 +315,7 @@ def test_bad_requests(data: bytes, message: str) -> None:
 @pytest.mark.parametrize(
     ("changes", "message"),
     [
-        ({"agent": {"adapter": "langgraph"}}, "agent adapter 'langgraph' is not available"),
+        ({"agent": {"adapter": "crewai"}}, "agent adapter 'crewai' is not available"),
         ({"tool_mode": "replay"}, "tool mode 'replay' is not available yet"),
         (
             {"policies": [POLICY]},
