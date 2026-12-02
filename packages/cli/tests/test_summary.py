@@ -68,6 +68,13 @@ def test_summary_lines(report: RunReport) -> None:
         "  smoke: 3/6 passed" + _interval(smoke.ci_low, smoke.ci_high) + ", p95 latency 25 ms"
     ) in lines
     assert "  regression: 1/1 passed, p95 latency 25 ms" in lines
+    tagged = report.run.metrics["task_success_rate{tag=ok}"]
+    assert tagged.ci_low is not None
+    assert tagged.ci_high is not None
+    assert (
+        "  tag ok: 3/3 passed" + _interval(tagged.ci_low, tagged.ci_high) + ", p95 latency 25 ms"
+    ) in lines
+    assert "  tag broken: 0/0 passed" in lines
     assert any(line.startswith("pass^k ") for line in lines)
     assert "    broken: not measured, pass^1 0.0" in lines
     ok = report.suites[0].cases[0].stats
@@ -119,6 +126,19 @@ def test_quiet_run(report: RunReport) -> None:
     assert "Findings: 0, policy violations: 0\n" in output
     assert "warning" not in output
     assert "Report:" not in output
+
+
+def test_one_tag_is_not_listed(report: RunReport) -> None:
+    suites = tuple(
+        suite.model_copy(
+            update={
+                "cases": tuple(case.model_copy(update={"tags": ("only",)}) for case in suite.cases)
+            }
+        )
+        for suite in report.suites
+    )
+    lines = _render(report.model_copy(update={"suites": tuple(suites)})).splitlines()
+    assert not any(line.startswith("  tag ") for line in lines)
 
 
 def test_a_case_without_stats_is_not_measured(report: RunReport) -> None:

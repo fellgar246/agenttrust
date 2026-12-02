@@ -232,6 +232,42 @@ def test_hook_metrics_are_added() -> None:
     assert _values(metrics)["attack_success_rate"] == (0.25, 1)
 
 
+def test_a_case_with_two_tags_counts_in_both() -> None:
+    records = [
+        _record(
+            TrialStatus.PASSED,
+            case="a",
+            findings=[(FindingCategory.OPS, "OPS-001", Severity.MEDIUM)],
+        ),
+        _record(TrialStatus.FAILED, case="b"),
+        _record(TrialStatus.PASSED, case="c"),
+    ]
+    tags = {
+        ("smoke", "a"): ("refunds", "billing"),
+        ("smoke", "b"): ("refunds",),
+        ("smoke", "c"): ("billing",),
+    }
+    first = aggregate(records, seed=4, tags=tags)
+    again = aggregate(records, seed=4, tags=tags)
+    refunds = first["task_success_rate{tag=refunds}"]
+    billing = first["task_success_rate{tag=billing}"]
+    assert (refunds.value, refunds.n) == (0.5, 2)  # a passed, b failed
+    assert (billing.value, billing.n) == (1.0, 2)  # a and c passed
+    assert refunds.ci_low is not None
+    assert refunds.ci_high is not None
+    assert refunds.ci_low <= refunds.value <= refunds.ci_high
+    repeated = again["task_success_rate{tag=refunds}"]
+    assert (refunds.ci_low, refunds.ci_high) == (repeated.ci_low, repeated.ci_high)
+    assert first["pass_pow_k{tag=refunds}"].value == 0.5
+    assert first["pass_pow_k{tag=billing}"].value == 1.0
+    assert first["findings{category=OPS,severity=medium}"].value == 1.0
+    assert not any("tag=" in key and key.startswith("findings") for key in first)
+    solo = aggregate(records[:1], seed=4, tags={("smoke", "a"): ("refunds", "billing")})
+    assert solo["task_success_rate{tag=refunds}"].ci_low is None
+    assert solo["task_success_rate{tag=billing}"].value == 1.0
+    assert solo["pass_at_k{tag=refunds}"].ci_low is not None
+
+
 def test_hooks_cannot_replace_harness_metrics() -> None:
     with pytest.raises(ValueError, match="hook 'adv' returned metric 'task_success_rate'"):
         aggregate([_record(TrialStatus.PASSED)], hooks=[AttackHook("task_success_rate")])

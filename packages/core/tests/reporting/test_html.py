@@ -188,7 +188,9 @@ def test_verdict_metrics_and_findings(report: RunReport, page: str) -> None:
     assert f"{format_percent(rate.ci_low)}..{format_percent(rate.ci_high)}" in page
     assert "n = 7 trials · no confidence interval" in page  # counts have none
     assert 'class="at-hatch"' not in page  # every KPI found its metric
-    assert "Not measured" not in page
+    assert "Not measured in this run" not in page
+    assert "By tag" in page  # the stored run's cases carry more than one tag
+    assert "Not measured" in page  # the error-only tag has no task metric
     assert "$0.0002" in page  # cost per task: every fake trial costs $0.0002
     assert "25 ms" in page  # latency p95 and per suite
     assert "OPS-001" in page
@@ -226,6 +228,19 @@ def test_a_case_without_stats_leaves_the_columns_blank(report: RunReport) -> Non
     assert "pass^1" not in html
     assert "pass^2" not in html
     assert "—" in html
+
+
+def test_one_tag_hides_the_tag_table(report: RunReport) -> None:
+    suites = tuple(
+        suite.model_copy(
+            update={
+                "cases": tuple(case.model_copy(update={"tags": ("only",)}) for case in suite.cases)
+            }
+        )
+        for suite in report.suites
+    )
+    page = render_html(report.model_copy(update={"suites": tuple(suites)})).decode("utf-8")
+    assert "By tag" not in page
 
 
 def test_missing_metrics_are_not_measured(report: RunReport) -> None:

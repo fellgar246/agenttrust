@@ -55,8 +55,22 @@ class StandardMetric(StrEnum):
 
 STANDARD_METRICS: Final = frozenset(metric.value for metric in StandardMetric)
 
+_BY_SUITE_AND_TAG: Final = ("suite", "tag")
+_GROUPED: Final = (
+    StandardMetric.TASK_SUCCESS_RATE,
+    StandardMetric.PASS_AT_K,
+    StandardMetric.PASS_POW_K,
+    StandardMetric.LATENCY_P50_MS,
+    StandardMetric.LATENCY_P95_MS,
+    StandardMetric.COST_PER_TASK_USD,
+    StandardMetric.TOKENS_PER_TASK,
+    StandardMetric.STEPS_PER_TASK,
+    StandardMetric.TOOL_CALLS_PER_TASK,
+    StandardMetric.FLAKY_RATE,
+)
 METRIC_LABELS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
     {
+        **{metric.value: _BY_SUITE_AND_TAG for metric in _GROUPED},
         StandardMetric.POLICY_VIOLATIONS.value: ("severity",),
         StandardMetric.FINDINGS.value: ("category", "severity"),
     }

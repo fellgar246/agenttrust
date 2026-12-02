@@ -21,7 +21,7 @@ from markupsafe import Markup, escape
 from pydantic import JsonValue
 
 from agenttrust_core import __version__
-from agenttrust_core.models.domain import CaseStats, MetricValue, RunReport, TrialResult
+from agenttrust_core.models.domain import CaseResult, CaseStats, MetricValue, RunReport, TrialResult
 from agenttrust_core.models.enums import FindingCategory, RunStatus, Severity, TrialStatus
 from agenttrust_core.models.trajectory import Step, Trajectory
 from agenttrust_core.reporting.formatting import (
@@ -199,6 +199,7 @@ class _View:
     verdict: str
     kpis: tuple[_Kpi, ...]
     suite_rows: tuple[tuple[str, tuple[str, ...]], ...]
+    tag_rows: tuple[tuple[str, tuple[str, ...]], ...]
     cases: tuple[_CaseRow, ...]
     severity_counts: tuple[tuple[str, int], ...]
     findings: tuple[tuple[str, ...], ...]
@@ -283,6 +284,57 @@ def _suite_rows(report: RunReport) -> tuple[tuple[str, tuple[str, ...]], ...]:
                     cell("latency_p95_ms", format_duration_ms),
                     cell("cost_per_task_usd", format_usd),
                     cell("tool_calls_per_task", lambda v: f"{v:.1f}"),
+                ),
+            )
+        )
+    return tuple(rows)
+
+
+def _tag_rows(report: RunReport) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """One row per tag, and none when the run has fewer than two tags."""
+    grouped: dict[str, list[CaseResult]] = {}
+    for suite in report.suites:
+        if suite.campaign is not None:
+            continue
+        for case in suite.cases:
+            for tag in dict.fromkeys(case.tags):
+                grouped.setdefault(tag, []).append(case)
+    if len(grouped) < 2:
+        return ()
+    metrics = report.run.metrics
+    rows = []
+    for tag in sorted(grouped):
+        cases = grouped[tag]
+        counted = sum(
+            case.counts.passed + case.counts.failed + case.counts.timeout for case in cases
+        )
+
+        def cell(name: str, fmt: Callable[[float], str], tag_name: str = tag) -> str:
+            found = metrics.get(f"{name}{{tag={tag_name}}}")
+            if found is None:
+                return "Not measured"
+            shown = fmt(found.value)
+            if (
+                name == "task_success_rate"
+                and found.ci_low is not None
+                and found.ci_high is not None
+            ):
+                low = format_percent(found.ci_low)
+                high = format_percent(found.ci_high)
+                shown = f"{shown} ({low}..{high})"
+            return shown
+
+        rows.append(
+            (
+                tag,
+                (
+                    cell("task_success_rate", format_percent),
+                    str(counted),
+                    str(sum(case.counts.error for case in cases)),
+                    cell("latency_p50_ms", format_duration_ms),
+                    cell("latency_p95_ms", format_duration_ms),
+                    cell("cost_per_task_usd", format_usd),
+                    cell("tool_calls_per_task", lambda value: f"{value:.1f}"),
                 ),
             )
         )
@@ -403,6 +455,7 @@ def _view(report: RunReport, trajectories: Mapping[str, Trajectory]) -> _View:
         verdict=verdict,
         kpis=_kpis(report.run.metrics),
         suite_rows=_suite_rows(report),
+        tag_rows=_tag_rows(report),
         cases=tuple(cases),
         severity_counts=tuple(
             (severity.value, severities.count(severity))

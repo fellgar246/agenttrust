@@ -221,7 +221,7 @@ def execute_run(
             status=_final_status(ordered, stop.is_set() and len(ordered) < len(plan.trials)),
             finished_at=_now(),
             heartbeat_at=_now(),
-            metrics=aggregate(ordered, components.hooks, seed=plan.seed),
+            metrics=aggregate(ordered, components.hooks, seed=plan.seed, tags=_case_tags(plan)),
             counts=trial_counts(ordered),
             cost=cost_summary(ordered),
         ),
@@ -229,6 +229,14 @@ def execute_run(
     if observer is not None:
         observer.run_finished(manifest)
     return manifest
+
+
+def _case_tags(plan: RunPlan) -> dict[tuple[str, str], tuple[str, ...]]:
+    """Tags of each planned case, keyed by suite and case id."""
+    tags: dict[tuple[str, str], tuple[str, ...]] = {}
+    for trial in plan.trials:
+        tags.setdefault((trial.suite, trial.case.id), tuple(trial.case.tags))
+    return tags
 
 
 def _close(store: ResultStore, run_id: str, status: RunStatus) -> None:

@@ -81,6 +81,19 @@
     </tbody>
   </table>
   </div>
+  {% if view.tag_rows %}
+  <div class="table-wrap">
+  <table class="at-table">
+    <caption class="at-caption">By tag. A case with several tags is counted in each. Trials that failed because of the platform are not counted.</caption>
+    <thead><tr><th scope="col">Tag</th><th scope="col" class="num">Task success</th><th scope="col" class="num">Trials counted</th><th scope="col" class="num">Platform errors</th><th scope="col" class="num">Latency p50</th><th scope="col" class="num">Latency p95</th><th scope="col" class="num">Cost per task</th><th scope="col" class="num">Tool calls per task</th></tr></thead>
+    <tbody>
+    {% for name, cells in view.tag_rows %}
+      <tr><th scope="row">{{ name }}</th>{% for cell in cells %}<td class="num">{{ cell }}</td>{% endfor %}</tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
 </section>
 
 <section id="security" aria-labelledby="security-title">

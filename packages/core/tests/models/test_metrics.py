@@ -39,6 +39,9 @@ def test_every_standard_metric_has_a_direction_and_a_class() -> None:
 def test_labelled_metrics_are_standard() -> None:
     assert set(METRIC_LABELS) <= STANDARD_METRICS
     assert METRIC_LABELS["findings"] == ("category", "severity")
+    assert METRIC_LABELS["policy_violations"] == ("severity",)
+    assert METRIC_LABELS["task_success_rate"] == ("suite", "tag")
+    assert METRIC_LABELS["pass_pow_k"] == ("suite", "tag")
 
 
 @pytest.mark.parametrize("name", ["task_success_rate", "judge_score", "x-toxicity", "x-a.b_c-d"])

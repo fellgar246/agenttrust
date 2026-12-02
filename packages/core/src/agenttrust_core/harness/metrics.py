@@ -4,11 +4,12 @@ Keys are standard metric names; a metric with dimensions gets one entry per valu
 ``name{label=value,…}`` with labels in alphabetical order, and the entry without labels
 is the run total. Every value carries ``n``, the number of trials (or cases) it is based on.
 
-With a run ``seed``, each task metric of the run and of each suite also carries a
-case-bootstrap interval. The seed of a metric is derived from the run seed and the
-metric key, so the same run always yields the same interval, and fewer than two cases
-leaves it empty. ``pass_at_k``, ``pass_pow_k`` and ``flaky_rate`` are proportions of
-cases and carry a Wilson interval; they do not need the seed.
+With a run ``seed``, each task metric of the run, of each suite and of each tag also
+carries a case-bootstrap interval. The seed of a metric is derived from the run seed
+and the metric key, so the same run always yields the same interval, and fewer than
+two cases leaves it empty. ``pass_at_k``, ``pass_pow_k`` and ``flaky_rate`` are
+proportions of cases and carry a Wilson interval; they do not need the seed. A case
+with several tags is counted in full under each of them.
 
 Trials in ``error`` (the platform failed) are left out of every per-task metric, so the
 agent is not judged on runs that did not happen; they are reported in the run counts.
@@ -298,18 +299,49 @@ def _counts(
     return metrics
 
 
+def _by_tag(
+    records: Sequence[TrialRecord], tags: Mapping[_CaseKey, Sequence[str]]
+) -> list[tuple[str, list[TrialRecord]]]:
+    """Records of each tag. A case with several tags contributes all its trials to each."""
+    grouped: dict[str, list[TrialRecord]] = {}
+    for record in records:
+        key = (record.trial.suite, record.trial.test_case_id)
+        seen: set[str] = set()
+        for tag in tags.get(key, ()):
+            if not tag or tag in seen:
+                continue
+            seen.add(tag)
+            grouped.setdefault(tag, []).append(record)
+    return [(tag, grouped[tag]) for tag in sorted(grouped)]
+
+
+def _labeled(
+    metrics: dict[str, MetricValue],
+    records: Sequence[TrialRecord],
+    labels: Mapping[str, str],
+    seed: int | None,
+) -> None:
+    """Task metrics and pass metrics of one suite or tag, with intervals when seeded."""
+    metrics.update(_per_task(records, labels))
+    metrics.update(_case_metrics(records, labels))
+    if seed is not None:
+        _attach_intervals(metrics, records, labels, seed)
+
+
 def aggregate(
     records: Sequence[TrialRecord],
     hooks: Sequence[TrialHook] = (),
     *,
     seed: int | None = None,
+    tags: Mapping[tuple[str, str], Sequence[str]] | None = None,
 ) -> dict[str, MetricValue]:
-    """The run metrics: per task (run and each suite), violations, findings and hook metrics.
+    """The run metrics: per task (run, suite and tag), violations, findings and hook metrics.
 
     ``seed`` is the run seed. It gives every task metric a case-bootstrap interval.
     Without it the intervals stay empty, which is how a gate or a comparison reads
     the point estimates. ``pass_at_k``, ``pass_pow_k`` and ``flaky_rate`` are always
-    computed: their Wilson intervals do not use the seed.
+    computed: their Wilson intervals do not use the seed. ``tags`` maps
+    ``(suite, case id)`` to the case's tags; a case listed under two tags counts in both.
 
     Raises:
         ValueError: a hook returns a metric that the harness already computes, or
@@ -322,11 +354,9 @@ def aggregate(
         _attach_intervals(metrics, clean, {}, seed)
     for suite in sorted({record.trial.suite for record in clean}):
         suite_records = [record for record in clean if record.trial.suite == suite]
-        labels = {"suite": suite}
-        metrics.update(_per_task(suite_records, labels))
-        metrics.update(_case_metrics(suite_records, labels))
-        if seed is not None:
-            _attach_intervals(metrics, suite_records, labels, seed)
+        _labeled(metrics, suite_records, {"suite": suite}, seed)
+    for tag, tagged in _by_tag(clean, tags or {}):
+        _labeled(metrics, tagged, {"tag": tag}, seed)
     metrics.update(
         _counts(
             StandardMetric.POLICY_VIOLATIONS,

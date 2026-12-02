@@ -88,6 +88,33 @@ def _case_line(case: CaseResult) -> str:
     return text("run.summary.case", case=case.label, detail=detail)
 
 
+def _tag_lines(report: RunReport) -> tuple[str, ...]:
+    """One line per tag, and none when the run has fewer than two tags."""
+    grouped: dict[str, list[CaseResult]] = {}
+    for suite in report.suites:
+        if suite.campaign is not None:
+            continue
+        for case in suite.cases:
+            for tag in dict.fromkeys(case.tags):
+                grouped.setdefault(tag, []).append(case)
+    if len(grouped) < 2:
+        return ()
+    lines = []
+    for tag in sorted(grouped):
+        cases = grouped[tag]
+        passed = sum(case.counts.passed for case in cases)
+        counted = sum(
+            case.counts.passed + case.counts.failed + case.counts.timeout for case in cases
+        )
+        line = text("run.summary.tag", tag=tag, passed=passed, counted=counted)
+        line = _append_interval(line, report.run.metrics.get(f"task_success_rate{{tag={tag}}}"))
+        latency = report.run.metrics.get(f"latency_p95_ms{{tag={tag}}}")
+        if latency is not None:
+            line += text("run.summary.latency", latency=format_duration_ms(latency.value))
+        lines.append(line)
+    return tuple(lines)
+
+
 def _passes(report: RunReport) -> str | None:
     power = report.run.metrics.get("pass_pow_k")
     at = report.run.metrics.get("pass_at_k")
@@ -136,6 +163,8 @@ def render_summary(report: RunReport, console: Console, *, report_path: str | No
         console.print(Text(line))
         for case in suite.cases:
             console.print(Text(_case_line(case)))
+    for line in _tag_lines(report):
+        console.print(Text(line))
     passes = _passes(report)
     if passes is not None:
         console.print(Text(passes))
