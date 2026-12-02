@@ -23,6 +23,7 @@ from agenttrust_core.stats.intervals import (
     student_t_quantile,
     wilson_interval,
 )
+from agenttrust_core.stats.passk import pass_at_k, pass_pow_k
 from agenttrust_core.stats.resampling import (
     DEFAULT_CONFIDENCE,
     DEFAULT_PERMUTATIONS,
@@ -67,6 +68,8 @@ __all__ = [
     "normal_quantile",
     "paired_bootstrap",
     "paired_permutation",
+    "pass_at_k",
+    "pass_pow_k",
     "repeats_for_effect",
     "student_t_quantile",
     "suggested_cases",

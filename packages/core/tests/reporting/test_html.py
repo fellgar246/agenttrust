@@ -21,7 +21,12 @@ from agenttrust_core.reporting import (
     write_reports,
 )
 from agenttrust_core.reporting import html as html_module
-from agenttrust_core.reporting.formatting import format_duration_ms, format_usd
+from agenttrust_core.reporting.formatting import (
+    format_duration_ms,
+    format_pass_pow,
+    format_usd,
+    format_wilson,
+)
 
 REPO = Path(__file__).resolve().parents[4]
 ALLOWED_TAGS = {
@@ -186,6 +191,35 @@ def test_verdict_metrics_and_findings(page: str) -> None:
     assert f"refund-limit@sha256:{'1' * 64}" in page
     assert "has no expectations" in page  # warnings become callouts
     assert "Limits of this report" in page
+
+
+def test_cases_show_the_wilson_interval_and_pass_pow(report: RunReport, page: str) -> None:
+    assert "Wilson 95%" in page
+    assert "pass^k" in page
+    ok = report.suites[0].cases[0]
+    assert ok.stats is not None
+    assert ok.stats.success_rate == 1.0
+    assert ok.stats.ci_low is not None
+    assert ok.stats.ci_high is not None
+    assert format_wilson(ok.stats.ci_low, ok.stats.ci_high) in page
+    assert format_pass_pow(ok.stats.k, ok.stats.pass_pow_k) in page
+    broken = next(
+        case for suite in report.suites for case in suite.cases if case.case_id == "broken"
+    )
+    assert broken.stats is not None
+    assert broken.stats.success_rate is None
+    assert broken.stats.pass_pow_k == 0.0
+    assert format_pass_pow(broken.stats.k, 0.0) in page
+
+
+def test_a_case_without_stats_leaves_the_columns_blank(report: RunReport) -> None:
+    suite = report.suites[0]
+    case = suite.cases[0].model_copy(update={"stats": None})
+    bare = report.model_copy(update={"suites": (suite.model_copy(update={"cases": (case,)}),)})
+    html = render_html(bare).decode("utf-8")
+    assert "pass^1" not in html
+    assert "pass^2" not in html
+    assert "—" in html
 
 
 def test_missing_metrics_are_not_measured(report: RunReport) -> None:

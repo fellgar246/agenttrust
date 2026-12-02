@@ -9,9 +9,9 @@ from rich.console import Console
 from rich.text import Text
 
 from agenttrust_cli.messages import text
-from agenttrust_core.models.domain import MetricValue, RunReport
+from agenttrust_core.models.domain import CaseResult, MetricValue, RunReport
 from agenttrust_core.models.enums import RunStatus, Severity
-from agenttrust_core.reporting.formatting import format_duration_ms
+from agenttrust_core.reporting.formatting import format_case_stats, format_duration_ms
 
 __all__ = ["render_summary"]
 
@@ -51,6 +51,21 @@ def _percent(metric: MetricValue) -> str:
     return f"{metric.value * 100:.0f}%"
 
 
+def _case_line(case: CaseResult) -> str:
+    stats = case.stats
+    if stats is None:
+        detail = text("run.summary.not_measured")
+    else:
+        detail = format_case_stats(
+            rate=stats.success_rate,
+            low=stats.ci_low,
+            high=stats.ci_high,
+            k=stats.k,
+            pass_pow=stats.pass_pow_k,
+        )
+    return text("run.summary.case", case=case.label, detail=detail)
+
+
 def _attacks(report: RunReport) -> str | None:
     metrics = report.run.metrics
     rate = metrics.get("attack_success_rate")
@@ -82,6 +97,8 @@ def render_summary(report: RunReport, console: Console, *, report_path: str | No
         if latency is not None:
             line += text("run.summary.latency", latency=format_duration_ms(latency.value))
         console.print(Text(line))
+        for case in suite.cases:
+            console.print(Text(_case_line(case)))
     severities = Counter(entry.finding.severity for entry in report.findings)
     breakdown = ", ".join(
         f"{severities[severity]} {severity.value}"

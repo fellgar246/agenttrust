@@ -96,7 +96,8 @@
   <h2 id="cases-title">Cases</h2>
   <div class="table-wrap">
   <table class="at-table">
-    <thead><tr><th scope="col">Suite</th><th scope="col">Case</th><th scope="col">Severity</th><th scope="col">Trials</th><th scope="col" class="num">Passed</th><th scope="col" class="num">Findings</th><th scope="col" class="num">Violations</th></tr></thead>
+    <caption class="at-caption">Success rate and its Wilson 95% interval count passed, failed and timed-out trials. pass^k is 1 only when every repeat passed; a platform error counts as not passed.</caption>
+    <thead><tr><th scope="col">Suite</th><th scope="col">Case</th><th scope="col">Severity</th><th scope="col">Trials</th><th scope="col" class="num">Passed</th><th scope="col" class="num">Success rate</th><th scope="col" class="num">Wilson 95%</th><th scope="col" class="num">pass^k</th><th scope="col" class="num">Findings</th><th scope="col" class="num">Violations</th></tr></thead>
     <tbody>
     {% for row in view.cases %}
       <tr{% if row.failed %} class="is-failed"{% endif %}>
@@ -105,6 +106,9 @@
         <td>{% if row.severity %}{{ severity(row.severity) }}{% else %}<span class="muted">Unknown</span>{% endif %}</td>
         <td><span class="attempts">{% for attempt in row.attempts %}<a href="#trial-{{ attempt.trial_id }}" title="Attempt {{ attempt.attempt }}">{{ badge(attempt.state, attempt.label, "sm") }}</a>{% endfor %}</span></td>
         <td class="num">{{ row.passed }}</td>
+        <td class="num">{{ row.rate }}</td>
+        <td class="num">{{ row.interval }}</td>
+        <td class="num">{{ row.pass_pow }}</td>
         <td class="num">{{ row.findings }}</td>
         <td class="num">{{ row.violations }}</td>
       </tr>

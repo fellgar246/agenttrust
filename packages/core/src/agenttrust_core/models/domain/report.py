@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from agenttrust_core.models.base import ATModel, CaseId, Money, Sha256Digest, Slug, UtcDatetime
 from agenttrust_core.models.config.attack import AttackId
-from agenttrust_core.models.domain._common import NonNegativeInt
+from agenttrust_core.models.domain._common import NonNegativeInt, check_interval
 from agenttrust_core.models.domain.agent import AgentVersion
 from agenttrust_core.models.domain.results import (
     ErrorInfo,
@@ -24,6 +24,7 @@ from agenttrust_core.models.ids import TrialId
 
 __all__ = [
     "CaseResult",
+    "CaseStats",
     "ExpectationFailure",
     "FindingEntry",
     "ReportLimits",
@@ -32,6 +33,8 @@ __all__ = [
     "TrialResult",
     "ViolationEntry",
 ]
+
+_Rate = Annotated[float, Field(ge=0, le=1)]
 
 
 class ExpectationFailure(ATModel):
@@ -63,6 +66,43 @@ def _attacked_label(name: str, attack: str | None) -> str:
     return name if attack is None else f"{name} under {attack}"
 
 
+class CaseStats(ATModel):
+    """How one case did across its repeats."""
+
+    success_rate: _Rate | None = None
+    """Passed trials over passed, failed and timed-out trials. Empty when none counted."""
+    ci_low: _Rate | None = None
+    """Lower bound of the Wilson 95% interval on the counted trials."""
+    ci_high: _Rate | None = None
+    """Upper bound of the Wilson 95% interval on the counted trials."""
+    k: NonNegativeInt
+    """Trials of the case, including trials the platform failed to run."""
+    pass_at_k: _Rate
+    """Unbiased pass@k. With ``k`` equal to every trial, 1 when any trial passed."""
+    pass_pow_k: _Rate
+    """Unbiased pass^k. With ``k`` equal to every trial, 1 only when every trial passed.
+
+    A trial the platform failed to run counts as not passed.
+    """
+    flaky: bool
+    """At least two counted trials, and both a pass and a non-pass among them."""
+
+    @model_validator(mode="after")
+    def _interval_matches_the_rate(self) -> Self:
+        check_interval(self.ci_low, self.ci_high)
+        parts = (self.success_rate, self.ci_low, self.ci_high)
+        if any(part is None for part in parts) and any(part is not None for part in parts):
+            raise ValueError("a success rate and its interval are set together")
+        if (
+            self.success_rate is not None
+            and self.ci_low is not None
+            and self.ci_high is not None
+            and not self.ci_low <= self.success_rate <= self.ci_high
+        ):
+            raise ValueError("the Wilson interval must contain the success rate")
+        return self
+
+
 class CaseResult(ATModel):
     case_id: CaseId
     attack_id: AttackId | None = None
@@ -73,6 +113,8 @@ class CaseResult(ATModel):
     counts: TrialCounts
     trials: tuple[TrialResult, ...]
     """In attempt order."""
+    stats: CaseStats | None = None
+    """Success rate, Wilson interval and pass^k. Empty when the report did not compute them."""
 
     @property
     def label(self) -> str:

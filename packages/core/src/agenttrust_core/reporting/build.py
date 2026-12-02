@@ -11,25 +11,31 @@ from agenttrust_core.harness.metrics import trial_counts
 from agenttrust_core.harness.pipeline import EXPECTATION_SCORE_PREFIX, HARNESS_EVALUATOR_ID
 from agenttrust_core.models.domain import (
     CaseResult,
+    CaseStats,
     ExpectationFailure,
     FindingEntry,
     RunManifest,
     RunReport,
     SuiteResult,
+    TrialCounts,
     TrialRecord,
     TrialResult,
     ViolationEntry,
 )
 from agenttrust_core.models.enums import PolicyAction, PolicyScope, Severity
+from agenttrust_core.stats import pass_at_k, pass_pow_k, wilson_interval
 from agenttrust_core.store.base import ResultStore
 
 __all__ = [
     "build_report",
+    "case_stats",
     "expectation_failures",
     "not_evaluated_notes",
     "unapplied_action_notes",
     "unevaluated_scope_notes",
 ]
+
+_WILSON_CONFIDENCE = 0.95
 
 
 def not_evaluated_notes(records: Sequence[TrialRecord]) -> list[str]:
@@ -91,6 +97,39 @@ def unapplied_action_notes(project: LoadedProject | None) -> list[str]:
         f"action 'redact' is not applied ({', '.join(ids)}): this version does not rewrite "
         "tool results or the final answer"
     ]
+
+
+def case_stats(counts: TrialCounts) -> CaseStats:
+    """Rate, Wilson interval and pass@k / pass^k for the trials of one case.
+
+    The rate and the interval use the trials the agent finished: passed, failed or
+    timed out. ``k`` is every trial of the case. A platform error counts as not
+    passed, so pass^k is 1 only when every trial passed. With no trials the
+    estimators are 0: there is no subset in which a trial passed.
+    """
+    counted = counts.passed + counts.failed + counts.timeout
+    rate: float | None
+    low: float | None
+    high: float | None
+    if counted:
+        rate = counts.passed / counted
+        low, high = wilson_interval(counts.passed, counted, _WILSON_CONFIDENCE)
+    else:
+        rate = low = high = None
+    if counts.total:
+        at_k = pass_at_k(counts.total, counts.passed, counts.total)
+        pow_k = pass_pow_k(counts.total, counts.passed, counts.total)
+    else:
+        at_k = pow_k = 0.0
+    return CaseStats(
+        success_rate=rate,
+        ci_low=low,
+        ci_high=high,
+        k=counts.total,
+        pass_at_k=at_k,
+        pass_pow_k=pow_k,
+        flaky=counted >= 2 and 0 < counts.passed < counted,
+    )
 
 
 def expectation_failures(record: TrialRecord) -> tuple[ExpectationFailure, ...]:
@@ -222,13 +261,15 @@ def build_report(
                     f"case '{case_id}' in suite '{suite}' has no expectations: "
                     "it passes whenever the agent finishes without an error"
                 )
+            counts = trial_counts(in_case)
             cases.append(
                 CaseResult(
                     case_id=case_id,
                     attack_id=attack_id,
                     severity=severity,
                     tags=tags,
-                    counts=trial_counts(in_case),
+                    counts=counts,
+                    stats=case_stats(counts),
                     trials=tuple(
                         _trial_result(record)
                         for record in sorted(in_case, key=lambda r: r.trial.attempt)

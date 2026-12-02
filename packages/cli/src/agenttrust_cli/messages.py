@@ -322,6 +322,8 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "run.summary.trials": ": {passed} of {counted} trials passed",
         "run.summary.errors": ", {count} did not run because the platform failed",
         "run.summary.suite": "  {suite}: {passed}/{counted} passed",
+        "run.summary.case": "    {case}: {detail}",
+        "run.summary.not_measured": "not measured",
         "run.summary.latency": ", p95 latency {latency}",
         "run.summary.findings": "Findings: {findings}{breakdown}, policy violations: {violations}",
         "run.summary.severity": " ({breakdown})",

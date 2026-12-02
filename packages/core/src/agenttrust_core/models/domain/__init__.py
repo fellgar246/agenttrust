@@ -55,6 +55,7 @@ from agenttrust_core.models.domain.persistence import (
 )
 from agenttrust_core.models.domain.report import (
     CaseResult,
+    CaseStats,
     ExpectationFailure,
     FindingEntry,
     ReportLimits,
@@ -87,6 +88,7 @@ __all__ = [
     "CaseOutcome",
     "CaseRef",
     "CaseResult",
+    "CaseStats",
     "CodeCoverage",
     "Comparison",
     "ConditionResult",

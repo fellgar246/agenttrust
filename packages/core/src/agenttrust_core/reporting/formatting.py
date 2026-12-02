@@ -2,7 +2,15 @@
 
 from __future__ import annotations
 
-__all__ = ["format_count", "format_duration_ms", "format_percent", "format_usd"]
+__all__ = [
+    "format_case_stats",
+    "format_count",
+    "format_duration_ms",
+    "format_pass_pow",
+    "format_percent",
+    "format_usd",
+    "format_wilson",
+]
 
 
 def format_percent(value: float) -> str:
@@ -22,3 +30,31 @@ def format_usd(value: float) -> str:
 
 def format_count(value: float) -> str:
     return f"{value:.0f}"
+
+
+def format_wilson(low: float, high: float) -> str:
+    """A Wilson interval as ``34.2%..100.0%``."""
+    return f"{format_percent(low)}..{format_percent(high)}"
+
+
+def format_pass_pow(k: int, value: float) -> str:
+    """``pass^5 1.0``. ``k`` is every trial of the case."""
+    return f"pass^{k} {value:.1f}"
+
+
+def format_case_stats(
+    *,
+    rate: float | None,
+    low: float | None,
+    high: float | None,
+    k: int,
+    pass_pow: float,
+) -> str:
+    """Rate, Wilson interval and pass^k on one line.
+
+    ``not measured, pass^1 0.0`` when no trial counted toward the rate.
+    """
+    repeats = format_pass_pow(k, pass_pow)
+    if rate is None or low is None or high is None:
+        return f"not measured, {repeats}"
+    return f"{format_percent(rate)} ({format_wilson(low, high)}), {repeats}"

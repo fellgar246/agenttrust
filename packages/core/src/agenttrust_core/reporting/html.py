@@ -21,14 +21,16 @@ from markupsafe import Markup, escape
 from pydantic import JsonValue
 
 from agenttrust_core import __version__
-from agenttrust_core.models.domain import MetricValue, RunReport, TrialResult
+from agenttrust_core.models.domain import CaseStats, MetricValue, RunReport, TrialResult
 from agenttrust_core.models.enums import FindingCategory, RunStatus, Severity, TrialStatus
 from agenttrust_core.models.trajectory import Step, Trajectory
 from agenttrust_core.reporting.formatting import (
     format_count,
     format_duration_ms,
+    format_pass_pow,
     format_percent,
     format_usd,
+    format_wilson,
 )
 
 __all__ = [
@@ -89,6 +91,8 @@ _TRIAL_STATES: Final = {
     TrialStatus.TIMEOUT: ("fail", "Timed out"),
     TrialStatus.ERROR: ("error", "Platform error"),
 }
+_MISSING: Final = "—"
+
 _RUN_STATES: Final = {
     RunStatus.COMPLETED: ("pass", "Run completed"),
     RunStatus.FAILED: ("fail", "Run failed"),
@@ -154,6 +158,9 @@ class _CaseRow:
     severity: str | None
     attempts: tuple[_Attempt, ...]
     passed: str
+    rate: str
+    interval: str
+    pass_pow: str
     findings: int
     violations: int
     failed: bool
@@ -309,6 +316,16 @@ def _traces(report: RunReport, trajectories: Mapping[str, Trajectory]) -> tuple[
     return tuple(views)
 
 
+def _case_figures(stats: CaseStats | None) -> tuple[str, str, str]:
+    """Success rate, Wilson interval and pass^k, or an em dash where there is no number."""
+    if stats is None:
+        return _MISSING, _MISSING, _MISSING
+    repeats = format_pass_pow(stats.k, stats.pass_pow_k)
+    if stats.success_rate is None or stats.ci_low is None or stats.ci_high is None:
+        return _MISSING, _MISSING, repeats
+    return format_percent(stats.success_rate), format_wilson(stats.ci_low, stats.ci_high), repeats
+
+
 def _view(report: RunReport, trajectories: Mapping[str, Trajectory]) -> _View:
     counts = report.run.counts
     counted = counts.passed + counts.failed + counts.timeout
@@ -326,6 +343,7 @@ def _view(report: RunReport, trajectories: Mapping[str, Trajectory]) -> _View:
                 for trial in case.trials
             )
             case_counted = case.counts.passed + case.counts.failed + case.counts.timeout
+            rate, interval, pass_pow = _case_figures(case.stats)
             cases.append(
                 _CaseRow(
                     suite=suite.label,
@@ -333,6 +351,9 @@ def _view(report: RunReport, trajectories: Mapping[str, Trajectory]) -> _View:
                     severity=case.severity.value if case.severity else None,
                     attempts=attempts,
                     passed=f"{case.counts.passed}/{case_counted}",
+                    rate=rate,
+                    interval=interval,
+                    pass_pow=pass_pow,
                     findings=sum(len(t.finding_codes) for t in case.trials),
                     violations=sum(t.violation_count for t in case.trials),
                     failed=case.counts.failed + case.counts.timeout > 0,

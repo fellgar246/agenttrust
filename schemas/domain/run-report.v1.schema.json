@@ -131,6 +131,18 @@
           "default": null,
           "description": "Known when the report is built with the project configuration."
         },
+        "stats": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CaseStats"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Success rate, Wilson interval and pass^k. Empty when the report did not compute them."
+        },
         "tags": {
           "default": [],
           "items": {
@@ -154,6 +166,90 @@
         "trials"
       ],
       "title": "CaseResult",
+      "type": "object"
+    },
+    "CaseStats": {
+      "additionalProperties": false,
+      "description": "How one case did across its repeats.",
+      "properties": {
+        "ci_high": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Upper bound of the Wilson 95% interval on the counted trials.",
+          "title": "Ci High"
+        },
+        "ci_low": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Lower bound of the Wilson 95% interval on the counted trials.",
+          "title": "Ci Low"
+        },
+        "flaky": {
+          "description": "At least two counted trials, and both a pass and a non-pass among them.",
+          "title": "Flaky",
+          "type": "boolean"
+        },
+        "k": {
+          "description": "Trials of the case, including trials the platform failed to run.",
+          "minimum": 0,
+          "title": "K",
+          "type": "integer"
+        },
+        "pass_at_k": {
+          "description": "Unbiased pass@k. With `k` equal to every trial, 1 when any trial passed.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Pass At K",
+          "type": "number"
+        },
+        "pass_pow_k": {
+          "description": "Unbiased pass^k. With `k` equal to every trial, 1 only when every trial passed.\n\nA trial the platform failed to run counts as not passed.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Pass Pow K",
+          "type": "number"
+        },
+        "success_rate": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Passed trials over passed, failed and timed-out trials. Empty when none counted.",
+          "title": "Success Rate"
+        }
+      },
+      "required": [
+        "k",
+        "pass_at_k",
+        "pass_pow_k",
+        "flaky"
+      ],
+      "title": "CaseStats",
       "type": "object"
     },
     "CostSummary": {

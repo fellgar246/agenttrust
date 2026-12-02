@@ -11,10 +11,13 @@ from agenttrust_core.models.domain import RunReport
 from agenttrust_core.models.trajectory import Trajectory
 from agenttrust_core.reporting.build import build_report, expectation_failures
 from agenttrust_core.reporting.formatting import (
+    format_case_stats,
     format_count,
     format_duration_ms,
+    format_pass_pow,
     format_percent,
     format_usd,
+    format_wilson,
 )
 from agenttrust_core.reporting.html import agent_text, render_html
 from agenttrust_core.reporting.json_report import render_json
@@ -27,10 +30,13 @@ __all__ = [
     "agent_text",
     "build_report",
     "expectation_failures",
+    "format_case_stats",
     "format_count",
     "format_duration_ms",
+    "format_pass_pow",
     "format_percent",
     "format_usd",
+    "format_wilson",
     "load_trajectories",
     "render_html",
     "render_json",

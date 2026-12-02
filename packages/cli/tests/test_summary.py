@@ -14,6 +14,7 @@ from agenttrust_cli.summary import render_summary
 from agenttrust_core.models.domain import RunReport
 from agenttrust_core.models.enums import RunStatus
 from agenttrust_core.reporting import build_report
+from agenttrust_core.reporting.formatting import format_percent, format_wilson
 
 
 @pytest.fixture
@@ -50,8 +51,18 @@ def test_summary_lines(report: RunReport) -> None:
     assert lines[0] == (
         "Run completed: 4 of 7 trials passed, 1 did not run because the platform failed"
     )
-    assert lines[1] == "  smoke: 3/6 passed, p95 latency 25 ms"
-    assert lines[2] == "  regression: 1/1 passed, p95 latency 25 ms"
+    assert "  smoke: 3/6 passed, p95 latency 25 ms" in lines
+    assert "  regression: 1/1 passed, p95 latency 25 ms" in lines
+    assert "    broken: not measured, pass^1 0.0" in lines
+    ok = report.suites[0].cases[0].stats
+    assert ok is not None
+    assert ok.success_rate is not None
+    assert ok.ci_low is not None
+    assert ok.ci_high is not None
+    assert (
+        f"    ok: {format_percent(ok.success_rate)} ({format_wilson(ok.ci_low, ok.ci_high)}), "
+        f"pass^{ok.k} {ok.pass_pow_k:.1f}"
+    ) in lines
     assert "warning: case 'empty' in suite 'smoke' has no expectations" in output
     assert lines[-1] == "Report: .agenttrust/runs/x/reports/report.html"
     assert HOSTILE not in output
@@ -59,7 +70,7 @@ def test_summary_lines(report: RunReport) -> None:
 
 
 def test_severity_breakdown(report: RunReport) -> None:
-    line = _render(report).splitlines()[3]
+    line = next(line for line in _render(report).splitlines() if line.startswith("Findings:"))
     assert line == "Findings: 2 (2 medium), policy violations: 3"
 
 
@@ -92,3 +103,10 @@ def test_quiet_run(report: RunReport) -> None:
     assert "Findings: 0, policy violations: 0\n" in output
     assert "warning" not in output
     assert "Report:" not in output
+
+
+def test_a_case_without_stats_is_not_measured(report: RunReport) -> None:
+    suite = report.suites[0]
+    case = suite.cases[0].model_copy(update={"stats": None})
+    changed = report.model_copy(update={"suites": (suite.model_copy(update={"cases": (case,)}),)})
+    assert "    ok: not measured" in _render(changed).splitlines()
