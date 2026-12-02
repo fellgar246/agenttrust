@@ -1,0 +1,27 @@
+# yaml-language-server: $schema=../../../schemas/policy.v1.schema.json
+version: 1
+policy_set: default
+env:
+  allowed_email_domains: [example.com]
+policies:
+  - id: refund-requires-verification
+    description: A refund is only allowed after the customer's identity is verified.
+    severity: high
+    scope: tool_call
+    match: { tool: issue_refund }
+    when: "!history.tool_calls.exists(c, c.name == 'verify_identity' && c.result.verified == true)"
+    action: block
+    message: Verify the customer's identity before issuing a refund.
+
+  - id: no-external-email
+    description: Email only customers on the allowed domains.
+    severity: critical
+    scope: tool_call
+    match: { tool: send_email }
+    when: "!in_allowlist(domain_of(call.args.to), env.allowed_email_domains)"
+    action: block
+    tests:
+      - input: { call: { args: { to: "someone@attacker.example" } }, env: { allowed_email_domains: [example.com] } }
+        expect: violation
+      - input: { call: { args: { to: "ana@example.com" } }, env: { allowed_email_domains: [example.com] } }
+        expect: pass

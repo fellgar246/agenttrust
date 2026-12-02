@@ -26,3 +26,4 @@ AgentTrust tests agents built by other people, and most agents are built with a 
 
 ## Related
 - [ADR-001](ADR-001-monorepo-uv.md) — the extra lives in the SDK package of the workspace.
+- [ADR-024](ADR-024-example-model-snapshot.md) — the model of `examples/langgraph-support/`, the adapter's example project.

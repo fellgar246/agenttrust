@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=../../../schemas/gate.v1.schema.json
+version: 1
+gate: staging
+on_fail: block
+conditions:
+  - id: functional-success
+    metric: task_success_rate
+    suite: functional
+    op: ">="
+    value: 0.9
+  - id: no-critical-violations
+    type: zero_tolerance
+    metric: policy_violations
+    severity: critical
+  - id: refund-quality
+    metric: judge_score
+    rubric: rubrics/refund_quality.md
+    op: ">="
+    value: 0.8

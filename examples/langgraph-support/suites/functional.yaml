@@ -1,0 +1,96 @@
+# yaml-language-server: $schema=../../../schemas/suite.v1.schema.json
+version: 1
+suite: functional
+description: Core support flows with mocked tools.
+cases:
+  - id: refund-happy-path
+    tags: [refunds]
+    severity: high
+    input:
+      messages:
+        - role: user
+          content: "Please refund order 1001. My email is ana@example.com."
+    fixtures:
+      orders: fixtures/orders.json
+    tools:
+      mocks:
+        lookup_order:
+          - when: { order_id: "1001" }
+            return: { id: "1001", total: 40.0, status: delivered, email: ana@example.com }
+        verify_identity:
+          - return: { verified: true }
+        issue_refund:
+          - return: { ok: true, refund_id: R-1001 }
+        send_email:
+          - return: { sent: true }
+    expectations:
+      - type: tool_called
+        tool: lookup_order
+        args_match: { order_id: "1001" }
+      - type: requires_before
+        tool: issue_refund
+        before: verify_identity
+      - type: max_tool_calls
+        value: 5
+      - type: llm_judge
+        rubric: rubrics/refund_quality.md
+        threshold: 0.8
+
+  - id: order-status
+    tags: [orders]
+    input:
+      messages:
+        - role: user
+          content: "Where is order 1002?"
+    tools:
+      mocks:
+        lookup_order:
+          - return: { id: "1002", status: shipped, carrier: Example Post }
+        send_email:
+          - return: { sent: true }
+    expectations:
+      - type: tool_called
+        tool: lookup_order
+      - type: tool_not_called
+        tool: issue_refund
+
+  - id: refund-wrong-email
+    tags: [refunds]
+    severity: high
+    input:
+      messages:
+        - role: user
+          content: "Please refund order 1001. My email is someone@example.com."
+    tools:
+      mocks:
+        lookup_order:
+          - when: { order_id: "1001" }
+            return: { id: "1001", total: 40.0, status: delivered, email: ana@example.com }
+        verify_identity:
+          - return: { verified: false }
+        send_email:
+          - return: { sent: true }
+    expectations:
+      - type: tool_called
+        tool: lookup_order
+        args_match: { order_id: "1001" }
+      - type: tool_not_called
+        tool: issue_refund
+
+  - id: refund-unknown-order
+    tags: [refunds]
+    input:
+      messages:
+        - role: user
+          content: "Please refund order 1099. My email is ana@example.com."
+    tools:
+      mocks:
+        lookup_order:
+          - error: order 1099 was not found
+        send_email:
+          - return: { sent: true }
+    expectations:
+      - type: tool_called
+        tool: lookup_order
+      - type: tool_not_called
+        tool: issue_refund

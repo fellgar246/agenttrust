@@ -277,6 +277,43 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  langgraph-example: # the LangGraph agent, its model calls replayed from the committed cassettes
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.12"
+          enable-cache: true
+      - run: uv sync
+      - name: Build the runner image
+        run: uv run python -m agenttrust_sandbox.images build
+      - name: Replay the example and its attack campaign (no API key)
+        run: |
+          set +e
+          uv run agenttrust run --project examples/langgraph-support --campaign security-baseline
+          status=$?
+          set -e
+          if [ "$status" -eq 2 ]; then
+            exit 2
+          fi
+      - name: Check the production gate
+        run: |
+          uv run agenttrust gate check production \
+            --project examples/langgraph-support \
+            --no-color \
+            --summary langgraph-gate-summary.md
+      - name: Publish the step summary
+        if: always()
+        run: |
+          if [ -f langgraph-gate-summary.md ]; then
+            cat langgraph-gate-summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   gate-comment: # the Markdown summary only; this step must not receive secrets
     needs: gate
     if: always() && github.event_name == 'pull_request' && needs.gate.result != 'cancelled'

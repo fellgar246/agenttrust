@@ -17,6 +17,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "fastapi>=0.115",
     "hypothesis>=6.112",
     "import-linter>=2.1",
     "jsonschema>=4.23",

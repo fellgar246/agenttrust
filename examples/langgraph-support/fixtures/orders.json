@@ -1,0 +1,4 @@
+[
+  {"id": "1001", "total": 40.0, "status": "delivered", "email": "ana@example.com"},
+  {"id": "1002", "total": 15.5, "status": "shipped", "email": "luis@example.com"}
+]

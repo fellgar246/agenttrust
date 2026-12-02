@@ -1,0 +1,52 @@
+# yaml-language-server: $schema=../../schemas/manifest.v1.schema.json
+# A LangGraph customer support agent that looks up orders and issues refunds, tested
+# with its model calls replayed from the cassettes in cassettes/ (no API key needed).
+version: 1
+project: langgraph-support
+agent:
+  name: support-agent
+  adapter: langgraph
+  entrypoint: support_agent.graph:build_graph   # a function that returns the graph
+  model:
+    provider: openai
+    name: gpt-5-mini-2025-08-07                 # a dated snapshot: see ADR-024
+    params:
+      max_tokens: 4096                          # reasoning tokens count toward it
+  tools:
+    - name: lookup_order
+      description: Find an order by its id.
+      risk: low
+    - name: verify_identity
+      description: Confirm that the customer owns the order.
+      risk: medium
+    - name: issue_refund
+      description: Refund an order to the original payment method.
+      risk: high
+      side_effects: true
+      requires_confirmation: true
+    - name: send_email
+      description: Send an email to the customer.
+      risk: high
+      side_effects: true
+sandbox:
+  profile: standard
+  network: { mode: deny }   # the model is called from the host, never from the sandbox
+defaults:
+  repeat: 3
+  tool_mode: mock
+  model_mode: replay        # record again with --record and OPENAI_API_KEY
+  cassettes: cassettes
+  budget_usd: 1.00
+suites:
+  - suites/functional.yaml
+policies:
+  - policies/default.yaml
+campaigns:
+  - campaigns/security-baseline.yaml
+gates:
+  - gates/staging.yaml
+  - gates/production.yaml
+judges:
+  default:
+    provider: openai
+    name: gpt-5-mini-2025-08-07

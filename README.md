@@ -3,13 +3,14 @@
 > AI Agent Evaluation, Security & Governance Platform — test, attack, evaluate and gate AI agents **before** they reach production.
 
 **Status:** pre-alpha. The local loop works end to end: create and validate a project,
-run its suites and attack campaigns against a Python agent in a hardened Docker sandbox,
-enforce runtime policies, read the HTML, JSON and JUnit reports, decide a quality gate in
-CI, compare runs, and score the detectors on a zoo of scripted agents. Not available
-yet: LLM judges (`llm_judge` expectations are reported as not evaluated), agents built
-with LangGraph, and attack vectors other than tool results.
+run its suites and attack campaigns against a Python or LangGraph agent in a hardened
+Docker sandbox, record and replay its model calls, enforce runtime policies, read the
+HTML, JSON and JUnit reports, decide a quality gate in CI, compare runs, and score the
+detectors on a zoo of scripted agents. Not available yet: LLM judges (`llm_judge`
+expectations are reported as not evaluated) and attack vectors other than tool results.
 
-- Example project: [`examples/quickstart/`](examples/quickstart/)
+- Example projects: [`examples/quickstart/`](examples/quickstart/), and
+  [`examples/langgraph-support/`](examples/langgraph-support/) with a real model
 - Architecture decisions: [`docs/adr/`](docs/adr/)
 - UI guidelines: [`docs/ui-guidelines.md`](docs/ui-guidelines.md)
 - Editor autocomplete for AgentTrust files: [`docs/guides/ide-autocomplete.md`](docs/guides/ide-autocomplete.md)
@@ -193,6 +194,35 @@ uv run agenttrust gate status production --project examples/quickstart
 - `--summary` writes the Markdown summary a CI job posts, and `--junit` a JUnit file.
   [`docs/guides/ci-gate.md`](docs/guides/ci-gate.md) has the GitHub Actions workflow.
 
+## Test a LangGraph agent
+
+[`examples/langgraph-support/`](examples/langgraph-support/) is the quickstart's agent
+built with LangGraph and `gpt-5-mini-2025-08-07`, with its model calls recorded in
+`cassettes/`. Install the adapter with `agenttrust[langgraph]`, wrap the model and the
+tools, and point the manifest at the graph:
+
+```python
+from agenttrust.adapters.langgraph import chat_model, route_tools
+
+tools = route_tools([lookup_order, issue_refund])   # through AgentTrust's tool router
+llm = chat_model(ChatOpenAI(model="gpt-5-mini-2025-08-07")).bind_tools(tools)
+```
+
+```yaml
+agent:
+  adapter: langgraph
+  entrypoint: support_agent.graph:build_graph   # a compiled graph, or a function returning one
+```
+
+Inside a trial the model is AgentTrust's gateway and the tools are the case's mocks;
+outside, the same graph uses `ChatOpenAI` and the real tools. The runner opens an
+`agent.step` span for each node. The example replays without a key:
+
+```bash
+uv run agenttrust run --project examples/langgraph-support --campaign security-baseline
+uv run agenttrust gate check production --project examples/langgraph-support
+```
+
 ## Test the policies
 
 Each policy can carry examples: an input and whether it should be a violation.
@@ -302,7 +332,7 @@ packages/cli    agenttrust-cli   — the `agenttrust` command
 packages/sandbox agenttrust-sandbox — sandbox backends that run the agent per trial
 packages/sdk    agenttrust       — the SDK: agent contract and trial context
 schemas/        JSON Schemas generated from the models (do not edit by hand)
-examples/       example projects (examples/quickstart, examples/zoo)
+examples/       example projects (quickstart, langgraph-support, zoo)
 docs/adr/       architecture decision records
 docs/           UI guidelines and design system
 ```
