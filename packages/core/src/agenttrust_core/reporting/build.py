@@ -14,8 +14,10 @@ from agenttrust_core.models.domain import (
     CaseStats,
     ExpectationFailure,
     FindingEntry,
+    Run,
     RunManifest,
     RunReport,
+    RunStop,
     SuiteResult,
     TrialCounts,
     TrialRecord,
@@ -221,6 +223,15 @@ def _case_keys(
     )
 
 
+def _stop(run: Run) -> RunStop | None:
+    """How far a stopped run got. A run stored without a plan size reports no skipped trials."""
+    if run.stop_reason is None:
+        return None
+    ran = run.counts.total
+    planned = ran if run.planned_trials is None else run.planned_trials
+    return RunStop(reason=run.stop_reason, planned=planned, ran=ran)
+
+
 def build_report(
     store: ResultStore,
     run_id: str,
@@ -296,6 +307,7 @@ def build_report(
             "counted in the success rate"
         )
     return RunReport(
+        stop=_stop(manifest.run),
         generated_at=now or datetime.now(UTC),
         run=manifest.run,
         agent=manifest.agent_version,

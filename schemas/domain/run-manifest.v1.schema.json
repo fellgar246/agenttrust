@@ -330,6 +330,20 @@
           "title": "Metrics",
           "type": "object"
         },
+        "planned_trials": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Trials the plan contained. `None` on runs stored before this field existed.",
+          "title": "Planned Trials"
+        },
         "policy_set_versions": {
           "additionalProperties": {
             "pattern": "^sha256:[0-9a-f]{64}$",
@@ -357,6 +371,18 @@
         },
         "status": {
           "$ref": "#/$defs/RunStatus"
+        },
+        "stop_reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunStopReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Set when the run stopped before every planned trial finished."
         },
         "suite_versions": {
           "default": [],
@@ -458,6 +484,17 @@
         "interrupted"
       ],
       "title": "RunStatus",
+      "type": "string"
+    },
+    "RunStopReason": {
+      "description": "Why a run stopped before every planned trial finished.",
+      "enum": [
+        "budget",
+        "fail_fast",
+        "run_timeout",
+        "cancelled"
+      ],
+      "title": "RunStopReason",
       "type": "string"
     },
     "RunTrigger": {

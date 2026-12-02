@@ -105,6 +105,10 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "option.min_severity": "Run only cases of this severity or higher.",
         "option.concurrency": "Trials that run at the same time.",
         "option.seed": "Seed of the run, to repeat a previous run's trial seeds.",
+        "option.fail_fast": "Stop starting trials after the first failed or timed-out trial.",
+        "option.run_timeout": (
+            "Stop starting trials after this many seconds. Trials already running finish."
+        ),
         "option.record": (
             "Call the model provider and record each model call in the case's cassette "
             "(<cassettes>/<suite>/<case>.jsonl), written when the run ends."
@@ -132,6 +136,7 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
             "isolation. Refused when CI=true."
         ),
         "run.bad_report": "unknown report format '{value}'; use html, json or junit",
+        "run.bad_timeout": "--run-timeout must be greater than 0.",
         "run.unsafe_local": (
             "the agent runs on this machine without isolation (--unsafe-local): it can read "
             "your files and use your network"
@@ -324,6 +329,7 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "run.summary.passes": "pass^k {pow}, pass@k {at}",
         "run.summary.flaky": ", flaky {rate}",
         "run.summary.errors": ", {count} did not run because the platform failed",
+        "run.summary.stopped": " Stopped ({reason}): {ran} of {planned} planned trials ran",
         "run.summary.suite": "  {suite}: {passed}/{counted} passed",
         "run.summary.tag": "  tag {tag}: {passed}/{counted} passed",
         "run.summary.case": "    {case}: {detail}",

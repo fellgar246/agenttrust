@@ -49,6 +49,15 @@ def _headline(report: RunReport) -> Text:
     line.append(_append_interval("", report.run.metrics.get("task_success_rate")))
     if counts.error:
         line.append(text("run.summary.errors", count=counts.error))
+    if report.stop is not None:
+        line.append(
+            text(
+                "run.summary.stopped",
+                reason=report.stop.reason.value,
+                ran=report.stop.ran,
+                planned=report.stop.planned,
+            )
+        )
     return line
 
 

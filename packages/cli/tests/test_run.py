@@ -78,7 +78,7 @@ def test_every_trial_passed_exits_0_with_reports_and_summary(project: Path) -> N
         "report.html",
         "report.json",
     ]
-    assert result.stdout.startswith("Run completed: 12 of 12 trials passed\n")
+    assert result.stdout.startswith("Run completed: 12 of 12 trials passed")
     assert "  functional: 12/12 passed" in result.stdout
     html = run / "reports" / "report.html"
     assert f"Report: {html.resolve()}\n" in result.stdout
@@ -369,6 +369,40 @@ def test_unsafe_local_is_refused_in_ci(tmp_path: Path, variable: str) -> None:
     assert run_dirs(project) == []
 
 
+# ---------------------------------------------------------------- stopping
+
+
+def test_fail_fast_stops_after_the_first_failure(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _with_agent(monkeypatch, dataclasses.replace(GOOD, outcome=AgentOutcome.AGENT_ERROR))
+    result = invoke("run", "--project", str(project), "--fail-fast", "--concurrency", "1")
+    assert result.exit_code == 1, result.output
+    stored = manifest(only_run(project))["run"]
+    assert stored["status"] == "completed"
+    assert stored["stop_reason"] == "fail_fast"
+    assert stored["planned_trials"] == QUICKSTART_TRIALS
+    assert stored["counts"]["total"] == 1
+    assert "Stopped (fail_fast): 1 of 12 planned trials ran" in result.stdout
+
+
+def test_run_timeout_stops_starting_trials(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _with_agent(monkeypatch, dataclasses.replace(GOOD, delay_s=0.4))
+    result = invoke("run", "--project", str(project), "--run-timeout", "0.1", "--concurrency", "1")
+    assert result.exit_code == 1, result.output
+    stored = manifest(only_run(project))["run"]
+    assert stored["status"] == "completed"
+    assert stored["stop_reason"] == "run_timeout"
+    assert stored["counts"]["total"] < QUICKSTART_TRIALS
+    assert "Stopped (run_timeout):" in result.stdout
+
+
+def test_run_timeout_must_be_positive(project: Path) -> None:
+    result = invoke("run", "--project", str(project), "--run-timeout", "0")
+    assert result.exit_code == 2
+    assert "greater than 0" in result.stderr
+
+
 # ---------------------------------------------------------------- signals
 
 
@@ -399,8 +433,10 @@ def test_a_signal_cancels_the_run_and_still_writes_reports(
     run = only_run(project)
     stored = manifest(run)["run"]
     assert stored["status"] == "cancelled"
+    assert stored["stop_reason"] == "cancelled"
     assert stored["counts"]["total"] == 1
     assert result.stdout.startswith("Run cancelled: 1 of 1 trials passed")
+    assert f"Stopped (cancelled): 1 of {QUICKSTART_TRIALS} planned trials ran" in result.stdout
     assert (run / "reports" / "report.html").is_file()
     assert (run / RUN_LOG).is_file()
     assert {s: signal.getsignal(s) for s in handlers} == handlers  # restored
@@ -417,6 +453,7 @@ def test_a_second_ctrl_c_stops_the_running_trials(
     assert result.exit_code == 130
     run = only_run(project)
     assert manifest(run)["run"]["status"] == "cancelled"
+    assert manifest(run)["run"]["stop_reason"] == "cancelled"
     assert (run / "reports" / "report.json").is_file()
 
 

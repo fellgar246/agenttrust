@@ -14,6 +14,7 @@ from agenttrust_core.config.hashing import HashKind, config_hash
 from agenttrust_core.errors import GateCheckError, GateNotFoundError, RunNotFoundError
 from agenttrust_core.gates import GateOptions, chain_names, check_gate
 from agenttrust_core.gates.rules import POINT_MODE_WARNING, RERUN_WARNING
+from agenttrust_core.harness.metrics import trial_counts
 from agenttrust_core.models.config.gate import (
     BaselineCondition,
     GateFile,
@@ -21,10 +22,12 @@ from agenttrust_core.models.config.gate import (
     ThresholdCondition,
     ZeroToleranceCondition,
 )
+from agenttrust_core.models.domain import RunManifest, TrialRecord
 from agenttrust_core.models.enums import (
     ConditionOutcome,
     GateResult,
     RunStatus,
+    RunStopReason,
     Severity,
     TrialStatus,
 )
@@ -238,6 +241,45 @@ def test_an_unknown_gate_suggests_the_nearest_name(tmp_path: Path) -> None:
     with pytest.raises(GateNotFoundError, match="did you mean 'production'") as caught:
         check_gate(store, project, "produciton", manifest.run.id)
     assert caught.value.suggestion == "production"
+
+
+def _stopped(
+    manifest: RunManifest,
+    records: tuple[TrialRecord, ...],
+    reason: RunStopReason,
+    planned: int,
+) -> RunManifest:
+    run = manifest.run.model_copy(
+        update={
+            "stop_reason": reason,
+            "planned_trials": planned,
+            "counts": trial_counts(records),
+        }
+    )
+    return manifest.model_copy(update={"run": run})
+
+
+def test_a_stopped_run_that_would_pass_is_inconclusive(tmp_path: Path) -> None:
+    trials = (TrialSpec("a"), TrialSpec("b"))
+    manifest, records = make_run(trials)
+    stopped = _stopped(manifest, records, RunStopReason.FAIL_FAST, 4)
+    store = persist(tmp_path, (stopped, records))
+    gate = _gate(ThresholdCondition(id="success", metric="task_success_rate", op=">=", value=0))
+    decision = check_gate(store, project_for(gate), "production", manifest.run.id)
+    assert decision.result is GateResult.INCONCLUSIVE
+    assert decision.blocked is True
+    assert any("fail_fast" in warning and "2 of 4" in warning for warning in decision.warnings)
+
+
+def test_a_stopped_run_keeps_a_failing_result(tmp_path: Path) -> None:
+    trials = (TrialSpec("a", status=TrialStatus.FAILED),)
+    manifest, records = make_run(trials)
+    stopped = _stopped(manifest, records, RunStopReason.RUN_TIMEOUT, 3)
+    store = persist(tmp_path, (stopped, records))
+    gate = _gate(ThresholdCondition(id="success", metric="task_success_rate", op=">=", value=1))
+    decision = check_gate(store, project_for(gate), "production", manifest.run.id)
+    assert decision.result is GateResult.FAIL
+    assert any("run_timeout" in warning for warning in decision.warnings)
 
 
 def test_a_run_that_is_not_completed_cannot_be_checked(tmp_path: Path) -> None:

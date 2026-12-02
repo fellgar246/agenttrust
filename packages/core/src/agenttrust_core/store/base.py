@@ -18,7 +18,7 @@ from agenttrust_core.models.domain import (
     TrialCounts,
     TrialRecord,
 )
-from agenttrust_core.models.enums import RunStatus, RunTrigger
+from agenttrust_core.models.enums import RunStatus, RunStopReason, RunTrigger
 
 __all__ = ["CORRUPT", "ResultStore", "RunFilter", "RunSummary", "RunUpdate"]
 
@@ -35,6 +35,7 @@ class RunUpdate(ATModel):
     metrics: Mapping[str, MetricValue] | None = None
     cost: CostSummary | None = None
     counts: TrialCounts | None = None
+    stop_reason: RunStopReason | None = None
 
 
 class RunFilter(ATModel):

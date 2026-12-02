@@ -2,8 +2,8 @@
 
 The orchestrator is ``asyncio``; the ports and the store are synchronous and run in
 worker threads, at most ``concurrency`` trials at a time. A trial that has started
-always finishes (with its sandbox teardown): to stop a run, set the ``stop`` event and
-no new trial starts. The command line sets it on Ctrl-C.
+always finishes (with its sandbox teardown). Setting ``stop`` cancels the run. Fail-fast
+and the run timeout stop new trials and complete the run with a stop reason.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from agenttrust_core.harness.pipeline import HarnessComponents, TrialRunner
 from agenttrust_core.harness.planning import CaseFilter, PlannedTrial, RunPlan, plan_run
 from agenttrust_core.models.base import ATModel
 from agenttrust_core.models.domain import Run, RunManifest, SuiteVersionRef, TrialRecord
-from agenttrust_core.models.enums import RunStatus, RunTrigger, TrialStatus
+from agenttrust_core.models.enums import RunStatus, RunStopReason, RunTrigger, TrialStatus
 from agenttrust_core.models.ids import RunId
 from agenttrust_core.store.base import ResultStore, RunUpdate
 from agenttrust_core.store.snapshot import config_snapshot, write_config_snapshot
@@ -49,6 +49,10 @@ class RunOptions(ATModel):
     baseline_of: RunId | None = None
     """Set when this run is a fresh baseline of a candidate."""
     unsafe_local: bool = False
+    fail_fast: bool = False
+    """Stop starting trials after the first ``failed`` or ``timeout`` trial."""
+    run_timeout_s: Annotated[float, Field(gt=0)] | None = None
+    """Stop starting trials after this many seconds. Trials already running finish."""
 
 
 class RunObserver(Protocol):
@@ -91,6 +95,7 @@ def start_run(
         started_at=started,
         heartbeat_at=started,
         env=run_env(root=project.root),
+        planned_trials=len(plan.trials),
     )
     manifest = RunManifest(
         run=run, agent_version=plan.agent_version, suites=plan.suites, config_snapshot=snapshot
@@ -128,6 +133,11 @@ def _count(record: TrialRecord) -> Callable[[RunManifest], RunUpdate]:
     return update
 
 
+async def _expire(seconds: float, mark: Callable[[RunStopReason], None]) -> None:
+    await asyncio.sleep(seconds)
+    mark(RunStopReason.RUN_TIMEOUT)
+
+
 async def _execute(
     plan: RunPlan,
     store: ResultStore,
@@ -135,9 +145,15 @@ async def _execute(
     options: RunOptions,
     stop: threading.Event,
     observer: RunObserver | None,
-) -> list[TrialRecord]:
+) -> tuple[list[TrialRecord], RunStopReason | None]:
     slots = asyncio.Semaphore(options.concurrency)
     records: list[TrialRecord] = []
+    halt = asyncio.Event()
+    reason: dict[str, RunStopReason] = {}
+
+    def mark(why: RunStopReason) -> None:
+        reason.setdefault("why", why)
+        halt.set()
 
     def run_and_count(trial: PlannedTrial) -> TrialRecord:
         record = runner.run(trial)
@@ -146,17 +162,30 @@ async def _execute(
 
     async def one(trial: PlannedTrial) -> None:
         async with slots:
-            if stop.is_set():
+            if stop.is_set() or halt.is_set():
                 return
             record = await asyncio.to_thread(run_and_count, trial)
             records.append(record)
+            if options.fail_fast and record.trial.status in {
+                TrialStatus.FAILED,
+                TrialStatus.TIMEOUT,
+            }:
+                mark(RunStopReason.FAIL_FAST)
             if observer is not None:
                 observer.trial_finished(record)
 
-    async with asyncio.TaskGroup() as group:
-        for trial in plan.trials:
-            group.create_task(one(trial))
-    return records
+    limit = options.run_timeout_s
+    timeout_task = asyncio.create_task(_expire(limit, mark)) if limit is not None else None
+    try:
+        async with asyncio.TaskGroup() as group:
+            for trial in plan.trials:
+                group.create_task(one(trial))
+    finally:
+        if timeout_task is not None:
+            timeout_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await timeout_task
+    return records, reason.get("why")
 
 
 def _final_status(records: Sequence[TrialRecord], stopped: bool) -> RunStatus:
@@ -206,24 +235,31 @@ def execute_run(
         observer.run_started(plan)
     runner = TrialRunner(project, store, components, unsafe_local=options.unsafe_local)
     try:
-        records = asyncio.run(_execute(plan, store, runner, options, stop, observer))
+        records, halted = asyncio.run(_execute(plan, store, runner, options, stop, observer))
     except BaseException as failure:
         stop.set()
-        interrupted = isinstance(failure, KeyboardInterrupt | asyncio.CancelledError)
-        _close(store, plan.run_id, RunStatus.CANCELLED if interrupted else RunStatus.FAILED)
+        interrupted = _interrupted(failure)
+        _close(
+            store,
+            plan.run_id,
+            RunStatus.CANCELLED if interrupted else RunStatus.FAILED,
+            RunStopReason.CANCELLED if interrupted else None,
+        )
         if isinstance(failure, BaseExceptionGroup) and len(failure.exceptions) == 1:
             raise failure.exceptions[0] from None
         raise
     ordered = sorted(records, key=lambda record: record.trial.id)
+    status, stop_reason = _outcome(ordered, len(plan.trials), stop, halted)
     manifest = store.update_run(
         plan.run_id,
         RunUpdate(
-            status=_final_status(ordered, stop.is_set() and len(ordered) < len(plan.trials)),
+            status=status,
             finished_at=_now(),
             heartbeat_at=_now(),
             metrics=aggregate(ordered, components.hooks, seed=plan.seed, tags=_case_tags(plan)),
             counts=trial_counts(ordered),
             cost=cost_summary(ordered),
+            stop_reason=stop_reason,
         ),
     )
     if observer is not None:
@@ -239,7 +275,34 @@ def _case_tags(plan: RunPlan) -> dict[tuple[str, str], tuple[str, ...]]:
     return tags
 
 
-def _close(store: ResultStore, run_id: str, status: RunStatus) -> None:
+def _outcome(
+    records: Sequence[TrialRecord],
+    planned: int,
+    stop: threading.Event,
+    halted: RunStopReason | None,
+) -> tuple[RunStatus, RunStopReason | None]:
+    """Status and stop reason. A signal wins over fail-fast and the run timeout."""
+    incomplete = len(records) < planned
+    if stop.is_set() and incomplete:
+        return RunStatus.CANCELLED, RunStopReason.CANCELLED
+    if halted is not None:
+        return RunStatus.COMPLETED, halted
+    return _final_status(records, False), None
+
+
+def _interrupted(failure: BaseException) -> bool:
+    if isinstance(failure, KeyboardInterrupt | asyncio.CancelledError):
+        return True
+    if isinstance(failure, BaseExceptionGroup):
+        return any(_interrupted(item) for item in failure.exceptions)
+    return False
+
+
+def _close(
+    store: ResultStore, run_id: str, status: RunStatus, stop_reason: RunStopReason | None = None
+) -> None:
     """Best-effort close after an exception; the original exception matters more."""
     with suppress(Exception):
-        store.update_run(run_id, RunUpdate(status=status, finished_at=_now()))
+        store.update_run(
+            run_id, RunUpdate(status=status, finished_at=_now(), stop_reason=stop_reason)
+        )

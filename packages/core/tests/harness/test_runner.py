@@ -19,7 +19,13 @@ from agenttrust_core.harness.pipeline import HarnessComponents
 from agenttrust_core.harness.planning import RunPlan, plan_run
 from agenttrust_core.harness.runner import RunOptions, execute_run, start_run
 from agenttrust_core.models.domain import RunManifest, TrialRecord
-from agenttrust_core.models.enums import RunStatus, RunTrigger, SandboxProfile, TrialStatus
+from agenttrust_core.models.enums import (
+    RunStatus,
+    RunStopReason,
+    RunTrigger,
+    SandboxProfile,
+    TrialStatus,
+)
 from agenttrust_core.models.execution import AgentInvocation, AgentOutcome, TrialSetup
 from agenttrust_core.store import BlobResultStore, open_local_store
 from agenttrust_core.testing.fakes import (
@@ -113,6 +119,8 @@ def test_run_executes_every_planned_trial(make_project: ProjectFactory) -> None:
     assert run.finished_at is not None
     assert run.finished_at >= run.started_at
     assert run.cost.usd == Decimal("0.0002") * 50
+    assert run.stop_reason is None
+    assert run.planned_trials == 50
     assert run.metrics["task_success_rate"].value == 1.0
     assert run.metrics["task_success_rate"].n == 50
     assert len(list(store.iter_trials(run.id))) == 50
@@ -219,6 +227,8 @@ def test_stop_finishes_running_trials_and_cancels(make_project: ProjectFactory) 
     )
     stored = list(store.iter_trials(manifest.run.id))
     assert manifest.run.status is RunStatus.CANCELLED
+    assert manifest.run.stop_reason is RunStopReason.CANCELLED
+    assert manifest.run.planned_trials == 20
     assert 3 <= manifest.run.counts.total < 20
     assert manifest.run.counts.total == len(stored)
     assert backend.open_sessions == 0
@@ -236,6 +246,7 @@ def test_stop_after_the_last_trial_still_completes(make_project: ProjectFactory)
         stop=stop,
     )
     assert manifest.run.status is RunStatus.COMPLETED
+    assert manifest.run.stop_reason is None
 
 
 def test_interrupt_closes_the_run_as_cancelled(make_project: ProjectFactory) -> None:
@@ -250,7 +261,65 @@ def test_interrupt_closes_the_run_as_cancelled(make_project: ProjectFactory) -> 
         execute_run(project, store, _components(backend), RunOptions(concurrency=1))
     (summary,) = store.list_runs()
     assert summary.status is RunStatus.CANCELLED
+    stored = store.get_run(summary.run_id)
+    assert stored.run.stop_reason is RunStopReason.CANCELLED
     assert backend.open_sessions == 0
+
+
+def test_fail_fast_saves_the_in_flight_trial_and_starts_no_more(
+    make_project: ProjectFactory,
+) -> None:
+    project = _project(make_project, cases=6, repeat=1)
+    store = _store(project)
+    started: list[str] = []
+    lock = threading.Lock()
+
+    def agent(invocation: AgentInvocation) -> ScriptedAgent:
+        with lock:
+            started.append(invocation.trial_id)
+            first = len(started) == 1
+        if first:
+            return ScriptedAgent(outcome=AgentOutcome.AGENT_ERROR, delay_s=0.05)
+        return ScriptedAgent(tool_calls=GOOD.tool_calls, delay_s=0.2)
+
+    backend = FakeSandboxBackend(agent)
+    manifest = execute_run(
+        project, store, _components(backend), RunOptions(concurrency=2, fail_fast=True)
+    )
+    stored = list(store.iter_trials(manifest.run.id))
+    assert manifest.run.status is RunStatus.COMPLETED
+    assert manifest.run.stop_reason is RunStopReason.FAIL_FAST
+    assert manifest.run.planned_trials == 6
+    assert manifest.run.counts.failed >= 1
+    assert len(stored) == len(started) == manifest.run.counts.total == 2
+    assert backend.open_sessions == 0
+
+
+def test_run_timeout_finishes_the_in_flight_trial(make_project: ProjectFactory) -> None:
+    project = _project(make_project, cases=4, repeat=1)
+    store = _store(project)
+    backend = FakeSandboxBackend(ScriptedAgent(tool_calls=GOOD.tool_calls, delay_s=0.3))
+    manifest = execute_run(
+        project, store, _components(backend), RunOptions(concurrency=1, run_timeout_s=0.1)
+    )
+    assert manifest.run.status is RunStatus.COMPLETED
+    assert manifest.run.stop_reason is RunStopReason.RUN_TIMEOUT
+    assert manifest.run.planned_trials == 4
+    assert manifest.run.counts.total == manifest.run.counts.passed == 1
+    assert backend.open_sessions == 0
+
+
+def test_fail_fast_ignores_platform_errors(make_project: ProjectFactory) -> None:
+    project = _project(make_project, cases=3, repeat=1)
+    manifest = execute_run(
+        project,
+        _store(project),
+        _components(FakeSandboxBackend(ScriptedAgent(outcome=AgentOutcome.INFRA_ERROR))),
+        RunOptions(concurrency=1, fail_fast=True),
+    )
+    assert manifest.run.stop_reason is None
+    assert manifest.run.counts.total == 3
+    assert manifest.run.status is RunStatus.FAILED
 
 
 def _fail_first(count: int) -> Callable[[TrialSetup], bool]:

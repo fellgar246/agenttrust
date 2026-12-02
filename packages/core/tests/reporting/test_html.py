@@ -174,11 +174,13 @@ def test_failed_trials_are_open(report: RunReport, page: str) -> None:
 
 
 def test_verdict_metrics_and_findings(report: RunReport, page: str) -> None:
+    assert report.stop is None
     assert "Run completed" in page
     assert (
         "4 of 7 trials passed in 2 suite(s). 1 trial(s) did not run because the platform failed."
         in page
     )
+    assert "Stopped (" not in page
     assert "Task success" in page
     assert "57.1%" in page  # 4 of 7 counted trials
     assert "pass^k" in page

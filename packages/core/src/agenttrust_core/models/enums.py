@@ -17,6 +17,7 @@ __all__ = [
     "PolicyScope",
     "RiskLevel",
     "RunStatus",
+    "RunStopReason",
     "RunTrigger",
     "SandboxProfile",
     "Severity",
@@ -97,6 +98,15 @@ class RunStatus(StrEnum):
     CANCELLED = "cancelled"
     INTERRUPTED = "interrupted"
     """Derived when reading a run whose heartbeat went stale; never written to storage."""
+
+
+class RunStopReason(StrEnum):
+    """Why a run stopped before every planned trial finished."""
+
+    BUDGET = "budget"
+    FAIL_FAST = "fail_fast"
+    RUN_TIMEOUT = "run_timeout"
+    CANCELLED = "cancelled"
 
 
 class RunTrigger(StrEnum):

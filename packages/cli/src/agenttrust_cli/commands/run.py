@@ -162,6 +162,8 @@ def _exit_code(manifest: RunManifest | None, signals: SignalStop) -> int:
     if signals.exit_code is not None or manifest is None:
         return signals.exit_code or EXIT_ERRORS
     run = manifest.run
+    if run.stop_reason is not None:
+        return EXIT_ERRORS
     passed = run.status is RunStatus.COMPLETED and run.counts.passed == run.counts.total
     return EXIT_OK if passed else EXIT_ERRORS
 
@@ -246,6 +248,11 @@ def run(
     seed: Annotated[
         int | None, typer.Option("--seed", help=text("option.seed"), show_default=False)
     ] = None,
+    fail_fast: Annotated[bool, typer.Option("--fail-fast", help=text("option.fail_fast"))] = False,
+    run_timeout: Annotated[
+        float | None,
+        typer.Option("--run-timeout", help=text("option.run_timeout"), show_default=False),
+    ] = None,
     campaign: Annotated[
         list[str] | None,
         typer.Option("--campaign", help=text("option.campaign"), show_default=False),
@@ -276,6 +283,8 @@ def run(
         min_severity=min_severity,
         concurrency=concurrency,
         seed=seed,
+        fail_fast=fail_fast,
+        run_timeout=run_timeout,
         report=report,
         unsafe_local=unsafe_local,
         strict_env=strict_env,
@@ -388,11 +397,15 @@ def execute(
     include_suites: bool = True,
     record: bool = False,
     model_mode: ModelMode | None = None,
+    fail_fast: bool = False,
+    run_timeout: float | None = None,
 ) -> None:
     """Shared body of ``agenttrust run`` and ``agenttrust attack run``."""
     formats = parse_formats(report)
     mode = resolve_mode(strict_env=strict_env, lenient_env=lenient_env)
     errors = make_console(no_color=no_color, stderr=True)
+    if run_timeout is not None and run_timeout <= 0:
+        raise fail(errors, text("run.bad_timeout"))
     root, result = open_project(project, mode, errors)
     issues = ValidateReport.from_issues(result.issues, files=len(result.files))
     if result.project is None:
@@ -419,6 +432,8 @@ def execute(
         concurrency=concurrency,
         trigger=RunTrigger.CI if ci else RunTrigger.LOCAL,
         unsafe_local=unsafe_local,
+        fail_fast=fail_fast,
+        run_timeout_s=run_timeout,
     )
 
     gateway = model_gateway(loaded, models, seed, key)

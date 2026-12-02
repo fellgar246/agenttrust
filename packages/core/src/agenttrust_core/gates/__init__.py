@@ -44,7 +44,7 @@ from agenttrust_core.models.domain import (
     RunManifest,
     TrialRecord,
 )
-from agenttrust_core.models.enums import ConditionOutcome, RunStatus, Severity
+from agenttrust_core.models.enums import ConditionOutcome, GateResult, RunStatus, Severity
 from agenttrust_core.models.ids import new_id
 from agenttrust_core.store.base import ResultStore
 
@@ -193,6 +193,15 @@ def check_gate(
     blocked_requirements = _requirement_conditions(required)
     results = results + blocked_requirements
     result = aggregate_result(results, warnings)
+    if manifest.run.stop_reason is not None:
+        ran = manifest.run.counts.total
+        planned = ran if manifest.run.planned_trials is None else manifest.run.planned_trials
+        warnings.append(
+            f"the run stopped ({manifest.run.stop_reason.value}) "
+            f"after {ran} of {planned} planned trials"
+        )
+        if result is GateResult.PASS:
+            result = GateResult.INCONCLUSIVE
     baseline_id = None if view is None else view.baseline.run.id
     experiment_id = None if view is None else view.experiment.id
     blocks = is_blocked(result, gate) or any(item.blocked for item in required)

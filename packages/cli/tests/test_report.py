@@ -63,7 +63,7 @@ def _json(data: str) -> dict[str, Any]:
 def test_latest_text_report_is_the_run_summary(project: Path, run: Path) -> None:
     result = _report(project)
     assert result.exit_code == 0, result.output
-    assert result.stdout.startswith("Run completed: 12 of 12 trials passed\n")
+    assert result.stdout.startswith("Run completed: 12 of 12 trials passed")
     assert f"Report: {(run / 'reports' / 'report.html').resolve()}\n" in result.stdout
 
 

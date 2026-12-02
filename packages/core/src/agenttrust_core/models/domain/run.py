@@ -19,6 +19,7 @@ from agenttrust_core.models.domain._common import NonEmptyStr, NonNegativeInt, c
 from agenttrust_core.models.domain.agent import AgentVersionId, SuiteVersionRef
 from agenttrust_core.models.enums import (
     RunStatus,
+    RunStopReason,
     RunTrigger,
     SandboxProfile,
 )
@@ -85,6 +86,10 @@ class Run(ATModel):
     started_at: UtcDatetime
     finished_at: UtcDatetime | None = None
     heartbeat_at: UtcDatetime | None = None
+    stop_reason: RunStopReason | None = None
+    """Set when the run stopped before every planned trial finished."""
+    planned_trials: NonNegativeInt | None = None
+    """Trials the plan contained. ``None`` on runs stored before this field existed."""
     env: RunEnv
     metrics: Mapping[str, MetricValue] = Field(default_factory=dict)
     cost: CostSummary = Field(default_factory=CostSummary)

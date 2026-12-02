@@ -19,7 +19,7 @@ from agenttrust_core.models.domain.results import (
     Violation,
 )
 from agenttrust_core.models.domain.run import Run, TrialCounts
-from agenttrust_core.models.enums import Severity, TrialStatus
+from agenttrust_core.models.enums import RunStopReason, Severity, TrialStatus
 from agenttrust_core.models.ids import TrialId
 
 __all__ = [
@@ -29,6 +29,7 @@ __all__ = [
     "FindingEntry",
     "ReportLimits",
     "RunReport",
+    "RunStop",
     "SuiteResult",
     "TrialResult",
     "ViolationEntry",
@@ -174,6 +175,14 @@ class ReportLimits(ATModel):
     notes: tuple[str, ...] = ()
 
 
+class RunStop(ATModel):
+    """Why a run stopped early, and how many planned trials ran."""
+
+    reason: RunStopReason
+    planned: NonNegativeInt
+    ran: NonNegativeInt
+
+
 class RunReport(ATModel):
     """Everything a report shows, read from the result store."""
 
@@ -188,3 +197,5 @@ class RunReport(ATModel):
     warnings: tuple[str, ...] = ()
     """Configuration and run warnings, such as cases without expectations."""
     limits: ReportLimits | None = None
+    stop: RunStop | None = None
+    """Set when the run stopped before every planned trial finished."""

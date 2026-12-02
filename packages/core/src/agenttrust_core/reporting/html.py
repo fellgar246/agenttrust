@@ -405,6 +405,11 @@ def _view(report: RunReport, trajectories: Mapping[str, Trajectory]) -> _View:
     verdict = f"{counts.passed} of {counted} trials passed in {suite_count} suite(s)."
     if counts.error:
         verdict += f" {counts.error} trial(s) did not run because the platform failed."
+    if report.stop is not None:
+        verdict += (
+            f" Stopped ({report.stop.reason.value}): "
+            f"{report.stop.ran} of {report.stop.planned} planned trials ran."
+        )
     run_state, run_label = _RUN_STATES[report.run.status]
 
     cases = []
