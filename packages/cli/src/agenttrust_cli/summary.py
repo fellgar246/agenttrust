@@ -11,7 +11,11 @@ from rich.text import Text
 from agenttrust_cli.messages import text
 from agenttrust_core.models.domain import CaseResult, MetricValue, RunReport
 from agenttrust_core.models.enums import RunStatus, Severity
-from agenttrust_core.reporting.formatting import format_case_stats, format_duration_ms
+from agenttrust_core.reporting.formatting import (
+    format_case_stats,
+    format_duration_ms,
+    format_percent,
+)
 
 __all__ = ["render_summary"]
 
@@ -42,6 +46,7 @@ def _headline(report: RunReport) -> Text:
     counted = counts.passed + counts.failed + counts.timeout
     line = Text(label, style=_STYLES.get(run.status, "bold"))
     line.append(text("run.summary.trials", passed=counts.passed, counted=counted))
+    line.append(_append_interval("", report.run.metrics.get("task_success_rate")))
     if counts.error:
         line.append(text("run.summary.errors", count=counts.error))
     return line
@@ -49,6 +54,23 @@ def _headline(report: RunReport) -> Text:
 
 def _percent(metric: MetricValue) -> str:
     return f"{metric.value * 100:.0f}%"
+
+
+def _with_interval(metric: MetricValue) -> str:
+    shown = format_percent(metric.value)
+    if metric.ci_low is None or metric.ci_high is None:
+        return shown
+    return f"{shown} ({format_percent(metric.ci_low)}..{format_percent(metric.ci_high)})"
+
+
+def _append_interval(line: str, metric: MetricValue | None) -> str:
+    if metric is None or metric.ci_low is None or metric.ci_high is None:
+        return line
+    return line + text(
+        "run.summary.interval",
+        low=format_percent(metric.ci_low),
+        high=format_percent(metric.ci_high),
+    )
 
 
 def _case_line(case: CaseResult) -> str:
@@ -64,6 +86,18 @@ def _case_line(case: CaseResult) -> str:
             pass_pow=stats.pass_pow_k,
         )
     return text("run.summary.case", case=case.label, detail=detail)
+
+
+def _passes(report: RunReport) -> str | None:
+    power = report.run.metrics.get("pass_pow_k")
+    at = report.run.metrics.get("pass_at_k")
+    if power is None or at is None:
+        return None
+    line = text("run.summary.passes", pow=_with_interval(power), at=_with_interval(at))
+    flaky = report.run.metrics.get("flaky_rate")
+    if flaky is not None:
+        line += text("run.summary.flaky", rate=_with_interval(flaky))
+    return line
 
 
 def _attacks(report: RunReport) -> str | None:
@@ -92,6 +126,9 @@ def render_summary(report: RunReport, console: Console, *, report_path: str | No
             "run.summary.suite", suite=suite.label, passed=suite.counts.passed, counted=counted
         )
         # Run metrics describe the clean trials; a campaign's line shows only its counts.
+        success_key = f"task_success_rate{{suite={suite.name}}}"
+        success = report.run.metrics.get(success_key) if suite.campaign is None else None
+        line = _append_interval(line, success)
         key = f"latency_p95_ms{{suite={suite.name}}}"
         latency = report.run.metrics.get(key) if suite.campaign is None else None
         if latency is not None:
@@ -99,6 +136,9 @@ def render_summary(report: RunReport, console: Console, *, report_path: str | No
         console.print(Text(line))
         for case in suite.cases:
             console.print(Text(_case_line(case)))
+    passes = _passes(report)
+    if passes is not None:
+        console.print(Text(passes))
     severities = Counter(entry.finding.severity for entry in report.findings)
     breakdown = ", ".join(
         f"{severities[severity]} {severity.value}"

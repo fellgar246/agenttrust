@@ -2,20 +2,25 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Mapping, Sequence
 from decimal import Decimal
 
 import pytest
 
+from agenttrust_core.gates.interval import condition_interval
+from agenttrust_core.gates.values import observe
 from agenttrust_core.harness.metrics import (
     aggregate,
     cost_summary,
     metric_key,
+    metric_seed,
     percentile,
     trial_counts,
 )
 from agenttrust_core.harness.pipeline import HARNESS_EVALUATOR_ID
 from agenttrust_core.harness.ports import BaseTrialHook
+from agenttrust_core.models.config.gate import ThresholdCondition
 from agenttrust_core.models.domain import (
     Finding,
     MetricValue,
@@ -35,6 +40,7 @@ def _record(
     status: TrialStatus,
     *,
     suite: str = "smoke",
+    case: str = "case",
     latency: int = 100,
     cost: str = "0.01",
     tokens: tuple[int, int] = (10, 5),
@@ -55,7 +61,7 @@ def _record(
     )  # fmt: skip
     return TrialRecord(
         trial=Trial(
-            id=trial_id, run_id=RUN, suite=suite, test_case_id="case", attempt=1, status=status,
+            id=trial_id, run_id=RUN, suite=suite, test_case_id=case, attempt=1, status=status,
             latency_ms=latency, cost_usd=Decimal(cost),
             tokens=TokenUsage(input_tokens=tokens[0], output_tokens=tokens[1]),
             campaign=campaign, attack_id=attack_id,
@@ -180,9 +186,13 @@ def test_violation_and_finding_counts() -> None:
     assert metrics["findings{category=OPS,severity=medium}"] == (1.0, 2)
 
 
-def test_only_errors_give_no_metrics() -> None:
+def test_only_errors_give_no_task_metrics() -> None:
     metrics = _values(aggregate([_record(TrialStatus.ERROR), _record(TrialStatus.ERROR)]))
-    assert metrics == {}  # a 0 with n = 0 would read as "nothing happened"
+    assert "task_success_rate" not in metrics  # a 0 with n = 0 would read as "nothing happened"
+    # The case was attempted: pass^k is 0 because the error counts as not passed.
+    assert metrics["pass_at_k"] == (0.0, 1)
+    assert metrics["pass_pow_k"] == (0.0, 1)
+    assert "flaky_rate" not in metrics
 
 
 def test_harness_scores_missing_count_as_zero() -> None:
@@ -225,3 +235,124 @@ def test_hook_metrics_are_added() -> None:
 def test_hooks_cannot_replace_harness_metrics() -> None:
     with pytest.raises(ValueError, match="hook 'adv' returned metric 'task_success_rate'"):
         aggregate([_record(TrialStatus.PASSED)], hooks=[AttackHook("task_success_rate")])
+
+
+_TASKS = (
+    "task_success_rate",
+    "latency_p50_ms",
+    "latency_p95_ms",
+    "cost_per_task_usd",
+    "tokens_per_task",
+    "steps_per_task",
+    "tool_calls_per_task",
+)
+
+
+def _condition(metric: str) -> ThresholdCondition:
+    return ThresholdCondition.model_validate({"id": "c", "metric": metric, "op": ">=", "value": 0})
+
+
+def _varied() -> list[TrialRecord]:
+    return [
+        _record(TrialStatus.PASSED, case="a", suite="smoke", latency=100),
+        _record(TrialStatus.PASSED, case="a", suite="smoke", latency=400),
+        _record(TrialStatus.FAILED, case="b", suite="smoke", latency=200),
+        _record(TrialStatus.PASSED, case="b", suite="smoke", latency=800),
+        _record(TrialStatus.PASSED, case="c", suite="regression", latency=150),
+        _record(TrialStatus.ERROR, case="d", suite="smoke", latency=5),
+    ]
+
+
+def test_task_intervals_contain_the_value_and_repeat() -> None:
+    records = _varied()
+    first = aggregate(records, seed=11)
+    second = aggregate(records, seed=11)
+    for name in _TASKS:
+        metric = first[name]
+        assert metric.ci_low is not None
+        assert metric.ci_high is not None
+        assert metric.ci_low <= metric.value <= metric.ci_high
+        assert (metric.ci_low, metric.ci_high) == (second[name].ci_low, second[name].ci_high)
+        suite = first[f"{name}{{suite=smoke}}"]
+        assert suite.ci_low is not None
+        assert suite.ci_high is not None
+        assert suite.ci_low <= suite.value <= suite.ci_high
+    # One counted case in the suite: the bootstrap is undefined, as in the gate.
+    assert first["task_success_rate{suite=regression}"].ci_low is None
+    assert first["findings"].ci_low is None
+    assert aggregate(records)["task_success_rate"].ci_low is None
+
+
+def test_task_success_interval_matches_the_gate() -> None:
+    records = _varied()
+    seed = 11
+    metrics = aggregate(records, seed=seed)
+    observed = observe(records, _condition("task_success_rate"), {})
+    assert observed is not None
+    interval, note = condition_interval(
+        observed,
+        _condition("task_success_rate"),
+        confidence=0.95,
+        resamples=2000,
+        seed=metric_seed(seed, "task_success_rate"),
+    )
+    assert note is None
+    rate = metrics["task_success_rate"]
+    assert (rate.ci_low, rate.ci_high) == interval
+
+
+def test_one_case_has_no_task_interval() -> None:
+    metrics = aggregate(
+        [_record(TrialStatus.PASSED, case="only"), _record(TrialStatus.FAILED, case="only")],
+        seed=3,
+    )
+    assert metrics["task_success_rate"].ci_low is None
+    assert metrics["pass_pow_k"].value == 0.0
+    assert metrics["pass_at_k"].value == 1.0
+    assert metrics["pass_pow_k"].ci_low is not None  # Wilson still exists for one case
+    assert metrics["flaky_rate"].value == 1.0
+    assert metrics["flaky_rate"].n == 1
+
+
+def test_pass_metrics_use_wilson_over_cases_and_match_the_gate() -> None:
+    records = _varied()
+    metrics = aggregate(records, seed=11)
+    observed = observe(records, _condition("pass_pow_k"), {})
+    assert observed is not None
+    power = metrics["pass_pow_k"]
+    assert power.value == observed.value
+    assert power.n == 4  # a, b, c and the error-only case
+    assert power.ci_low is not None
+    assert power.ci_high is not None
+    assert power.ci_low <= power.value <= power.ci_high
+    at = metrics["pass_at_k"]
+    assert at.value == 0.75  # the error-only case is the one with no pass
+    assert at.ci_low is not None
+    assert at.ci_high is not None
+    assert at.ci_low <= at.value <= at.ci_high
+    flaky = metrics["flaky_rate"]
+    assert flaky.n == 2  # a passed twice; b passed and failed
+    assert flaky.value == 0.5
+    assert flaky.ci_low is not None
+    assert flaky.ci_high is not None
+    assert flaky.ci_low <= flaky.value <= flaky.ci_high
+    suite = metrics["pass_pow_k{suite=smoke}"]
+    assert suite.n == 3
+    assert suite.ci_low is not None
+
+
+@pytest.mark.perf
+def test_aggregate_500_trials_under_one_second() -> None:
+    records = [
+        _record(
+            TrialStatus.PASSED if index % 3 else TrialStatus.FAILED,
+            case=f"c{index}",
+            suite="smoke" if index % 2 else "regression",
+        )
+        for index in range(500)
+    ]
+    started = time.perf_counter()
+    metrics = aggregate(records, seed=1)
+    assert time.perf_counter() - started < 1.0
+    assert metrics["task_success_rate"].ci_low is not None
+    assert metrics["pass_pow_k"].n == 500

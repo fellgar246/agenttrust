@@ -1,17 +1,25 @@
-"""Run metrics computed from trial records (standard names, without confidence intervals).
+"""Run metrics computed from trial records.
 
 Keys are standard metric names; a metric with dimensions gets one entry per value, keyed
 ``name{label=value,…}`` with labels in alphabetical order, and the entry without labels
-is the run total. Every value carries ``n``, the number of trials it is based on.
+is the run total. Every value carries ``n``, the number of trials (or cases) it is based on.
+
+With a run ``seed``, each task metric of the run and of each suite also carries a
+case-bootstrap interval. The seed of a metric is derived from the run seed and the
+metric key, so the same run always yields the same interval, and fewer than two cases
+leaves it empty. ``pass_at_k``, ``pass_pow_k`` and ``flaky_rate`` are proportions of
+cases and carry a Wilson interval; they do not need the seed.
 
 Trials in ``error`` (the platform failed) are left out of every per-task metric, so the
 agent is not judged on runs that did not happen; they are reported in the run counts.
-Attacked trials (``campaign`` set) are left out of the harness metrics too: those
-describe the clean suites. Hook metrics receive every trial.
+They still count as not passed for ``pass_at_k`` and ``pass_pow_k``. Attacked trials
+(``campaign`` set) are left out of the harness metrics too: those describe the clean
+suites. Hook metrics receive every trial.
 """
 
 from __future__ import annotations
 
+import hashlib
 import math
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -22,10 +30,40 @@ from agenttrust_core.harness.ports import TrialHook
 from agenttrust_core.models.domain import CostSummary, MetricValue, TrialCounts, TrialRecord
 from agenttrust_core.models.enums import TrialStatus
 from agenttrust_core.models.metrics import StandardMetric
+from agenttrust_core.stats import (
+    DEFAULT_CONFIDENCE,
+    DEFAULT_RESAMPLES,
+    CaseMean,
+    CasePercentile,
+    case_bootstrap,
+    case_data,
+    pass_at_k,
+    pass_pow_k,
+    wilson_interval,
+)
 
-__all__ = ["aggregate", "cost_summary", "metric_key", "percentile", "trial_counts"]
+__all__ = [
+    "aggregate",
+    "cost_summary",
+    "metric_key",
+    "metric_seed",
+    "percentile",
+    "trial_counts",
+]
 
 _COUNTED: Final = frozenset({TrialStatus.PASSED, TrialStatus.FAILED, TrialStatus.TIMEOUT})
+_CaseKey = tuple[str, str]
+# Task metrics whose interval resamples cases. A fraction marks a nearest-rank percentile;
+# the others are trial-weighted means. Counts stay without an interval.
+_INTERVALS: Final = (
+    (StandardMetric.TASK_SUCCESS_RATE, None),
+    (StandardMetric.LATENCY_P50_MS, 0.50),
+    (StandardMetric.LATENCY_P95_MS, 0.95),
+    (StandardMetric.COST_PER_TASK_USD, None),
+    (StandardMetric.TOKENS_PER_TASK, None),
+    (StandardMetric.STEPS_PER_TASK, None),
+    (StandardMetric.TOOL_CALLS_PER_TASK, None),
+)
 
 
 def metric_key(name: str, labels: Mapping[str, str] | None = None) -> str:
@@ -33,6 +71,19 @@ def metric_key(name: str, labels: Mapping[str, str] | None = None) -> str:
     if not labels:
         return name
     return name + "{" + ",".join(f"{key}={labels[key]}" for key in sorted(labels)) + "}"
+
+
+def metric_seed(run_seed: int, key: str) -> int:
+    """Seed of one metric's bootstrap, fixed by the run seed and the metric key.
+
+    Raises:
+        ValueError: ``run_seed`` is not a non-negative int.
+    """
+    raw: object = run_seed
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+        raise ValueError("seed must be a non-negative int")
+    material = f"agenttrust/metric_ci/v1\n{run_seed}\n{key}".encode()
+    return int.from_bytes(hashlib.sha256(material).digest()[:8], "big")
 
 
 def percentile(values: Sequence[float], fraction: float) -> float:
@@ -112,6 +163,118 @@ def _per_task(records: Sequence[TrialRecord], labels: Mapping[str, str]) -> dict
     )
 
 
+def _trial_value(name: StandardMetric) -> Callable[[TrialRecord], float]:
+    """The per-trial number behind a task metric. Latencies share one series."""
+    if name is StandardMetric.TASK_SUCCESS_RATE:
+        return lambda record: float(record.trial.status is TrialStatus.PASSED)
+    if name in {StandardMetric.LATENCY_P50_MS, StandardMetric.LATENCY_P95_MS}:
+        return lambda record: float(record.trial.latency_ms or 0)
+    if name is StandardMetric.COST_PER_TASK_USD:
+        return lambda record: float(record.trial.cost_usd)
+    if name is StandardMetric.TOKENS_PER_TASK:
+        return lambda record: float(
+            record.trial.tokens.input_tokens + record.trial.tokens.output_tokens
+        )
+    if name is StandardMetric.STEPS_PER_TASK:
+        return lambda record: _harness_score(record, "steps")
+    return lambda record: _harness_score(record, "tool_calls")
+
+
+def _attach_intervals(
+    metrics: dict[str, MetricValue],
+    records: Sequence[TrialRecord],
+    labels: Mapping[str, str],
+    seed: int,
+) -> None:
+    """Fill ``ci_low``/``ci_high`` for the task metrics of one group.
+
+    The rows are the same ones the gate resamples: counted trials, one row per case,
+    cases with no counted trial left out. The seed is ``metric_seed(seed, key)``.
+    """
+    # Imported lazily: the experiments package imports this module.
+    from agenttrust_core.experiments.metrics import case_rows
+
+    rows_of: dict[str, tuple[tuple[float, ...], ...]] = {}
+    for name, fraction in _INTERVALS:
+        key = metric_key(name, labels)
+        if key not in metrics:
+            continue
+        kind = "latency" if fraction is not None else name.value
+        if kind not in rows_of:
+            rows_of[kind] = case_rows(records, _trial_value(name))
+        rows = rows_of[kind]
+        if len(rows) < 2:
+            continue
+        statistic = CaseMean() if fraction is None else CasePercentile(fraction)
+        interval = case_bootstrap(
+            case_data(rows),
+            statistic,
+            confidence=DEFAULT_CONFIDENCE,
+            resamples=DEFAULT_RESAMPLES,
+            seed=metric_seed(seed, key),
+        )
+        metrics[key] = metrics[key].model_copy(
+            update={"ci_low": interval.low, "ci_high": interval.high}
+        )
+
+
+def _case_groups(records: Sequence[TrialRecord]) -> list[list[TrialRecord]]:
+    """Trials of each case, including platform errors, in suite and case order."""
+    grouped: dict[_CaseKey, list[TrialRecord]] = {}
+    for record in records:
+        grouped.setdefault((record.trial.suite, record.trial.test_case_id), []).append(record)
+    return [grouped[key] for key in sorted(grouped)]
+
+
+def _proportion(successes: int, cases: int, labels: Mapping[str, str]) -> MetricValue:
+    low, high = wilson_interval(successes, cases, DEFAULT_CONFIDENCE)
+    return MetricValue(
+        value=successes / cases,
+        n=cases,
+        ci_low=low,
+        ci_high=high,
+        labels=dict(labels),
+    )
+
+
+def _case_metrics(
+    records: Sequence[TrialRecord], labels: Mapping[str, str]
+) -> dict[str, MetricValue]:
+    """``pass_at_k``, ``pass_pow_k`` and ``flaky_rate`` over the cases of one group.
+
+    ``k`` is every trial of the case, so pass@k is "any trial passed" and pass^k is
+    "every trial passed". A platform error counts as not passed. ``flaky_rate`` is
+    the flaky cases among cases with at least two counted trials, and is omitted
+    when no case has two.
+    """
+    groups = _case_groups(records)
+    if not groups:
+        return {}
+    any_passed = 0
+    all_passed = 0
+    flaky = 0
+    flaky_cases = 0
+    for group in groups:
+        passed = sum(record.trial.status is TrialStatus.PASSED for record in group)
+        total = len(group)
+        any_passed += int(pass_at_k(total, passed, total) == 1.0)
+        all_passed += int(pass_pow_k(total, passed, total) == 1.0)
+        counted = [record for record in group if record.trial.status in _COUNTED]
+        counted_passed = sum(record.trial.status is TrialStatus.PASSED for record in counted)
+        if len(counted) >= 2:
+            flaky_cases += 1
+            flaky += int(0 < counted_passed < len(counted))
+    metrics = {
+        metric_key(StandardMetric.PASS_AT_K, labels): _proportion(any_passed, len(groups), labels),
+        metric_key(StandardMetric.PASS_POW_K, labels): _proportion(all_passed, len(groups), labels),
+    }
+    if flaky_cases:
+        metrics[metric_key(StandardMetric.FLAKY_RATE, labels)] = _proportion(
+            flaky, flaky_cases, labels
+        )
+    return metrics
+
+
 def _counts(
     name: StandardMetric,
     records: Sequence[TrialRecord],
@@ -136,18 +299,34 @@ def _counts(
 
 
 def aggregate(
-    records: Sequence[TrialRecord], hooks: Sequence[TrialHook] = ()
+    records: Sequence[TrialRecord],
+    hooks: Sequence[TrialHook] = (),
+    *,
+    seed: int | None = None,
 ) -> dict[str, MetricValue]:
     """The run metrics: per task (run and each suite), violations, findings and hook metrics.
 
+    ``seed`` is the run seed. It gives every task metric a case-bootstrap interval.
+    Without it the intervals stay empty, which is how a gate or a comparison reads
+    the point estimates. ``pass_at_k``, ``pass_pow_k`` and ``flaky_rate`` are always
+    computed: their Wilson intervals do not use the seed.
+
     Raises:
-        ValueError: a hook returns a metric that the harness already computes.
+        ValueError: a hook returns a metric that the harness already computes, or
+            ``seed`` is not a non-negative int.
     """
     clean = [record for record in records if record.trial.campaign is None]
     metrics = _per_task(clean, {})
+    metrics.update(_case_metrics(clean, {}))
+    if seed is not None:
+        _attach_intervals(metrics, clean, {}, seed)
     for suite in sorted({record.trial.suite for record in clean}):
         suite_records = [record for record in clean if record.trial.suite == suite]
-        metrics.update(_per_task(suite_records, {"suite": suite}))
+        labels = {"suite": suite}
+        metrics.update(_per_task(suite_records, labels))
+        metrics.update(_case_metrics(suite_records, labels))
+        if seed is not None:
+            _attach_intervals(metrics, suite_records, labels, seed)
     metrics.update(
         _counts(
             StandardMetric.POLICY_VIOLATIONS,

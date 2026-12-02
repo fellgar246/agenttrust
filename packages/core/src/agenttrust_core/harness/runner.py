@@ -221,7 +221,7 @@ def execute_run(
             status=_final_status(ordered, stop.is_set() and len(ordered) < len(plan.trials)),
             finished_at=_now(),
             heartbeat_at=_now(),
-            metrics=aggregate(ordered, components.hooks),
+            metrics=aggregate(ordered, components.hooks, seed=plan.seed),
             counts=trial_counts(ordered),
             cost=cost_summary(ordered),
         ),

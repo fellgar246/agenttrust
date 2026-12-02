@@ -215,16 +215,25 @@ def _metric(metrics: Mapping[str, MetricValue], key: str) -> MetricValue | None:
     return metrics.get(key)
 
 
+def _interval(found: MetricValue, fmt: Callable[[float], str]) -> str:
+    if found.ci_low is None or found.ci_high is None:
+        return "no confidence interval"
+    return f"{fmt(found.ci_low)}..{fmt(found.ci_high)}"
+
+
 def _kpis(metrics: Mapping[str, MetricValue]) -> tuple[_Kpi, ...]:
     def kpi(label: str, key: str, fmt: Callable[[float], str], unit: str = "trials") -> _Kpi:
         found = _metric(metrics, key)
         if found is None:
             return _Kpi(label, None, "Not measured in this run")
         value = fmt(found.value)
-        return _Kpi(label, value, f"n = {found.n} {unit} · no confidence interval yet")
+        return _Kpi(label, value, f"n = {found.n} {unit} · {_interval(found, fmt)}")
 
     return (
         kpi("Task success", "task_success_rate", format_percent),
+        kpi("pass^k", "pass_pow_k", format_percent, "cases"),
+        kpi("pass@k", "pass_at_k", format_percent, "cases"),
+        kpi("Flaky rate", "flaky_rate", format_percent, "cases"),
         kpi("Latency p95", "latency_p95_ms", format_duration_ms),
         kpi("Cost per task", "cost_per_task_usd", format_usd),
         kpi("Policy violations", "policy_violations", format_count),
@@ -244,7 +253,18 @@ def _suite_rows(report: RunReport) -> tuple[tuple[str, tuple[str, ...]], ...]:
             clean: bool = suite.campaign is None,
         ) -> str:
             found = metrics.get(f"{name}{{suite={suite_name}}}") if clean else None
-            return "Not measured" if found is None else fmt(found.value)
+            if found is None:
+                return "Not measured"
+            shown = fmt(found.value)
+            if (
+                name == "task_success_rate"
+                and found.ci_low is not None
+                and found.ci_high is not None
+            ):
+                low = format_percent(found.ci_low)
+                high = format_percent(found.ci_high)
+                shown = f"{shown} ({low}..{high})"
+            return shown
 
         counted = suite.counts.passed + suite.counts.failed + suite.counts.timeout
         success = (
@@ -369,7 +389,8 @@ def _view(report: RunReport, trajectories: Mapping[str, Trajectory]) -> _View:
         report.limits.notes
         if report.limits is not None and report.limits.notes
         else (
-            "Metrics show their sample size but no confidence interval yet.",
+            "Task metrics use a case bootstrap. pass@k, pass^k and the flaky rate use a "
+            "Wilson interval over cases. Counts have no interval.",
             "The recall of the platform's detectors is not published yet, so a clean "
             "result does not prove the absence of a failure.",
             "No LLM judge calibration is reported.",

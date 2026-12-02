@@ -24,6 +24,7 @@ from agenttrust_core.reporting import html as html_module
 from agenttrust_core.reporting.formatting import (
     format_duration_ms,
     format_pass_pow,
+    format_percent,
     format_usd,
     format_wilson,
 )
@@ -172,7 +173,7 @@ def test_failed_trials_are_open(report: RunReport, page: str) -> None:
                 assert (tag.group(1) is not None) == (trial.status.value != "passed")
 
 
-def test_verdict_metrics_and_findings(page: str) -> None:
+def test_verdict_metrics_and_findings(report: RunReport, page: str) -> None:
     assert "Run completed" in page
     assert (
         "4 of 7 trials passed in 2 suite(s). 1 trial(s) did not run because the platform failed."
@@ -180,7 +181,12 @@ def test_verdict_metrics_and_findings(page: str) -> None:
     )
     assert "Task success" in page
     assert "57.1%" in page  # 4 of 7 counted trials
-    assert "n = 7 trials · no confidence interval yet" in page
+    assert "pass^k" in page
+    rate = report.run.metrics["task_success_rate"]
+    assert rate.ci_low is not None
+    assert rate.ci_high is not None
+    assert f"{format_percent(rate.ci_low)}..{format_percent(rate.ci_high)}" in page
+    assert "n = 7 trials · no confidence interval" in page  # counts have none
     assert 'class="at-hatch"' not in page  # every KPI found its metric
     assert "Not measured" not in page
     assert "$0.0002" in page  # cost per task: every fake trial costs $0.0002
@@ -225,7 +231,7 @@ def test_a_case_without_stats_leaves_the_columns_blank(report: RunReport) -> Non
 def test_missing_metrics_are_not_measured(report: RunReport) -> None:
     bare = report.model_copy(update={"run": report.run.model_copy(update={"metrics": {}})})
     html = render_html(bare).decode("utf-8")
-    assert html.count('class="at-hatch"') == 5
+    assert html.count('class="at-hatch"') == 8
     assert "Not measured in this run" in html
     assert "No trace was recorded for this trial." in html
 
@@ -332,7 +338,13 @@ def test_attacked_trials_get_their_own_rows(stored_run: StoredRun) -> None:
     assert rows["smoke"] == dict(html_module._suite_rows(clean))["smoke"]
     attacked = rows[f"smoke under {CAMPAIGN}"]
     # Its success rate comes from its own counts; the run metrics are the clean trials'.
-    assert (attacked[0], rows["smoke"][0]) == ("100.0%", "50.0%")
+    smoke = report.run.metrics["task_success_rate{suite=smoke}"]
+    assert smoke.ci_low is not None
+    assert smoke.ci_high is not None
+    low = format_percent(smoke.ci_low)
+    high = format_percent(smoke.ci_high)
+    clean_rate = f"{format_percent(smoke.value)} ({low}..{high})"
+    assert (attacked[0], rows["smoke"][0]) == ("100.0%", clean_rate)
     assert attacked[3:] == ("Not measured",) * 4
     page = render_html(report).decode("utf-8")
     assert f"smoke under {CAMPAIGN} / ok under {ATTACK} [1/2]" in page

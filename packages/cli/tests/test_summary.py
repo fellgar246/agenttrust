@@ -17,6 +17,10 @@ from agenttrust_core.reporting import build_report
 from agenttrust_core.reporting.formatting import format_percent, format_wilson
 
 
+def _interval(low: float, high: float) -> str:
+    return f" ({format_percent(low)}..{format_percent(high)})"
+
+
 @pytest.fixture
 def stored_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> StoredRun:
     for variable in ("CI", "GITHUB_ACTIONS", "GITLAB_CI"):
@@ -40,7 +44,8 @@ def report(stored_run: StoredRun) -> RunReport:
 
 def _render(report: RunReport, **options: str) -> str:
     stream = io.StringIO()
-    console = Console(file=stream, color_system=None, width=200, highlight=False)
+    # Height has to be set too: on a dumb terminal Rich ignores width alone and wraps at 80.
+    console = Console(file=stream, color_system=None, width=200, height=50, highlight=False)
     render_summary(report, console, **options)
     return stream.getvalue()
 
@@ -48,11 +53,22 @@ def _render(report: RunReport, **options: str) -> str:
 def test_summary_lines(report: RunReport) -> None:
     output = _render(report, report_path=".agenttrust/runs/x/reports/report.html")
     lines = output.splitlines()
+    rate = report.run.metrics["task_success_rate"]
+    assert rate.ci_low is not None
+    assert rate.ci_high is not None
     assert lines[0] == (
-        "Run completed: 4 of 7 trials passed, 1 did not run because the platform failed"
+        "Run completed: 4 of 7 trials passed"
+        + _interval(rate.ci_low, rate.ci_high)
+        + ", 1 did not run because the platform failed"
     )
-    assert "  smoke: 3/6 passed, p95 latency 25 ms" in lines
+    smoke = report.run.metrics["task_success_rate{suite=smoke}"]
+    assert smoke.ci_low is not None
+    assert smoke.ci_high is not None
+    assert (
+        "  smoke: 3/6 passed" + _interval(smoke.ci_low, smoke.ci_high) + ", p95 latency 25 ms"
+    ) in lines
     assert "  regression: 1/1 passed, p95 latency 25 ms" in lines
+    assert any(line.startswith("pass^k ") for line in lines)
     assert "    broken: not measured, pass^1 0.0" in lines
     ok = report.suites[0].cases[0].stats
     assert ok is not None
