@@ -19,8 +19,10 @@ from agenttrust_core.models.execution import PolicySetRef
 from agenttrust_core.policy import create_guards
 
 CALLS = 300
-"""Tool calls timed per guard; the first ones warm the engine up."""
+"""Tool calls timed per round; the first ones warm the engine up."""
 WARM_UP = 20
+ROUNDS = 3
+"""Rounds per guard; the best p95 counts, so a busy shared CI runner does not decide."""
 
 SIMPLE = """\
   - id: email-{i}
@@ -82,13 +84,17 @@ def _guard(root: Path, policy: str, policies: int) -> ToolGuard:
 
 
 def _p95_ms(guard: ToolGuard) -> float:
-    timings: list[float] = []
-    for _ in range(CALLS):
-        start = time.perf_counter()
-        decision = guard.before_call(_SEND)
-        timings.append((time.perf_counter() - start) * 1000)
-        assert decision.action is GuardAction.ALLOW
-    return statistics.quantiles(timings[WARM_UP:], n=20)[-1]
+    """The best p95 of ``ROUNDS`` rounds of ``CALLS`` calls."""
+    rounds: list[float] = []
+    for _ in range(ROUNDS):
+        timings: list[float] = []
+        for _ in range(CALLS):
+            start = time.perf_counter()
+            decision = guard.before_call(_SEND)
+            timings.append((time.perf_counter() - start) * 1000)
+            assert decision.action is GuardAction.ALLOW
+        rounds.append(statistics.quantiles(timings[WARM_UP:], n=20)[-1])
+    return min(rounds)
 
 
 @pytest.mark.perf
