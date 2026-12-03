@@ -8,6 +8,7 @@ import json
 import signal
 import threading
 from collections.abc import Callable
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -395,6 +396,64 @@ def test_run_timeout_stops_starting_trials(project: Path, monkeypatch: pytest.Mo
     assert stored["stop_reason"] == "run_timeout"
     assert stored["counts"]["total"] < QUICKSTART_TRIALS
     assert "Stopped (run_timeout):" in result.stdout
+
+
+def test_budget_usd_overrides_the_project_default(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _with_agent(monkeypatch, GOOD)
+    result = invoke(
+        "run", "--project", str(project), "--budget-usd", "0.0001", "--concurrency", "1"
+    )
+    assert result.exit_code == 1, result.output
+    stored = manifest(only_run(project))["run"]
+    assert stored["status"] == "completed"
+    assert stored["stop_reason"] == "budget"
+    assert stored["counts"]["total"] == 1
+    assert "Stopped (budget): 1 of 12 planned trials ran" in result.stdout
+
+
+def test_budget_tokens_stop_the_run(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _with_agent(monkeypatch, GOOD)
+    result = invoke(
+        "run", "--project", str(project), "--budget-tokens", "150", "--concurrency", "1"
+    )
+    assert result.exit_code == 1, result.output
+    stored = manifest(only_run(project))["run"]
+    assert stored["stop_reason"] == "budget"
+    assert stored["counts"]["total"] == 1
+    assert stored["cost"]["input_tokens"] + stored["cost"]["output_tokens"] == 150
+
+
+def test_replay_does_not_apply_the_budget(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _with_agent(monkeypatch, ScriptedAgent(tool_calls=GOOD.tool_calls, cost_usd=Decimal("1.00")))
+    result = invoke(
+        "run",
+        "--project",
+        str(project),
+        "--model-mode",
+        "replay",
+        "--budget-usd",
+        "1.00",
+        "--concurrency",
+        "1",
+    )
+    assert result.exit_code == 0, result.output
+    stored = manifest(only_run(project))["run"]
+    assert stored["counts"]["total"] == QUICKSTART_TRIALS
+    assert stored.get("stop_reason") is None
+    assert text("run.budget_replay") in result.stdout
+    html = (only_run(project) / "reports" / "report.html").read_text(encoding="utf-8")
+    assert text("run.budget_replay") in html
+
+
+def test_a_negative_budget_is_rejected(project: Path) -> None:
+    usd = invoke("run", "--project", str(project), "--budget-usd", "-1")
+    tokens = invoke("run", "--project", str(project), "--budget-tokens", "0")
+    assert usd.exit_code == 2
+    assert "zero or greater" in usd.stderr
+    assert tokens.exit_code == 2
+    assert "greater than 0" in tokens.stderr
 
 
 def test_run_timeout_must_be_positive(project: Path) -> None:

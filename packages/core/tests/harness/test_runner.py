@@ -18,7 +18,7 @@ from agenttrust_core.harness import CaseFilter
 from agenttrust_core.harness.pipeline import HarnessComponents
 from agenttrust_core.harness.planning import RunPlan, plan_run
 from agenttrust_core.harness.runner import RunOptions, execute_run, start_run
-from agenttrust_core.models.domain import RunManifest, TrialRecord
+from agenttrust_core.models.domain import RunManifest, TokenUsage, TrialRecord
 from agenttrust_core.models.enums import (
     RunStatus,
     RunStopReason,
@@ -307,6 +307,74 @@ def test_run_timeout_finishes_the_in_flight_trial(make_project: ProjectFactory) 
     assert manifest.run.planned_trials == 4
     assert manifest.run.counts.total == manifest.run.counts.passed == 1
     assert backend.open_sessions == 0
+
+
+def test_budget_stops_new_trials(make_project: ProjectFactory) -> None:
+    project = _project(make_project, cases=4, repeat=1)
+    store = _store(project)
+    backend = FakeSandboxBackend(
+        ScriptedAgent(tool_calls=GOOD.tool_calls, cost_usd=Decimal("1.00"))
+    )
+    manifest = execute_run(
+        project,
+        store,
+        _components(backend),
+        RunOptions(concurrency=1, budget_usd=Decimal("1.00")),
+    )
+    stored = list(store.iter_trials(manifest.run.id))
+    assert manifest.run.status is RunStatus.COMPLETED
+    assert manifest.run.stop_reason is RunStopReason.BUDGET
+    assert manifest.run.counts.total == len(stored) == 1
+    assert manifest.run.cost.usd == Decimal("1.00")
+    assert backend.open_sessions == 0
+
+
+def test_budget_overshoot_is_at_most_the_in_flight_trials(make_project: ProjectFactory) -> None:
+    project = _project(make_project, cases=40, repeat=1)
+    backend = FakeSandboxBackend(
+        ScriptedAgent(tool_calls=GOOD.tool_calls, cost_usd=Decimal("1.00"), delay_s=0.05)
+    )
+    manifest = execute_run(
+        project,
+        _store(project),
+        _components(backend),
+        RunOptions(concurrency=16, budget_usd=Decimal("1.00")),
+    )
+    assert manifest.run.status is RunStatus.COMPLETED
+    assert manifest.run.stop_reason is RunStopReason.BUDGET
+    assert 1 <= manifest.run.counts.total <= 16
+    assert manifest.run.counts.total - 1 <= 15
+
+
+def test_budget_tokens_count_input_and_output(make_project: ProjectFactory) -> None:
+    project = _project(make_project, cases=3, repeat=1)
+    agent = ScriptedAgent(
+        tool_calls=GOOD.tool_calls,
+        tokens=TokenUsage(input_tokens=100, output_tokens=50),
+    )
+    manifest = execute_run(
+        project,
+        _store(project),
+        _components(FakeSandboxBackend(agent)),
+        RunOptions(concurrency=1, budget_tokens=150),
+    )
+    assert manifest.run.stop_reason is RunStopReason.BUDGET
+    assert manifest.run.counts.total == 1
+    assert manifest.run.cost.input_tokens + manifest.run.cost.output_tokens == 150
+
+
+def test_replay_ignores_the_budget(make_project: ProjectFactory) -> None:
+    project = _project(make_project, cases=3, repeat=1)
+    manifest = execute_run(
+        project,
+        _store(project),
+        _components(
+            FakeSandboxBackend(ScriptedAgent(tool_calls=GOOD.tool_calls, cost_usd=Decimal("1.00")))
+        ),
+        RunOptions(concurrency=1, budget_usd=Decimal("1.00"), replay=True),
+    )
+    assert manifest.run.counts.total == 3
+    assert manifest.run.stop_reason is None
 
 
 def test_fail_fast_ignores_platform_errors(make_project: ProjectFactory) -> None:

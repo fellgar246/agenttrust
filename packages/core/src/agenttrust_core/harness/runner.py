@@ -22,7 +22,7 @@ from agenttrust_core.harness.environment import ci_provider, git_info, run_env
 from agenttrust_core.harness.metrics import aggregate, cost_summary, trial_counts
 from agenttrust_core.harness.pipeline import HarnessComponents, TrialRunner
 from agenttrust_core.harness.planning import CaseFilter, PlannedTrial, RunPlan, plan_run
-from agenttrust_core.models.base import ATModel
+from agenttrust_core.models.base import ATModel, Money
 from agenttrust_core.models.domain import Run, RunManifest, SuiteVersionRef, TrialRecord
 from agenttrust_core.models.enums import RunStatus, RunStopReason, RunTrigger, TrialStatus
 from agenttrust_core.models.ids import RunId
@@ -53,6 +53,12 @@ class RunOptions(ATModel):
     """Stop starting trials after the first ``failed`` or ``timeout`` trial."""
     run_timeout_s: Annotated[float, Field(gt=0)] | None = None
     """Stop starting trials after this many seconds. Trials already running finish."""
+    budget_usd: Money | None = None
+    """Stop starting trials once the accumulated cost reaches this many US dollars."""
+    budget_tokens: Annotated[int, Field(gt=0)] | None = None
+    """Stop starting trials once input and output tokens together reach this count."""
+    replay: bool = False
+    """Recorded model calls are not charged, so the budgets above are not applied."""
 
 
 class RunObserver(Protocol):
@@ -155,7 +161,9 @@ async def _execute(
         reason.setdefault("why", why)
         halt.set()
 
-    def run_and_count(trial: PlannedTrial) -> TrialRecord:
+    def run_and_count(trial: PlannedTrial) -> TrialRecord | None:
+        if _budget_hit(store, plan.run_id, options):
+            return None
         record = runner.run(trial)
         store.update_run(plan.run_id, _count(record))
         return record
@@ -165,6 +173,9 @@ async def _execute(
             if stop.is_set() or halt.is_set():
                 return
             record = await asyncio.to_thread(run_and_count, trial)
+            if record is None:
+                mark(RunStopReason.BUDGET)
+                return
             records.append(record)
             if options.fail_fast and record.trial.status in {
                 TrialStatus.FAILED,
@@ -186,6 +197,29 @@ async def _execute(
             with suppress(asyncio.CancelledError):
                 await timeout_task
     return records, reason.get("why")
+
+
+def _budget_hit(store: ResultStore, run_id: str, options: RunOptions) -> bool:
+    """Whether finished trials already spent the cost or token budget.
+
+    The read runs inside ``update_run``, under the same lock as the cost update, so
+    concurrent trials see one accumulated total. A replay is never over budget.
+    """
+    if options.replay or (options.budget_usd is None and options.budget_tokens is None):
+        return False
+    hit = False
+
+    def look(manifest: RunManifest) -> RunUpdate:
+        nonlocal hit
+        cost = manifest.run.cost
+        usd_hit = options.budget_usd is not None and cost.usd >= options.budget_usd
+        spent = cost.input_tokens + cost.output_tokens
+        token_hit = options.budget_tokens is not None and spent >= options.budget_tokens
+        hit = usd_hit or token_hit
+        return RunUpdate()
+
+    store.update_run(run_id, look)
+    return hit
 
 
 def _final_status(records: Sequence[TrialRecord], stopped: bool) -> RunStatus:

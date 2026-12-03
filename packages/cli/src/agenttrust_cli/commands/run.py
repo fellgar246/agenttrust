@@ -8,6 +8,7 @@ import threading
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
+from decimal import Decimal
 from pathlib import Path
 from types import FrameType
 from typing import Annotated, Final
@@ -253,6 +254,14 @@ def run(
         float | None,
         typer.Option("--run-timeout", help=text("option.run_timeout"), show_default=False),
     ] = None,
+    budget_usd: Annotated[
+        float | None,
+        typer.Option("--budget-usd", help=text("option.budget_usd"), show_default=False),
+    ] = None,
+    budget_tokens: Annotated[
+        int | None,
+        typer.Option("--budget-tokens", help=text("option.budget_tokens"), show_default=False),
+    ] = None,
     campaign: Annotated[
         list[str] | None,
         typer.Option("--campaign", help=text("option.campaign"), show_default=False),
@@ -285,6 +294,8 @@ def run(
         seed=seed,
         fail_fast=fail_fast,
         run_timeout=run_timeout,
+        budget_usd=budget_usd,
+        budget_tokens=budget_tokens,
         report=report,
         unsafe_local=unsafe_local,
         strict_env=strict_env,
@@ -399,6 +410,8 @@ def execute(
     model_mode: ModelMode | None = None,
     fail_fast: bool = False,
     run_timeout: float | None = None,
+    budget_usd: float | None = None,
+    budget_tokens: int | None = None,
 ) -> None:
     """Shared body of ``agenttrust run`` and ``agenttrust attack run``."""
     formats = parse_formats(report)
@@ -406,6 +419,10 @@ def execute(
     errors = make_console(no_color=no_color, stderr=True)
     if run_timeout is not None and run_timeout <= 0:
         raise fail(errors, text("run.bad_timeout"))
+    if budget_usd is not None and budget_usd < 0:
+        raise fail(errors, text("run.bad_budget_usd"))
+    if budget_tokens is not None and budget_tokens <= 0:
+        raise fail(errors, text("run.bad_budget_tokens"))
     root, result = open_project(project, mode, errors)
     issues = ValidateReport.from_issues(result.issues, files=len(result.files))
     if result.project is None:
@@ -434,6 +451,13 @@ def execute(
         unsafe_local=unsafe_local,
         fail_fast=fail_fast,
         run_timeout_s=run_timeout,
+        budget_usd=(
+            Decimal(str(budget_usd))
+            if budget_usd is not None
+            else loaded.manifest.defaults.budget_usd
+        ),
+        budget_tokens=budget_tokens,
+        replay=models == "replay",
     )
 
     gateway = model_gateway(loaded, models, seed, key)
@@ -479,7 +503,14 @@ def execute(
         run_id = progress.run_id
         if run_id is None:  # interrupted before the run was created: nothing to report
             raise typer.Exit(_exit_code(None, signals))
-        notes = ([text("run.unsafe_local.note")] if unsafe else []) + campaign_lines
+        budget_note = models == "replay" and (
+            options.budget_usd is not None or options.budget_tokens is not None
+        )
+        notes = (
+            ([text("run.unsafe_local.note")] if unsafe else [])
+            + ([text("run.budget_replay")] if budget_note else [])
+            + campaign_lines
+        )
         try:
             built = build_report(store, run_id, project=loaded, warnings=notes)
             written = write_reports(store, built, formats)

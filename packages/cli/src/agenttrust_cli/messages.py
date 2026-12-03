@@ -109,6 +109,14 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "option.run_timeout": (
             "Stop starting trials after this many seconds. Trials already running finish."
         ),
+        "option.budget_usd": (
+            "Stop starting trials once the accumulated cost reaches this many US dollars. "
+            "Overrides defaults.budget_usd. Trials already running finish."
+        ),
+        "option.budget_tokens": (
+            "Stop starting trials once input and output tokens together reach this count. "
+            "Trials already running finish."
+        ),
         "option.record": (
             "Call the model provider and record each model call in the case's cassette "
             "(<cassettes>/<suite>/<case>.jsonl), written when the run ends."
@@ -137,6 +145,11 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         ),
         "run.bad_report": "unknown report format '{value}'; use html, json or junit",
         "run.bad_timeout": "--run-timeout must be greater than 0.",
+        "run.bad_budget_usd": "--budget-usd must be zero or greater.",
+        "run.bad_budget_tokens": "--budget-tokens must be greater than 0.",
+        "run.budget_replay": (
+            "cost and token budgets were not applied: replayed model calls are not charged"
+        ),
         "run.unsafe_local": (
             "the agent runs on this machine without isolation (--unsafe-local): it can read "
             "your files and use your network"
