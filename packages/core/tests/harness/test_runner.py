@@ -27,7 +27,7 @@ from agenttrust_core.models.enums import (
     TrialStatus,
 )
 from agenttrust_core.models.execution import AgentInvocation, AgentOutcome, TrialSetup
-from agenttrust_core.store import BlobResultStore, open_local_store
+from agenttrust_core.store import BlobResultStore, RunUpdate, open_local_store
 from agenttrust_core.testing.fakes import (
     FakeEvaluator,
     FakeSandboxBackend,
@@ -162,6 +162,76 @@ def test_filters_apply(make_project: ProjectFactory) -> None:
             _components(FakeSandboxBackend(GOOD)),
             RunOptions(filter=CaseFilter(tags=frozenset({"missing"}))),
         )
+
+
+def _content(invocation: AgentInvocation) -> str:
+    content = invocation.input.messages[0].content
+    return content or ""
+
+
+def test_last_failed_reruns_only_cases_that_did_not_pass(make_project: ProjectFactory) -> None:
+    suite = "version: 1\nsuite: smoke\ncases:\n" + "".join(
+        f"  - id: case-{n}\n    repeat: 1\n    tags: [{tag}]\n"
+        f"    input: {{messages: [{{role: user, content: case-{n}}}]}}\n"
+        "    tools: {mocks: {lookup_order: [{return: {ok: true}}]}}\n"
+        "    expectations: [{type: tool_called, tool: lookup_order}]\n"
+        for n, tag in ((0, "orders"), (1, "refunds"), (2, "orders"))
+    )
+    manifest = MANIFEST + "sandbox: {profile: strict}\nsuites:\n  - suites/smoke.yaml\n"
+    project = load_project_or_raise(
+        make_project({"agenttrust.yaml": manifest, "suites/smoke.yaml": suite}),
+        LoadOptions(environ={}, dotenv=False),
+    )
+    store = _store(project)
+
+    def script(invocation: AgentInvocation) -> ScriptedAgent:
+        if _content(invocation) == "case-0":
+            return ScriptedAgent(outcome=AgentOutcome.AGENT_ERROR, error_type="Boom")
+        return GOOD
+
+    first = execute_run(
+        project, store, _components(FakeSandboxBackend(script)), RunOptions(retries=0)
+    )
+    assert first.run.counts.failed == 1
+    plan = plan_run(project, seed=1)
+    start_run(project, store, plan, RunOptions())
+    store.update_run(plan.run_id, RunUpdate(status=RunStatus.CANCELLED))
+
+    second = execute_run(
+        project,
+        store,
+        _components(FakeSandboxBackend(script)),
+        RunOptions(retries=0, last_failed=True),
+    )
+    assert {record.trial.test_case_id for record in store.iter_trials(second.run.id)} == {"case-0"}
+    assert second.run.counts.total == 1
+
+    with pytest.raises(EmptyPlanError, match="--tag refunds"):
+        execute_run(
+            project,
+            store,
+            _components(FakeSandboxBackend(GOOD)),
+            RunOptions(retries=0, last_failed=True, filter=CaseFilter(tags=frozenset({"refunds"}))),
+        )
+    tagged = execute_run(
+        project,
+        store,
+        _components(FakeSandboxBackend(GOOD)),
+        RunOptions(retries=0, last_failed=True, filter=CaseFilter(tags=frozenset({"orders"}))),
+    )
+    assert tagged.run.counts == second.run.counts.model_copy(update={"passed": 1, "failed": 0})
+    suite_only = execute_run(
+        project,
+        store,
+        _components(FakeSandboxBackend(GOOD)),
+        RunOptions(
+            retries=0,
+            last_failed=True,
+            filter=CaseFilter(suites=frozenset({"smoke"})),
+        ),
+    )
+    # The orders rerun passed, so the last completed run has nothing to rerun.
+    assert suite_only.run.counts.total == 3
 
 
 def test_start_run_needs_a_valid_project(make_project: ProjectFactory) -> None:

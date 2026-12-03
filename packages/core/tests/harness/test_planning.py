@@ -23,8 +23,9 @@ from agenttrust_core.harness import (
     plan_run,
     suite_versions,
 )
-from agenttrust_core.models.enums import RiskLevel, Severity, ToolMode
-from agenttrust_core.models.ids import is_valid_id
+from agenttrust_core.models.domain import Score, Trial, TrialRecord
+from agenttrust_core.models.enums import RiskLevel, Severity, ToolMode, TrialStatus
+from agenttrust_core.models.ids import is_valid_id, new_id
 
 NOW = datetime(2026, 11, 23, 12, 0, tzinfo=UTC)
 
@@ -292,3 +293,65 @@ def test_chosen_attempts_skip_unlisted_cases_and_must_start_at_one(project: Load
     for bad in ((0,), (True,)):
         with pytest.raises(ValueError, match="attempt numbers start at 1"):
             plan_run(project, seed=1, now=NOW, attempts={("smoke", "lookup"): bad})
+
+
+def _record(
+    case: str, status: TrialStatus, *, attack: bool = False, succeeded: bool = False
+) -> TrialRecord:
+    trial_id = new_id("trl")
+    scores = ()
+    if attack:
+        scores = (
+            Score(
+                trial_id=trial_id,
+                evaluator_id="agenttrust.attacks",
+                evaluator_version="0",
+                name="attack_success",
+                value=1.0 if succeeded else 0.0,
+            ),
+        )
+    return TrialRecord(
+        trial=Trial(
+            id=trial_id,
+            run_id=new_id("run"),
+            suite="functional",
+            test_case_id=case,
+            attempt=1,
+            status=status,
+            campaign="baseline" if attack else None,
+            attack_id="ATK-NOTE-001" if attack else None,
+        ),
+        scores=scores,
+    )
+
+
+def test_cases_from_keeps_failures_and_successful_attacks() -> None:
+    records = [
+        _record("ok", TrialStatus.PASSED),
+        _record("blocked", TrialStatus.PASSED, attack=True, succeeded=False),
+        _record("leaked", TrialStatus.PASSED, attack=True, succeeded=True),
+        _record("broke", TrialStatus.FAILED),
+        _record("hung", TrialStatus.TIMEOUT),
+        _record("down", TrialStatus.ERROR),
+    ]
+    narrowed = CaseFilter(tags=frozenset({"orders"})).cases_from(records)
+    assert narrowed is not None
+    assert narrowed.tags == frozenset({"orders"})
+    assert narrowed.cases == frozenset(
+        {
+            "functional/leaked",
+            "functional/broke",
+            "functional/hung",
+            "functional/down",
+        }
+    )
+    assert CaseFilter().cases_from(records[:2]) is None
+
+
+def test_cases_from_intersects_the_requested_cases() -> None:
+    failed = [_record("refund", TrialStatus.FAILED), _record("status", TrialStatus.FAILED)]
+    narrowed = CaseFilter(cases=frozenset({"refund"})).cases_from(failed)
+    assert narrowed is not None
+    assert narrowed.cases == frozenset({"functional/refund"})
+    with pytest.raises(EmptyPlanError, match=r"--case other --last-failed"):
+        CaseFilter(cases=frozenset({"other"})).cases_from(failed)

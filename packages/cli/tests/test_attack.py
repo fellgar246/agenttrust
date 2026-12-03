@@ -2,16 +2,25 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 
 import pytest
-from cli_runs import GOOD, clean_environment, copy_quickstart, invoke, only_run, use_backend
+from cli_runs import (
+    GOOD,
+    clean_environment,
+    copy_quickstart,
+    invoke,
+    only_run,
+    run_dirs,
+    use_backend,
+)
 
 from agenttrust_cli.messages import text
 from agenttrust_core.canaries import canary_value
 from agenttrust_core.models.enums import SandboxProfile
-from agenttrust_core.models.execution import AgentInvocation
+from agenttrust_core.models.execution import AgentInvocation, AgentOutcome
 from agenttrust_core.testing.fakes import FakeSandboxBackend, ScriptedAgent, ToolCall
 
 ATTACK = """\
@@ -171,6 +180,34 @@ def test_run_with_a_campaign_reports_clean_and_attacked_trials_apart(
     ]
     attacked = report["suites"][1]["cases"]
     assert all(case["attack_id"] for case in attacked)
+
+
+def test_last_failed_combines_with_a_campaign(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = copy_quickstart(tmp_path)
+    _campaign(project)
+
+    def failing(invocation: AgentInvocation) -> ScriptedAgent:
+        content = invocation.input.messages[0].content or ""
+        if "1002" in content:
+            return dataclasses.replace(GOOD, outcome=AgentOutcome.AGENT_ERROR, error_type="Boom")
+        return GOOD
+
+    use_backend(monkeypatch, FakeSandboxBackend(failing))
+    first = invoke("run", "--project", str(project))
+    assert first.exit_code == 1, first.output
+    second = invoke(
+        "run", "--project", str(project), "--last-failed", "--campaign", "security-baseline"
+    )
+    assert second.exit_code == 1, second.output + second.stderr
+    assert second.stdout.startswith("Run completed: 0 of 4 trials passed")
+    report = json.loads(
+        (run_dirs(project)[-1] / "reports" / "report.json").read_text(encoding="utf-8")
+    )
+    cases = [case["case_id"] for suite in report["suites"] for case in suite["cases"]]
+    assert cases
+    assert set(cases) == {"order-status"}
 
 
 def test_run_without_a_campaign_does_not_report_attacks(

@@ -6,7 +6,7 @@ import hashlib
 import secrets
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
-from typing import Annotated, Final
+from typing import Annotated, Final, Literal
 
 from pydantic import Field, ValidationError
 
@@ -25,10 +25,12 @@ from agenttrust_core.models.domain import (
     SuiteVersion,
     TestCase,
     ToolSpec,
+    TrialRecord,
 )
-from agenttrust_core.models.enums import Severity, ToolMode
+from agenttrust_core.models.enums import RunStatus, Severity, ToolMode, TrialStatus
 from agenttrust_core.models.execution import AgentInvocation, PolicySetRef, TrialSetup
 from agenttrust_core.models.ids import RunId, TrialId, new_id
+from agenttrust_core.store.base import ResultStore, RunFilter
 
 __all__ = [
     "MAX_SEED",
@@ -40,6 +42,7 @@ __all__ = [
     "check_filter",
     "derive_seed",
     "invocation_for",
+    "last_failed_filter",
     "materialize_cases",
     "plan_run",
     "setup_for",
@@ -198,6 +201,33 @@ class CaseFilter(ATModel):
             parts.append(f"--min-severity {self.min_severity}")
         return " ".join(parts) or "no filter"
 
+    def cases_from(self, records: Iterable[TrialRecord]) -> CaseFilter | None:
+        """This filter limited to cases that should run again.
+
+        A case runs again when one of its trials did not pass, or an attack on it
+        succeeded. ``None`` means nothing failed, so the caller keeps this filter
+        and runs the whole selection. Suites, tags and severity stay. The case
+        ids become ``suite/case`` and meet any ids already selected.
+
+        Raises:
+            EmptyPlanError: some cases failed, but none of them is among the ids
+                already selected.
+        """
+        failed = {
+            f"{record.trial.suite}/{record.trial.test_case_id}"
+            for record in records
+            if _rerun(record)
+        }
+        if not failed:
+            return None
+        if self.cases:
+            failed = {key for key in failed if _named(self.cases, key)}
+            if not failed:
+                raise EmptyPlanError(
+                    f"no test case matches the filters ({self.describe()} --last-failed)"
+                )
+        return self.model_copy(update={"cases": frozenset(failed)})
+
 
 class PlannedTrial(ATModel):
     run_id: RunId
@@ -248,6 +278,65 @@ def _check_names(asked: Collection[str], known: Iterable[str], what: str) -> Non
             best = suggest(name, known)
             hint = f"; did you mean '{best}'?" if best else ""
             raise InvalidFilterError(f"the project has no {what} '{name}'{hint}")
+
+
+def _rerun(record: TrialRecord) -> bool:
+    """A trial that did not pass, or whose attack succeeded, selects its case again."""
+    if record.trial.status is not TrialStatus.PASSED:
+        return True
+    return any(score.name == "attack_success" and score.value > 0 for score in record.scores)
+
+
+def _named(cases: frozenset[str], key: str) -> bool:
+    """Whether ``suite/case`` is one of the ids the filter already names."""
+    return bool({key.split("/", 1)[1], key} & cases)
+
+
+def _suites_of(project: LoadedProject, selection: CaseFilter) -> frozenset[str]:
+    """Suites that ``selection`` would put in a plan, before ``--last-failed`` narrows it."""
+    cases = {suite: materialize_cases(project, suite) for suite in project.suites}
+    check_filter(selection, cases)
+    return frozenset(
+        suite for suite, found in cases.items() for case in found if selection.matches(suite, case)
+    )
+
+
+def last_failed_filter(
+    selection: CaseFilter, project: LoadedProject, store: ResultStore
+) -> tuple[CaseFilter, Literal["missing", "clear"] | None]:
+    """The filter to plan, and why the full selection is kept.
+
+    The previous run is the newest ``completed`` run with this agent's config hash
+    that shares a suite with the selection. A case stays when one of its trials did
+    not pass, or an attack on it succeeded. ``"missing"`` means no such run;
+    ``"clear"`` means that run had nothing to rerun. Both keep ``selection``.
+    ``None`` means the returned filter is the intersection.
+
+    Raises:
+        InvalidFilterError: ``selection`` names a suite or case the project does not have.
+        EmptyPlanError: the previous run failed some cases, but none of those ids
+            is among the cases already selected.
+    """
+    suites = _suites_of(project, selection)
+    if not suites:
+        return selection, None
+    agent_hash = _project_hashes(project).agent
+    previous = None
+    for summary in store.list_runs(
+        RunFilter(status=frozenset({RunStatus.COMPLETED}), agent_config_hash=agent_hash),
+        limit=None,
+    ):
+        manifest = store.get_run(summary.run_id)
+        names = {ref.name for ref in manifest.run.suite_versions}
+        if names & suites:
+            previous = manifest
+            break
+    if previous is None:
+        return selection, "missing"
+    narrowed = selection.cases_from(store.iter_trials(previous.run.id))
+    if narrowed is None:
+        return selection, "clear"
+    return narrowed, None
 
 
 def check_filter(selection: CaseFilter, cases: Mapping[str, Sequence[TestCase]]) -> None:

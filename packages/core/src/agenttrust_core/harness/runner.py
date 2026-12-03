@@ -21,7 +21,13 @@ from agenttrust_core.config.project import LoadedProject
 from agenttrust_core.harness.environment import ci_provider, git_info, run_env
 from agenttrust_core.harness.metrics import aggregate, cost_summary, trial_counts
 from agenttrust_core.harness.pipeline import HarnessComponents, TrialRunner
-from agenttrust_core.harness.planning import CaseFilter, PlannedTrial, RunPlan, plan_run
+from agenttrust_core.harness.planning import (
+    CaseFilter,
+    PlannedTrial,
+    RunPlan,
+    last_failed_filter,
+    plan_run,
+)
 from agenttrust_core.models.base import ATModel, Money
 from agenttrust_core.models.domain import Run, RunManifest, SuiteVersionRef, TrialRecord
 from agenttrust_core.models.enums import RunStatus, RunStopReason, RunTrigger, TrialStatus
@@ -61,6 +67,8 @@ class RunOptions(ATModel):
     """Recorded model calls are not charged, so the budgets above are not applied."""
     retries: Annotated[int, Field(ge=0, le=10)] = 2
     """Extra tries after a retryable platform error. Each try opens a new sandbox session."""
+    last_failed: bool = False
+    """Plan only cases that failed, or whose attack succeeded, in the last completed run."""
 
 
 class RunObserver(Protocol):
@@ -263,9 +271,10 @@ def execute_run(
         unsafe_local=options.unsafe_local,
     )
     if plan is None:
-        plan = plan_run(
-            project, filter=options.filter, seed=options.seed, git=git_info(project.root)
-        )
+        selection = options.filter
+        if options.last_failed:
+            selection, _reason = last_failed_filter(selection, project, store)
+        plan = plan_run(project, filter=selection, seed=options.seed, git=git_info(project.root))
     start_run(project, store, plan, options)
     if observer is not None:
         observer.run_started(plan)

@@ -35,6 +35,7 @@ from agenttrust_core.harness import (
     execute_run,
 )
 from agenttrust_core.harness.environment import ci_provider, git_info
+from agenttrust_core.harness.planning import last_failed_filter
 from agenttrust_core.llm import (
     PROVIDER_KEYS,
     Gateway,
@@ -265,6 +266,9 @@ def run(
     retries: Annotated[
         int, typer.Option("--retries", help=text("option.retries"), min=0, max=10)
     ] = 2,
+    last_failed: Annotated[
+        bool, typer.Option("--last-failed", help=text("option.last_failed"))
+    ] = False,
     campaign: Annotated[
         list[str] | None,
         typer.Option("--campaign", help=text("option.campaign"), show_default=False),
@@ -300,6 +304,7 @@ def run(
         budget_usd=budget_usd,
         budget_tokens=budget_tokens,
         retries=retries,
+        last_failed=last_failed,
         report=report,
         unsafe_local=unsafe_local,
         strict_env=strict_env,
@@ -417,6 +422,7 @@ def execute(
     budget_usd: float | None = None,
     budget_tokens: int | None = None,
     retries: int = 2,
+    last_failed: bool = False,
 ) -> None:
     """Shared body of ``agenttrust run`` and ``agenttrust attack run``."""
     formats = parse_formats(report)
@@ -464,10 +470,26 @@ def execute(
         budget_tokens=budget_tokens,
         replay=models == "replay",
         retries=retries,
+        last_failed=last_failed,
     )
 
     gateway = model_gateway(loaded, models, seed, key)
     components = replace(_load_components(loaded, errors), models=gateway)
+    try:
+        store = open_local_store(root)
+    except OSError as error:
+        raise unwritable(errors, error, root) from None
+    rerun_note = None
+    if last_failed:
+        try:
+            selection, reason = last_failed_filter(options.filter, loaded, store)
+        except HarnessError as error:
+            raise cannot_start(errors, error) from None
+        except OSError as error:
+            raise unwritable(errors, error, root) from None
+        options = options.model_copy(update={"filter": selection})
+        if reason is not None:
+            rerun_note = text(f"run.last_failed.{reason}")
     plan = None
     campaign_lines: list[str] = []
     if campaigns:
@@ -494,11 +516,6 @@ def execute(
                 ),
             ),
         )
-    try:
-        store = open_local_store(root)
-    except OSError as error:
-        raise unwritable(errors, error, root) from None
-
     signals = SignalStop(threading.Event(), errors)
     progress = RunLog()
     with capture_log() as run_log:
@@ -515,6 +532,7 @@ def execute(
         notes = (
             ([text("run.unsafe_local.note")] if unsafe else [])
             + ([text("run.budget_replay")] if budget_note else [])
+            + ([rerun_note] if rerun_note else [])
             + campaign_lines
         )
         try:

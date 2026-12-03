@@ -318,6 +318,58 @@ def test_filters_seed_and_concurrency_reach_the_run(project: Path) -> None:
     assert stored["seed"] == 7
 
 
+def test_last_failed_reruns_failures_and_says_when_it_runs_everything(
+    project: Path, backend: FakeSandboxBackend, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    missing = invoke("run", "--project", str(project), "--last-failed")
+    assert missing.exit_code == 0, missing.output
+    assert missing.stdout.startswith("Run completed: 12 of 12 trials passed")
+    assert f"warning: {text('run.last_failed.missing')}" in missing.stdout
+
+    clear = invoke("run", "--project", str(project), "--last-failed")
+    assert clear.exit_code == 0, clear.output
+    assert clear.stdout.startswith("Run completed: 12 of 12 trials passed")
+    assert f"warning: {text('run.last_failed.clear')}" in clear.stdout
+
+    def failing(invocation: AgentInvocation) -> ScriptedAgent:
+        content = invocation.input.messages[0].content or ""
+        if "1002" in content:
+            return dataclasses.replace(GOOD, outcome=AgentOutcome.AGENT_ERROR, error_type="Boom")
+        return GOOD
+
+    _with_agent(monkeypatch, failing)
+    failed = invoke("run", "--project", str(project))
+    assert failed.exit_code == 1, failed.output
+    assert failed.stdout.startswith("Run completed: 9 of 12 trials passed")
+
+    again = invoke("run", "--project", str(project), "--last-failed")
+    assert again.exit_code == 1, again.output
+    assert again.stdout.startswith("Run completed: 0 of 3 trials passed")
+    assert "running the full selection" not in again.stdout
+
+    orders = invoke("run", "--project", str(project), "--last-failed", "--tag", "orders")
+    assert orders.exit_code == 1, orders.output
+    assert orders.stdout.startswith("Run completed: 0 of 3 trials passed")
+    refunds = invoke("run", "--project", str(project), "--last-failed", "--tag", "refunds")
+    assert refunds.exit_code == 2
+    assert "no test case matches the filters" in refunds.stderr
+    suite = invoke("run", "--project", str(project), "--last-failed", "--suite", "functional")
+    assert suite.exit_code == 1, suite.output
+    assert suite.stdout.startswith("Run completed: 0 of 3 trials passed")
+    del backend
+
+
+@pytest.mark.usefixtures("backend")
+def test_last_failed_ignores_a_run_of_a_different_agent(project: Path) -> None:
+    result = invoke("run", "--project", str(project), "--case", "order-status")
+    assert result.exit_code == 0, result.output
+    edit(project / "agenttrust.yaml", "name: support-agent", "name: other-agent")
+    rerun = invoke("run", "--project", str(project), "--last-failed")
+    assert rerun.exit_code == 0, rerun.output
+    assert rerun.stdout.startswith("Run completed: 12 of 12 trials passed")
+    assert f"warning: {text('run.last_failed.missing')}" in rerun.stdout
+
+
 @pytest.mark.usefixtures("backend")
 def test_min_severity_and_tags_filter_cases(project: Path) -> None:
     result = invoke("run", "--project", str(project), "--min-severity", "high", "--tag", "refunds")

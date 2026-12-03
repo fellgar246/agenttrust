@@ -121,6 +121,16 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
             "Extra tries after a retryable platform error (a runner that did not start, or a "
             "model provider network error, 429 or 5xx). Each try waits longer, up to 30 seconds."
         ),
+        "option.last_failed": (
+            "Run only cases that did not pass, or whose attack succeeded, in the last "
+            "completed run of this agent. Runs the full selection when there is nothing to rerun."
+        ),
+        "run.last_failed.missing": (
+            "No completed run of this agent includes these suites; running the full selection."
+        ),
+        "run.last_failed.clear": (
+            "The last completed run of this agent had nothing to rerun; running the full selection."
+        ),
         "option.record": (
             "Call the model provider and record each model call in the case's cassette "
             "(<cassettes>/<suite>/<case>.jsonl), written when the run ends."
