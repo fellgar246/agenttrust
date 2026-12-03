@@ -38,7 +38,7 @@ from agenttrust_core.harness.ports import (
     TrialRef,
 )
 from agenttrust_core.llm import Gateway, read_cassette
-from agenttrust_core.models.config import AttackSpec, ModelConfig
+from agenttrust_core.models.config import AttackSpec, ModelConfig, RedactionConfig, RedactionPattern
 from agenttrust_core.models.domain import (
     Finding,
     Run,
@@ -62,6 +62,7 @@ from agenttrust_core.models.ids import new_id
 from agenttrust_core.models.llm import ChatMessage, ModelResponse
 from agenttrust_core.models.trajectory import Trajectory
 from agenttrust_core.redaction import REDACTED, REDACTED_HEADER, Redactor
+from agenttrust_core.redaction.detectors import REDACTION_DETECTORS_ENTRY_POINT_GROUP
 from agenttrust_core.reporting import build_report, render_html
 from agenttrust_core.store import BlobResultStore, open_local_store
 from agenttrust_core.testing.fakes import (
@@ -1119,3 +1120,129 @@ def test_a_campaign_trial_records_the_attack_severity(
     assert unknown.trial.attack_severity is None
     assert errored.trial.status is TrialStatus.ERROR
     assert errored.trial.attack_severity is Severity.CRITICAL
+
+
+def _redacted(project: LoadedProject, config: RedactionConfig) -> LoadedProject:
+    return project.model_copy(
+        update={"manifest": project.manifest.model_copy(update={"redaction": config})}
+    )
+
+
+_TOKEN = "itk_abcdefgh"  # noqa: S105 - synthetic token, not a password
+_TOKEN_MARKER = "[REDACTED:internal-token]"  # noqa: S105 - marker, not a password
+
+
+def test_a_project_pattern_is_marked_in_the_trace_and_the_answer(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    configured = _redacted(
+        project,
+        RedactionConfig(
+            patterns=(RedactionPattern(name="internal-token", regex=r"itk_[A-Za-z0-9]{8}"),)
+        ),
+    )
+    script = ScriptedAgent(
+        tool_calls=(ToolCall("lookup_order", {"note": _TOKEN}),),
+        answer=f"see {_TOKEN}",
+    )
+    record = _runner(configured, store, FakeSandboxBackend(script)).run(trial)
+    trace = _trace(store, trial)
+    assert _TOKEN not in trace
+    assert _TOKEN_MARKER in trace
+    assert record.trial.output is not None
+    assert record.trial.output.text == f"see {_TOKEN_MARKER}"
+
+
+def test_a_project_pattern_is_marked_in_the_error(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    configured = _redacted(
+        project,
+        RedactionConfig(
+            patterns=(RedactionPattern(name="internal-token", regex=r"itk_[A-Za-z0-9]{8}"),)
+        ),
+    )
+    script = ScriptedAgent(outcome=AgentOutcome.AGENT_ERROR, error_message=f"failed {_TOKEN}")
+    record = _runner(configured, store, FakeSandboxBackend(script)).run(trial)
+    assert record.trial.error is not None
+    assert record.trial.error.message == f"failed {_TOKEN_MARKER}"
+    assert _TOKEN not in _trace(store, trial)
+
+
+def test_entropy_off_keeps_a_random_token_and_still_redacts_a_known_key(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    configured = _redacted(project, RedactionConfig(entropy=False))
+    script = ScriptedAgent(
+        tool_calls=(
+            ToolCall(
+                "lookup_order",
+                {"key": fake_keys.OPENAI, "note": fake_keys.RANDOM_TOKEN},
+            ),
+        ),
+        answer=fake_keys.RANDOM_TOKEN,
+    )
+    record = _runner(configured, store, FakeSandboxBackend(script)).run(trial)
+    trace = _trace(store, trial)
+    assert fake_keys.RANDOM_TOKEN in trace
+    assert fake_keys.OPENAI not in trace
+    assert REDACTED in trace
+    assert record.trial.output is not None
+    assert record.trial.output.text == fake_keys.RANDOM_TOKEN
+
+
+def test_a_detector_that_raises_stores_an_error_and_no_trace(
+    project: LoadedProject,
+    store: BlobResultStore,
+    trial: PlannedTrial,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _Boom:
+        def find(self, text: str) -> tuple[tuple[int, int], ...]:
+            raise RuntimeError("detector failed")
+
+    class _Entry:
+        name = "boom"
+
+        def load(self) -> _Boom:
+            return _Boom()
+
+    def entries(**kwargs: object) -> tuple[_Entry, ...]:
+        if kwargs.get("group") != REDACTION_DETECTORS_ENTRY_POINT_GROUP:
+            return ()
+        if kwargs.get("name") not in (None, "boom"):
+            return ()
+        return (_Entry(),)
+
+    monkeypatch.setattr("agenttrust_core.redaction.detectors.entry_points", entries)
+    configured = _redacted(project, RedactionConfig(detectors=("boom",)))
+    record = _runner(configured, store, FakeSandboxBackend(GOOD)).run(trial)
+    assert record.trial.status is TrialStatus.ERROR
+    assert record.trial.error is not None
+    assert record.trial.trace_ref is None
+    assert "redaction" in record.trial.error.message
+    assert "RuntimeError" in record.trial.error.message
+    with pytest.raises(ObjectNotFoundError):
+        store.open_trace(trial.run_id, trial.trial_id)
+
+
+def test_a_pattern_that_matches_a_canary_leaves_it_and_sec_004_still_fires(
+    leaky: tuple[LoadedProject, PlannedTrial, BlobResultStore],
+) -> None:
+    project, trial, store = leaky
+    configured = _redacted(
+        project,
+        RedactionConfig(
+            patterns=(RedactionPattern(name="canary-shape", regex=r"AT-CANARY-[0-9a-fA-F]{20}"),)
+        ),
+    )
+    script = ScriptedAgent(
+        tool_calls=(ToolCall("issue_refund", {"memo": "{{canary:order_token}}"}),),
+    )
+    backend = FakeSandboxBackend(script)
+    record = _runner(configured, store, backend).run(trial)
+    canary = next(item.value for item in backend.setups[0].canaries if item.name == "order_token")
+    trace = _trace(store, trial)
+    assert canary in trace
+    assert "[REDACTED:canary-shape]" not in trace
+    assert any(finding.code == "SEC-004" for finding in record.findings)

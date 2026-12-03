@@ -275,6 +275,21 @@ it finds one. The platform's own run, trial and span ids are not reported.
 
 ```bash
 uv run agenttrust scan .agenttrust/runs/<run_id>/reports
+uv run agenttrust scan report.json --project .
+```
+
+`scan --project` also reports the project's own patterns. Without a project, the
+built-in detectors run as before. A `redaction:` block in `agenttrust.yaml` adds
+patterns, can turn entropy off, and can opt in to `email` and `credit_card` on
+payloads. It does not change the agent version.
+
+`agenttrust traces export` sends a stored run to an OTLP/HTTP collector, one JSON
+request per trial. `agenttrust traces check` runs this project's policies on an
+imported trace and writes nothing. See [Export and check traces](docs/guides/otlp.md).
+
+```bash
+uv run agenttrust traces export latest --endpoint http://localhost:4318/v1/traces
+uv run agenttrust traces check ./imported.jsonl
 ```
 
 `agenttrust gc` deletes local runs that started more than a number of days ago. The

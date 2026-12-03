@@ -603,3 +603,92 @@ def test_a_cycle_behind_a_requirement_is_reported_on_its_own_gates(
     )
     unknown = _only(issues, "CFG-010")
     assert (unknown.file, unknown.path) == ("gates/ddd.yaml", "requires[0]")
+
+
+# ---------------------------------------------------------------- redaction
+
+
+def _with_redaction(make_project: ProjectFactory, block: str) -> Path:
+    return make_project({"agenttrust.yaml": MANIFEST + "redaction:\n" + block})
+
+
+def test_a_project_without_redaction_keeps_the_agent_hash(make_project: ProjectFactory) -> None:
+    root = make_project({"agenttrust.yaml": MANIFEST})
+    first = load_project(root, LoadOptions(environ={}))
+    assert first.project is not None
+    assert first.project.hashes is not None
+    assert not any(issue.path.startswith("redaction") for issue in first.issues)
+    agent = first.project.hashes.agent
+    block = (
+        "redaction:\n  entropy: false\n  patterns:\n"
+        "    - {name: internal-token, regex: 'itk_[A-Za-z0-9]{8}'}\n"
+    )
+    (root / "agenttrust.yaml").write_text(MANIFEST + block, encoding="utf-8")
+    second = load_project(root, LoadOptions(environ={}))
+    assert second.project is not None
+    assert second.project.hashes is not None
+    assert second.project.hashes.agent == agent
+    assert not any(issue.severity == "error" for issue in second.issues)
+
+
+def test_a_pattern_that_does_not_compile_is_cfg_005(make_project: ProjectFactory) -> None:
+    root = _with_redaction(make_project, "  patterns:\n    - {name: broken, regex: '(?'}\n")
+    issue = _only(_issues(root), "CFG-005")
+    assert issue.path == "redaction.patterns[0].regex"
+    assert issue.message == "pattern 'broken' does not compile"
+
+
+def test_a_pattern_that_matches_empty_is_cfg_005(make_project: ProjectFactory) -> None:
+    root = _with_redaction(make_project, "  patterns:\n    - {name: empty, regex: 'a*'}\n")
+    issue = _only(_issues(root), "CFG-005")
+    assert issue.path == "redaction.patterns[0].regex"
+    assert "empty string" in issue.message
+
+
+def test_a_reserved_pattern_name_is_cfg_005(make_project: ProjectFactory) -> None:
+    root = _with_redaction(make_project, "  patterns:\n    - {name: secret, regex: 'x+'}\n")
+    issue = _only(_issues(root), "CFG-005")
+    assert issue.path == "redaction.patterns[0].name"
+    assert "reserved" in issue.message
+
+
+def test_more_than_fifty_patterns_is_cfg_005(make_project: ProjectFactory) -> None:
+    items = "\n".join(f"    - {{name: p{index:02d}, regex: x}}" for index in range(51))
+    root = _with_redaction(make_project, f"  patterns:\n{items}\n")
+    issue = _only(_issues(root), "CFG-005")
+    assert issue.path == "redaction.patterns"
+
+
+def test_a_missing_detector_is_cfg_016_with_a_suggestion(
+    make_project: ProjectFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "agenttrust_core.config.semantic.installed_detectors", lambda: ("acme-pii",)
+    )
+    root = _with_redaction(make_project, "  detectors: [acme-pi]\n")
+    issue = _only(_issues(root), "CFG-016")
+    assert issue.path == "redaction.detectors[0]"
+    assert issue.message == "detector 'acme-pi' is not installed"
+    assert issue.suggestion == "did you mean 'acme-pii'?"
+
+
+def test_an_unknown_detector_suggests_installing_one(
+    make_project: ProjectFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "agenttrust_core.config.semantic.installed_detectors", lambda: ("acme-pii",)
+    )
+    root = _with_redaction(make_project, "  detectors: [zzzz-detector]\n")
+    issue = _only(_issues(root), "CFG-016")
+    assert issue.suggestion is not None
+    assert "agenttrust.redaction_detectors" in issue.suggestion
+
+
+def test_a_reserved_detector_name_is_cfg_005(
+    make_project: ProjectFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("agenttrust_core.config.semantic.installed_detectors", lambda: ("secret",))
+    root = _with_redaction(make_project, "  detectors: [secret]\n")
+    issue = _only(_issues(root), "CFG-005")
+    assert issue.path == "redaction.detectors[0]"
+    assert "reserved" in issue.message

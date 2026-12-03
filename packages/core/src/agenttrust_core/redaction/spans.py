@@ -22,7 +22,6 @@ from agenttrust_core.redaction.detectors import (
     REDACTED_HEADER,
     REDACTED_SECRET,
     is_auth_header,
-    may_hold_secret,
     redact_json_headers,
 )
 from agenttrust_core.redaction.layered import LayeredRedactor
@@ -149,7 +148,7 @@ class _Edits:
         """Headers and known formats in every string, and header keys in every object."""
         if isinstance(value, str):
             # Checked here too: this runs for every string of every span.
-            if not may_hold_secret(value):
+            if not self._redactor.scans_strings(value):
                 return
             updated = self._redactor.redact_detected(value, keep=self._keep)
             if updated != value:

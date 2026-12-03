@@ -31,6 +31,16 @@ the attacked trials. The production condition `no-successful-attacks` has
 on the clean ones. Without `--campaign`, that condition has no data and is skipped,
 which makes the gate a warning instead of a pass.
 
+After the run is stored, the workflow can send its traces to a collector. The step
+runs only when the repository variable `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is set:
+
+```bash
+uv run agenttrust traces export latest --project examples/quickstart
+```
+
+Headers come from `OTEL_EXPORTER_OTLP_HEADERS` and are not printed. A trace that
+still contains a possible secret is not sent. See [Export traces](otlp.md).
+
 ## Evidence references
 
 A stored decision cites ids only. A zero-tolerance condition on `attack_successes`

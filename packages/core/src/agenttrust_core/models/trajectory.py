@@ -65,7 +65,7 @@ REFUSED_ATTRIBUTE: Final = "agenttrust.tool.refused"
 BLOCKED_ATTRIBUTE: Final = "agenttrust.guard.blocked"
 """Set on a tool span a guard blocked: the tool never ran."""
 
-_TOOL_NAME: Final = "agenttrust.tool.name"
+_TOOL_NAMES: Final = ("agenttrust.tool.name", "gen_ai.tool.name", "tool.name")
 _TOOL_ARGS: Final = "agenttrust.tool.args"
 _TOOL_RESULT: Final = "agenttrust.tool.result"
 _TOOL_ERROR: Final = "agenttrust.tool.error"
@@ -288,5 +288,13 @@ def _events(raw: object) -> tuple[SpanEvent, ...]:
 
 
 def _tool_name(attributes: Mapping[str, JsonValue]) -> str | None:
-    name = attributes.get(_TOOL_NAME)
-    return name if isinstance(name, str) and name else None
+    """The tool a ``tool.call`` invoked.
+
+    Native spans use ``agenttrust.tool.name``. An imported span may use
+    ``gen_ai.tool.name`` or ``tool.name`` instead.
+    """
+    for key in _TOOL_NAMES:
+        name = attributes.get(key)
+        if isinstance(name, str) and name:
+            return name
+    return None

@@ -40,6 +40,11 @@ jobs:
           if [ "$status" -eq 2 ]; then
             exit 2
           fi
+      - name: Export traces
+        if: ${{ vars.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT != '' }}
+        env:
+          OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: ${{ vars.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT }}
+        run: uv run agenttrust traces export latest --project examples/quickstart
       - name: Check the production gate
         run: |
           uv run agenttrust gate check production \

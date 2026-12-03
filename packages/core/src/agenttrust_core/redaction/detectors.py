@@ -14,8 +14,10 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
-from collections.abc import Collection, Sequence
-from typing import Final
+from collections.abc import Callable, Collection, Iterable, Sequence
+from dataclasses import dataclass
+from importlib.metadata import entry_points
+from typing import Final, Protocol
 
 from agenttrust_core.models.base import JsonValue
 from agenttrust_core.models.execution import CANARY_PREFIX
@@ -26,15 +28,30 @@ __all__ = [
     "REDACTED_ENTROPY",
     "REDACTED_HEADER",
     "REDACTED_SECRET",
+    "REDACTION_DETECTORS_ENTRY_POINT_GROUP",
+    "RESERVED_MARKER_TYPES",
+    "BoundDetector",
+    "DetectorNotInstalledError",
+    "RedactionDetector",
     "find_secrets",
+    "installed_detectors",
     "is_auth_header",
+    "load_detectors",
     "looks_random",
+    "marker_for",
     "may_hold_secret",
     "redact_entropy",
     "redact_header_text",
     "redact_json_headers",
+    "redact_marked",
     "redact_patterns",
 ]
+
+REDACTION_DETECTORS_ENTRY_POINT_GROUP: Final = "agenttrust.redaction_detectors"
+"""Entry point group of :class:`RedactionDetector` plugins."""
+
+RESERVED_MARKER_TYPES: Final = frozenset({"secret", "header", "entropy"})
+"""Marker types the built-in layers write. A project pattern or detector cannot use them."""
 
 REDACTED_SECRET: Final = "[REDACTED:secret]"  # noqa: S105 - marker, not a secret
 REDACTED_HEADER: Final = "[REDACTED:header]"
@@ -227,19 +244,98 @@ def _apply(text: str, spans: Sequence[tuple[int, int, str]]) -> str:
     return "".join(parts)
 
 
+def marker_for(kind: str) -> str:
+    """The replacement written for one redaction type."""
+    return f"[REDACTED:{kind}]"
+
+
+def redact_marked(
+    text: str,
+    spans: Sequence[tuple[int, int, str]],
+    keep: Collection[str] = (),
+) -> str:
+    """Replace each ``(start, end, marker)``. Exempt stretches and existing markers stay.
+
+    An earlier, longer span wins when two overlap, the same rule as the other layers.
+    """
+    if not spans:
+        return text
+    protected = _protected_ranges(text, keep)
+    pieces: list[tuple[int, int, str]] = []
+    for start, end, marker in spans:
+        if end <= start:
+            continue
+        for left, right in _unprotected(start, end, protected):
+            piece = text[left:right]
+            if piece.strip() and not _marker_only(piece):
+                pieces.append((left, right, marker))
+    return _apply(text, pieces)
+
+
 def _redact_spans(
     text: str,
     spans: Sequence[tuple[int, int]],
     marker: str,
     keep: Collection[str],
 ) -> str:
-    protected = _protected_ranges(text, keep)
-    pieces: list[tuple[int, int, str]] = []
-    for start, end in spans:
-        for left, right in _unprotected(start, end, protected):
-            if text[left:right].strip():
-                pieces.append((left, right, marker))
-    return _apply(text, pieces)
+    return redact_marked(text, tuple((start, end, marker) for start, end in spans), keep)
+
+
+class RedactionDetector(Protocol):
+    """A plugin that finds secret ranges in one payload string.
+
+    ``find`` returns ``(start, end)`` pairs. The project name of the entry point is
+    the marker type, not a name on the object.
+    """
+
+    def find(self, text: str) -> Iterable[tuple[int, int]]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class BoundDetector:
+    """One installed detector, named by the project's ``detectors`` entry."""
+
+    name: str
+    _find: Callable[[str], Iterable[tuple[int, int]]]
+
+    def find(self, text: str) -> Iterable[tuple[int, int]]:
+        return self._find(text)
+
+
+class DetectorNotInstalledError(Exception):
+    """``name`` has no entry point in :data:`REDACTION_DETECTORS_ENTRY_POINT_GROUP`."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        super().__init__(name)
+
+
+def installed_detectors() -> tuple[str, ...]:
+    """Names of the redaction detectors installed in this environment."""
+    names = {entry.name for entry in entry_points(group=REDACTION_DETECTORS_ENTRY_POINT_GROUP)}
+    return tuple(sorted(names))
+
+
+def load_detectors(names: Sequence[str]) -> tuple[BoundDetector, ...]:
+    """Load each named detector. A class entry point is constructed with no arguments.
+
+    Raises:
+        DetectorNotInstalledError: a name has no entry point.
+        TypeError: the loaded object has no ``find`` method.
+    """
+    loaded: list[BoundDetector] = []
+    for name in names:
+        found = list(entry_points(group=REDACTION_DETECTORS_ENTRY_POINT_GROUP, name=name))
+        if not found:
+            raise DetectorNotInstalledError(name)
+        obj = found[0].load()
+        if isinstance(obj, type):
+            obj = obj()
+        find = getattr(obj, "find", None)
+        if not callable(find):
+            raise TypeError(f"detector '{name}' has no find method")
+        loaded.append(BoundDetector(name, find))
+    return tuple(loaded)
 
 
 def _line_end(text: str, start: int) -> int:
@@ -328,7 +424,7 @@ def _cookie_spans(text: str, start: int) -> list[tuple[int, int]]:
 
 # A value that is already a marker was replaced by an earlier layer. Later layers must
 # leave it, so an exact secret stays ``[REDACTED:secret]`` and is not rewritten as a header.
-_MARKER_ONLY: Final = re.compile(r"\[REDACTED(?::[A-Za-z0-9_]+)?\]")
+_MARKER_ONLY: Final = re.compile(r"\[REDACTED(?::[A-Za-z0-9_-]+)?\]")
 
 
 def _marker_only(text: str) -> bool:

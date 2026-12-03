@@ -11,22 +11,26 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Collection
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Sequence
+from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Protocol
 
 from agenttrust_core.models.base import JsonValue
+from agenttrust_core.models.config.manifest import RedactionConfig
 from agenttrust_core.redaction.detectors import (
+    BoundDetector,
     may_hold_secret,
     redact_entropy,
     redact_header_text,
     redact_json_headers,
+    redact_marked,
     redact_patterns,
 )
+from agenttrust_core.redaction.pii import credit_card_spans, email_spans
 from agenttrust_core.redaction.values import Redactor, encoded_forms
 
-__all__ = ["LayeredRedactor"]
+__all__ = ["LayeredRedactor", "RedactionRules"]
 
 
 _Leaf = Callable[[str], str]
@@ -40,8 +44,21 @@ class _ExtraRedactor(Protocol):
     def redact_bytes(self, data: bytes) -> bytes: ...
 
 
-# What an earlier layer wrote. A later layer must not rewrite it.
-_MARKER_ONLY = re.compile(r"\[REDACTED(?::[A-Za-z0-9_]+)?\]")
+# What an earlier layer wrote. A later layer must not rewrite it. Names may contain
+# a hyphen (``internal-token``); the built-in types do not.
+_MARKER_ONLY = re.compile(r"\[REDACTED(?::[A-Za-z0-9_-]+)?\]")
+
+_PII = {"email": email_spans, "credit_card": credit_card_spans}
+
+
+@dataclass(slots=True)
+class RedactionRules:
+    """The project layers. Mutable so the CLI redactor can pick them up after load."""
+
+    entropy: bool = True
+    patterns: tuple[tuple[str, re.Pattern[str]], ...] = ()
+    pii: frozenset[str] = field(default_factory=frozenset)
+    detectors: tuple[BoundDetector, ...] = ()
 
 
 def _marker_only(text: str) -> bool:
@@ -99,10 +116,32 @@ class LayeredRedactor:
 
     values: Redactor
     extra: _ExtraRedactor | None = None
+    rules: RedactionRules = field(default_factory=RedactionRules)
 
     def add(self, *secrets: str) -> None:
         """Start redacting ``secrets`` as exact values. Used by the CLI as it loads a project."""
         self.values.add(*secrets)
+
+    def use(self, config: RedactionConfig, *, detectors: Sequence[BoundDetector] = ()) -> None:
+        """Install ``config``. Patterns that do not compile are skipped.
+
+        ``detectors`` is what the caller already loaded. The log redactor passes none:
+        a log line is not a payload, so detectors would not run.
+        """
+        compiled: list[tuple[str, re.Pattern[str]]] = []
+        for pattern in config.patterns:
+            try:
+                compiled.append((pattern.name, re.compile(pattern.regex)))
+            except re.error:
+                continue
+        self.rules.patterns = tuple(compiled)
+        self.rules.entropy = config.entropy
+        self.rules.pii = frozenset(kind.value for kind in config.pii)
+        self.rules.detectors = tuple(detectors)
+
+    def scans_strings(self, text: str) -> bool:
+        """Whether a non-payload string can change: a project pattern, or a built-in hint."""
+        return bool(self.rules.patterns) or may_hold_secret(text)
 
     def redact(self, text: str, *, payload: bool = False, keep: Collection[str] = ()) -> str:
         """Replace secrets in ``text``. Entropy runs only when ``payload`` is set."""
@@ -123,10 +162,12 @@ class LayeredRedactor:
         For a string that is not a payload, where exact values and the extra layer
         already ran over the text around it. Text that is already a marker stays.
         """
-        if not may_hold_secret(text) or _marker_only(text):
+        if _marker_only(text) or not self.scans_strings(text):
             return text
         forms = self._exempt(keep)
-        return redact_patterns(redact_header_text(text, keep=forms), keep=forms)
+        if may_hold_secret(text):
+            text = redact_patterns(redact_header_text(text, keep=forms), keep=forms)
+        return self._named(text, forms)
 
     def redact_json(self, value: JsonValue, *, keep: Collection[str] = ()) -> JsonValue:
         """Walk ``value``. Header keys lose their value; every string is a payload."""
@@ -136,8 +177,9 @@ class LayeredRedactor:
         text = self.values.redact(text)
         text = redact_header_text(text, keep=keep)
         text = redact_patterns(text, keep=keep)
+        text = self._named(text, keep)
         if payload:
-            text = redact_entropy(text, keep=keep)
+            text = self._payload_only(text, keep)
         if self.extra is not None:
             text = self.extra.redact(text)
         return text
@@ -163,8 +205,35 @@ class LayeredRedactor:
             return self._extra(text)
         text = redact_header_text(text, keep=keep)
         text = redact_patterns(text, keep=keep)
-        text = redact_entropy(text, keep=keep)
+        text = self._named(text, keep)
+        text = self._payload_only(text, keep)
         return self._extra(text)
+
+    def _named(self, text: str, keep: Collection[str]) -> str:
+        """Project patterns, on every string, after the known formats."""
+        if not self.rules.patterns:
+            return text
+        spans = [
+            (match.start(), match.end(), f"[REDACTED:{name}]")
+            for name, pattern in self.rules.patterns
+            for match in pattern.finditer(text)
+        ]
+        return redact_marked(text, spans, keep)
+
+    def _payload_only(self, text: str, keep: Collection[str]) -> str:
+        """Entropy, opted-in PII and external detectors. Payloads only."""
+        if self.rules.entropy:
+            text = redact_entropy(text, keep=keep)
+        spans: list[tuple[int, int, str]] = []
+        for kind in sorted(self.rules.pii):
+            spans.extend(_PII[kind](text))
+        for detector in self.rules.detectors:
+            spans.extend(
+                (start, end, f"[REDACTED:{detector.name}]") for start, end in detector.find(text)
+            )
+        if spans:
+            text = redact_marked(text, spans, keep)
+        return text
 
     def redact_extra(self, text: str) -> str:
         """Only the optional last layer. ``text`` is returned as is when there is none."""

@@ -62,6 +62,9 @@ def open_project(start: Path | None, mode: ResolveMode, errors: Console) -> tupl
         raise fail(errors, text("error.unreadable", path=path, reason=error.strerror)) from None
     if result.project is not None:
         redactor.add(*result.project.secrets.values())
+        # Patterns only take effect on a log line. Entropy, PII and detectors stay
+        # off there because a log line is not a payload.
+        redactor.use(result.project.manifest.redaction)
     return root, result
 
 

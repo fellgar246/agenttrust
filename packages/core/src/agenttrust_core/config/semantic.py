@@ -34,6 +34,10 @@ from agenttrust_core.models.config import (
 from agenttrust_core.models.config.gate import BaselineCondition, ThresholdCondition
 from agenttrust_core.models.enums import AttackVector
 from agenttrust_core.models.metrics import METRIC_CLASS, equality_ignores_interval
+from agenttrust_core.redaction.detectors import (
+    RESERVED_MARKER_TYPES,
+    installed_detectors,
+)
 
 __all__ = [
     "CORE_ADAPTERS",
@@ -176,6 +180,7 @@ def _manifest_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
                 severity="warning",
             )
     yield from _model_price(project)
+    yield from _redaction_rules(project)
     installed = {entry.name for entry in entry_points(group=PROVIDERS_ENTRY_POINT_GROUP)}
     for name in project.manifest.integrations:
         if name not in installed:
@@ -205,6 +210,59 @@ def _model_price(project: LoadedProject) -> Iterator[ConfigIssue]:
             suggestion="set agent.model.pricing (US dollars per million tokens)",
             severity="warning",
         )
+
+
+def _redaction_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
+    """Patterns compile and do not match ``""``; detector names are installed."""
+    config = project.manifest.redaction
+    for index, pattern in enumerate(config.patterns):
+        if pattern.name in RESERVED_MARKER_TYPES:
+            yield project.issue(
+                IssueCode.INVALID_VALUE,
+                MANIFEST_FILE,
+                ("redaction", "patterns", index, "name"),
+                f"'{pattern.name}' is reserved for a built-in redaction marker",
+                suggestion="choose another name; it becomes the marker type",
+            )
+        try:
+            compiled = re.compile(pattern.regex)
+        except re.error:
+            yield project.issue(
+                IssueCode.INVALID_VALUE,
+                MANIFEST_FILE,
+                ("redaction", "patterns", index, "regex"),
+                f"pattern '{pattern.name}' does not compile",
+                suggestion="fix the regular expression",
+            )
+            continue
+        if compiled.search("") is not None:
+            yield project.issue(
+                IssueCode.INVALID_VALUE,
+                MANIFEST_FILE,
+                ("redaction", "patterns", index, "regex"),
+                f"pattern '{pattern.name}' matches the empty string",
+                suggestion="the expression must require at least one character",
+            )
+    known = installed_detectors()
+    for index, name in enumerate(config.detectors):
+        if name in RESERVED_MARKER_TYPES:
+            yield project.issue(
+                IssueCode.INVALID_VALUE,
+                MANIFEST_FILE,
+                ("redaction", "detectors", index),
+                f"'{name}' is reserved for a built-in redaction marker",
+                suggestion="choose another name; it becomes the marker type",
+            )
+        if name not in known:
+            yield project.issue(
+                IssueCode.UNKNOWN_NAME,
+                MANIFEST_FILE,
+                ("redaction", "detectors", index),
+                f"detector '{name}' is not installed",
+                suggestion=_did_you_mean(name, known)
+                or f"install a plugin that provides an {name} entry point "
+                "in the agenttrust.redaction_detectors group",
+            )
 
 
 def _suite_rules(project: LoadedProject) -> Iterator[ConfigIssue]:

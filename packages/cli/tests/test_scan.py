@@ -7,6 +7,7 @@ from pathlib import Path
 
 import fake_keys
 import pytest
+from cli_runs import copy_quickstart
 from typer.testing import CliRunner
 
 from agenttrust_cli.main import app
@@ -33,6 +34,23 @@ def test_a_clean_file_exits_clean(tmp_path: Path) -> None:
     assert json.loads(result.output) == []
 
 
+def test_scan_reports_a_project_pattern_and_not_its_value(tmp_path: Path) -> None:
+    root = copy_quickstart(tmp_path)
+    manifest = root / "agenttrust.yaml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8")
+        + "\nredaction:\n  patterns:\n    - {name: internal-token, regex: 'itk_[A-Za-z0-9]{8}'}\n",
+        encoding="utf-8",
+    )
+    notes = tmp_path / "notes.txt"
+    notes.write_text("token itk_abcdefgh\n", encoding="utf-8")
+    result = runner.invoke(app, ["scan", str(notes), "--project", str(root), "--no-color"])
+    output = result.output + (result.stderr or "")
+    assert result.exit_code == 1, output
+    assert "possible secret (internal-token)" in output
+    assert "itk_abcdefgh" not in output
+
+
 def test_a_missing_path_is_an_environment_error(tmp_path: Path) -> None:
     result = runner.invoke(app, ["scan", str(tmp_path / "missing"), "--no-color"])
     output = result.output + (result.stderr or "")
@@ -46,7 +64,7 @@ def test_an_unreadable_file_is_an_environment_error(
     path = tmp_path / "report.json"
     path.write_text("{}\n", encoding="utf-8")
 
-    def unreadable(_path: Path) -> None:
+    def unreadable(_path: Path, _rules: object = None) -> None:
         raise PermissionError(13, "Permission denied", str(path))
 
     monkeypatch.setattr("agenttrust_cli.commands.scan.scan_path", unreadable)

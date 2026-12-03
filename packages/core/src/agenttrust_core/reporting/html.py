@@ -52,7 +52,7 @@ MAX_OUTPUT_CHARS: Final = 1_000_000
 MAX_CELL_CHARS: Final = 2_000
 MAX_SPANS_PER_TRIAL: Final = 200
 
-_REDACTED: Final = re.compile(r"\[REDACTED(?::[A-Za-z0-9_]+)?\]")
+_REDACTED: Final = re.compile(r"\[REDACTED(?::[A-Za-z0-9_-]+)?\]")
 _CANARY: Final = re.compile(r"AT-CANARY-[A-Za-z0-9_-]+")
 _LOCK: Final = (
     '<svg class="at-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" '

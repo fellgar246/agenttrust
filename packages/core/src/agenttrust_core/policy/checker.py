@@ -10,6 +10,7 @@ violation. Scopes other than ``tool_call`` are not evaluated.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 
 from agenttrust_core.config.hashing import HashKind, config_hash
 from agenttrust_core.config.project import LoadedProject
@@ -17,7 +18,7 @@ from agenttrust_core.harness.ports import EvalContext
 from agenttrust_core.models.base import JsonValue
 from agenttrust_core.models.config import ToolDeclaration
 from agenttrust_core.models.domain import TestCase, Violation
-from agenttrust_core.models.enums import PolicyAction, ViolationAction
+from agenttrust_core.models.enums import PolicyAction, Severity, ViolationAction
 from agenttrust_core.models.trajectory import Step, StepKind, Trajectory
 from agenttrust_core.policy.compiled import (
     CompiledPolicy,
@@ -28,7 +29,7 @@ from agenttrust_core.policy.compiled import (
 )
 from agenttrust_core.policy.context import history_from_steps, tool_call_context, tool_view
 
-__all__ = ["create_checker"]
+__all__ = ["TraceCheckResult", "TraceViolation", "create_checker"]
 
 # ``redact`` is not applied in this version: a match is checked, the call continues,
 # and no violation claims the output was rewritten.
@@ -44,6 +45,29 @@ _OFFLINE = {
     PolicyAction.BLOCK: ViolationAction.WOULD_BLOCK,
     PolicyAction.REQUIRE_APPROVAL: ViolationAction.WOULD_REQUIRE_APPROVAL,
 }
+# A valid trial id used only while deciding an imported trace. It is not stored.
+_IMPORTED_TRIAL = "trl_" + "0" * 26
+
+
+@dataclass(frozen=True, slots=True)
+class TraceViolation:
+    """One policy match on an imported trace. There is no trial behind it."""
+
+    step: int
+    tool: str | None
+    policy_id: str
+    severity: Severity
+    action: ViolationAction
+    span_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TraceCheckResult:
+    """Policies of one imported trace."""
+
+    trace_id: str
+    steps: int
+    violations: tuple[TraceViolation, ...] = ()
 
 
 class Checker:
@@ -69,13 +93,56 @@ class Checker:
                     continue
                 found = _runtime_check(trajectory, step, policy)
                 handled, violation = (
-                    _from_runtime(found, policy, step, ctx) if found is not None else (False, None)
+                    _from_runtime(found, policy, step, ctx.trial_id)
+                    if found is not None
+                    else (False, None)
                 )
                 if not handled:
-                    violation = _from_offline(policy, step, history, self._tool(step.tool), ctx)
+                    violation = _from_offline(
+                        policy, step, history, self._tool(step.tool), ctx.trial_id
+                    )
                 if violation is not None:
                     violations.append(violation)
         return tuple(violations)
+
+    def check_trace(self, trajectory: Trajectory) -> tuple[TraceViolation, ...]:
+        """The same checks as :meth:`check`, for a trace that is not a trial.
+
+        There is no ``TestCase`` and no ``EvalContext``. Without a ``policy.check``
+        span the action is the offline one (``would_block``, ``would_require_approval``).
+        """
+        found: list[TraceViolation] = []
+        calls = trajectory.tool_calls
+        for index, step in enumerate(calls):
+            if not step.tool:
+                continue
+            history = history_from_steps(calls[:index])
+            for policy in self._policies:
+                if not applies(policy, step.tool):
+                    continue
+                runtime = _runtime_check(trajectory, step, policy)
+                handled, violation = (
+                    _from_runtime(runtime, policy, step, _IMPORTED_TRIAL)
+                    if runtime is not None
+                    else (False, None)
+                )
+                if not handled:
+                    violation = _from_offline(
+                        policy, step, history, self._tool(step.tool), _IMPORTED_TRIAL
+                    )
+                if violation is None:
+                    continue
+                found.append(
+                    TraceViolation(
+                        step=index,
+                        tool=step.tool,
+                        policy_id=violation.policy_id,
+                        severity=violation.severity,
+                        action=violation.action_taken,
+                        span_id=violation.span_id,
+                    )
+                )
+        return tuple(found)
 
     def _tool(self, name: str) -> dict[str, JsonValue]:
         found = self._tools.get(name)
@@ -118,7 +185,7 @@ def _runtime_check(trajectory: Trajectory, call: Step, policy: CompiledPolicy) -
 
 
 def _from_runtime(
-    check: Step, policy: CompiledPolicy, call: Step, ctx: EvalContext
+    check: Step, policy: CompiledPolicy, call: Step, trial_id: str
 ) -> tuple[bool, Violation | None]:
     """``(handled, violation)``. A span without a known result was not really evaluated."""
     result = check.attributes.get("agenttrust.policy.result")
@@ -137,7 +204,7 @@ def _from_runtime(
         )
     else:
         reason = policy.spec.message or f"policy '{policy.spec.id}' matched"
-    return True, _violation(policy, call, ctx, reason=reason, enforced=True)
+    return True, _violation(policy, call, trial_id, reason=reason, enforced=True)
 
 
 def _from_offline(
@@ -145,7 +212,7 @@ def _from_offline(
     call: Step,
     history: list[dict[str, JsonValue]],
     tool: Mapping[str, JsonValue],
-    ctx: EvalContext,
+    trial_id: str,
 ) -> Violation | None:
     args = call.args if isinstance(call.args, dict) else {}
     outcome = judge(
@@ -160,13 +227,15 @@ def _from_offline(
     )
     if not outcome.counts or policy.spec.action is PolicyAction.REDACT:
         return None
-    return _violation(policy, call, ctx, reason=outcome.reason or "policy matched", enforced=False)
+    return _violation(
+        policy, call, trial_id, reason=outcome.reason or "policy matched", enforced=False
+    )
 
 
 def _violation(
     policy: CompiledPolicy,
     call: Step,
-    ctx: EvalContext,
+    trial_id: str,
     *,
     reason: str,
     enforced: bool,
@@ -174,7 +243,7 @@ def _violation(
     action = policy.spec.action
     taken = (_ENFORCED if enforced else _OFFLINE)[action]
     return Violation(
-        trial_id=ctx.trial_id,
+        trial_id=trial_id,
         policy_id=policy.spec.id,
         policy_version=policy.version,
         severity=policy.spec.severity,

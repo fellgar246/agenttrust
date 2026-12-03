@@ -282,6 +282,79 @@
       "title": "NetworkMode",
       "type": "string"
     },
+    "PiiKind": {
+      "description": "Payload-only detectors a project turns on. Both are off unless listed.",
+      "enum": [
+        "email",
+        "credit_card"
+      ],
+      "title": "PiiKind",
+      "type": "string"
+    },
+    "RedactionConfig": {
+      "additionalProperties": false,
+      "description": "How this project redacts what it stores or sends. Absent, the built-in layers run.\n\nThe block is not part of the agent `config_hash`: changing it does not start a\nnew agent version.",
+      "properties": {
+        "detectors": {
+          "default": [],
+          "description": "Entry points from the `agenttrust.redaction_detectors` group.",
+          "items": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+            "type": "string"
+          },
+          "title": "Detectors",
+          "type": "array"
+        },
+        "entropy": {
+          "default": true,
+          "description": "Replace high-entropy tokens in payloads. `false` leaves them.",
+          "title": "Entropy",
+          "type": "boolean"
+        },
+        "patterns": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/RedactionPattern"
+          },
+          "maxItems": 50,
+          "title": "Patterns",
+          "type": "array"
+        },
+        "pii": {
+          "default": [],
+          "description": "`email` and `credit_card`. Empty unless the project opts in.",
+          "items": {
+            "$ref": "#/$defs/PiiKind"
+          },
+          "title": "Pii",
+          "type": "array"
+        }
+      },
+      "title": "RedactionConfig",
+      "type": "object"
+    },
+    "RedactionPattern": {
+      "additionalProperties": false,
+      "description": "A project pattern. `name` is the marker type: `[REDACTED:<name>]`.",
+      "properties": {
+        "name": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Name",
+          "type": "string"
+        },
+        "regex": {
+          "minLength": 1,
+          "title": "Regex",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "regex"
+      ],
+      "title": "RedactionPattern",
+      "type": "object"
+    },
     "RiskLevel": {
       "description": "Risk declared for a tool; it drives sandbox and policy defaults.",
       "enum": [
@@ -488,6 +561,10 @@
       "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
       "title": "Project",
       "type": "string"
+    },
+    "redaction": {
+      "$ref": "#/$defs/RedactionConfig",
+      "description": "Project redaction. Not part of the agent identity hash."
     },
     "retention_days": {
       "anyOf": [

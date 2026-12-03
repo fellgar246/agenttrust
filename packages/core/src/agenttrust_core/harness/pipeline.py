@@ -58,7 +58,7 @@ from agenttrust_core.models.domain import (
 from agenttrust_core.models.enums import FindingCategory, Severity, TrialStatus
 from agenttrust_core.models.execution import AgentOutcome, AgentResult, TrialSetup
 from agenttrust_core.models.trajectory import Trajectory
-from agenttrust_core.redaction import LayeredRedactor, Redactor, redact_trace
+from agenttrust_core.redaction import redact_trace, redactor_for
 from agenttrust_core.store.base import ResultStore
 
 __all__ = [
@@ -172,9 +172,7 @@ class TrialRunner:
         self._sleep = time.sleep if sleep is None else sleep
         # Evaluators keep the exact-value redactor. Persistence uses every layer, and
         # ``components.redactor`` runs last.
-        self._layered = LayeredRedactor(
-            Redactor(project.secrets.values()), extra=components.redactor
-        )
+        self._layered = redactor_for(project, extra=components.redactor)
 
     # ------------------------------------------------------------------ redaction
 

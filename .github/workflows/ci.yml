@@ -167,7 +167,7 @@ jobs:
           enable-cache: true
       - run: uv sync
       - name: Container tests (they build the runner image from this workspace)
-        run: uv run pytest -m docker packages/sandbox
+        run: uv run pytest -m docker packages/sandbox packages/core/tests/docker
 
   coverage:
     runs-on: ubuntu-latest

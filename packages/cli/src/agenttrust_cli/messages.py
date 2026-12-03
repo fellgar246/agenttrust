@@ -334,6 +334,44 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "scan.path": "File or directory to scan.",
         "scan.hit": "{path}:{line}:{column}: possible secret ({kind})",
         "scan.missing": "no such file or directory: {path}",
+        # traces
+        "traces.help": "Export a stored run to an OTLP collector, or check an imported trace.",
+        "traces.detector": "redaction detector '{name}' could not be loaded",
+        "traces.export.help": (
+            "Send the traces of a stored run to an OTLP/HTTP collector as JSON, one request "
+            "per trial. The endpoint is --endpoint, or OTEL_EXPORTER_OTLP_TRACES_ENDPOINT, "
+            "or OTEL_EXPORTER_OTLP_ENDPOINT with /v1/traces. Headers come only from "
+            "OTEL_EXPORTER_OTLP_HEADERS. Exit code 0 when every request is accepted, "
+            "2 when there is no endpoint, a request fails, or a trace still contains a secret."
+        ),
+        "traces.export.run": (
+            "Run to export: an id, latest, tag:<name> or branch:<name>@latest. Default: latest."
+        ),
+        "traces.export.trial": "Export only this trial.",
+        "traces.export.endpoint": (
+            "OTLP/HTTP traces URL. Overrides the OTEL_EXPORTER_OTLP_* variables."
+        ),
+        "traces.export.timeout": "Seconds to wait for each request. There are no retries.",
+        "traces.export.no_endpoint": (
+            "no OTLP endpoint: pass --endpoint, or set OTEL_EXPORTER_OTLP_TRACES_ENDPOINT, "
+            "or OTEL_EXPORTER_OTLP_ENDPOINT"
+        ),
+        "traces.export.trial_missing": "trial '{trial}' is not in this run",
+        "traces.export.none": "this run has no traces to export",
+        "traces.export.blocked": "{trial} span {span}: possible secret ({kind})",
+        "traces.export.blocked.hint": "nothing was sent",
+        "traces.export.sent": "sent {traces} trace(s), {spans} span(s); {omitted} line(s) omitted",
+        "traces.export.warning": "warning: {warning}",
+        "traces.check.help": (
+            "Check imported OTel or OTLP/JSON traces against this project's policies, "
+            "without writing a run. Exit code 0 when nothing matches, 1 when a policy "
+            "matches, 2 when the path or the project cannot be read."
+        ),
+        "traces.check.path": "A .json or .jsonl file, or a directory of them.",
+        "traces.check.none": "no readable traces",
+        "traces.check.failed": "could not read a trace ({reason})",
+        "traces.check.violation": "{trace} step {step} {tool} {policy} {severity} {action}",
+        "traces.check.summary": "{violations} violation(s) in {traces} trace(s)",
         # gc
         "gc.help": (
             "Delete local runs that started more than a number of days ago. The number is "

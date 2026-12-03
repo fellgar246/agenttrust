@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from enum import StrEnum
 from typing import Annotated, Self
 
 from pydantic import Field, HttpUrl, JsonValue, StringConstraints, model_validator
@@ -17,7 +18,10 @@ __all__ = [
     "AgentConfig",
     "Defaults",
     "NetworkConfig",
+    "PiiKind",
     "ProjectManifest",
+    "RedactionConfig",
+    "RedactionPattern",
     "SandboxConfig",
     "SandboxLimits",
 ]
@@ -91,6 +95,36 @@ class SandboxConfig(ATModel):
     limits: SandboxLimits = Field(default_factory=SandboxLimits)
 
 
+class PiiKind(StrEnum):
+    """Payload-only detectors a project turns on. Both are off unless listed."""
+
+    EMAIL = "email"
+    CREDIT_CARD = "credit_card"
+
+
+class RedactionPattern(ATModel):
+    """A project pattern. ``name`` is the marker type: ``[REDACTED:<name>]``."""
+
+    name: Slug
+    regex: Annotated[str, StringConstraints(min_length=1)]
+
+
+class RedactionConfig(ATModel):
+    """How this project redacts what it stores or sends. Absent, the built-in layers run.
+
+    The block is not part of the agent ``config_hash``: changing it does not start a
+    new agent version.
+    """
+
+    entropy: bool = True
+    """Replace high-entropy tokens in payloads. ``false`` leaves them."""
+    pii: tuple[PiiKind, ...] = ()
+    """``email`` and ``credit_card``. Empty unless the project opts in."""
+    patterns: tuple[RedactionPattern, ...] = Field(default=(), max_length=50)
+    detectors: tuple[Slug, ...] = ()
+    """Entry points from the ``agenttrust.redaction_detectors`` group."""
+
+
 class Defaults(ATModel):
     repeat: Annotated[int, Field(ge=1)] = 3
     tool_mode: ToolMode = ToolMode.MOCK
@@ -112,6 +146,8 @@ class ProjectManifest(ATModel):
     policies: tuple[RelPath, ...] = ()
     gates: tuple[RelPath, ...] = ()
     judges: dict[Slug, ModelConfig] = Field(default_factory=dict)
+    redaction: RedactionConfig = Field(default_factory=RedactionConfig)
+    """Project redaction. Not part of the agent identity hash."""
     retention_days: Annotated[int, Field(ge=1)] | None = None
     """How long runs stay in ``.agenttrust/`` before ``agenttrust gc`` deletes them.
 

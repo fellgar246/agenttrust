@@ -15,6 +15,7 @@ from agenttrust_core.redaction.detectors import (
     redact_patterns,
 )
 from agenttrust_core.redaction.layered import LayeredRedactor
+from agenttrust_core.redaction.project import redactor_for
 from agenttrust_core.redaction.spans import redact_trace
 from agenttrust_core.redaction.values import MIN_REDACTED_LENGTH, REDACTED, Redactor, encoded_forms
 
@@ -32,4 +33,5 @@ __all__ = [
     "redact_json_headers",
     "redact_patterns",
     "redact_trace",
+    "redactor_for",
 ]

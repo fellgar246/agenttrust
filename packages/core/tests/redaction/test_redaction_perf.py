@@ -8,6 +8,7 @@ import time
 
 import pytest
 
+from agenttrust_core.models.config import RedactionConfig, RedactionPattern
 from agenttrust_core.redaction import LayeredRedactor, Redactor, redact_trace
 
 
@@ -41,6 +42,30 @@ def test_ten_thousand_spans_redact_in_under_a_second() -> None:
         line = _span(padding)
     trace = line * 10_000
     redactor = LayeredRedactor(Redactor())
+    start = time.perf_counter()
+    redact_trace(trace, redactor)
+    assert time.perf_counter() - start < 1.0
+
+
+@pytest.mark.perf
+@pytest.mark.skipif(_traced(), reason="timing is meaningless under coverage or a debugger")
+def test_ten_thousand_spans_with_three_patterns_redact_in_under_a_second() -> None:
+    padding = "x"
+    line = _span(padding)
+    while len(line.encode()) < 1024:
+        padding += "x" * 64
+        line = _span(padding)
+    trace = line * 10_000
+    redactor = LayeredRedactor(Redactor())
+    redactor.use(
+        RedactionConfig(
+            patterns=(
+                RedactionPattern(name="internal-token", regex=r"itk_[A-Za-z0-9]{8}"),
+                RedactionPattern(name="session-token", regex=r"sek_[A-Za-z0-9]{8}"),
+                RedactionPattern(name="refresh-token", regex=r"tok_[A-Za-z0-9]{8}"),
+            )
+        )
+    )
     start = time.perf_counter()
     redact_trace(trace, redactor)
     assert time.perf_counter() - start < 1.0

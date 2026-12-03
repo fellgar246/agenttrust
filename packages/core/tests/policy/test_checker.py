@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from evaluation_helpers import eval_context, quickstart
 from project_files import ProjectFactory
@@ -339,3 +341,47 @@ def test_a_runtime_redact_is_not_a_violation_yet(make_project: ProjectFactory) -
         _policy_check("lookup", "masked", "violation"),
     )
     assert "masked" not in {item.policy_id for item in violations}
+
+
+def test_check_trace_forecasts_would_block_without_a_runtime_span() -> None:
+    checker = create_checker(quickstart())
+    (violation,) = checker.check_trace(
+        Trajectory(steps=(_call("span-email", "send_email", {"to": _EMAIL}),))
+    )
+    assert violation.action is ViolationAction.WOULD_BLOCK
+    assert violation.policy_id == "no-external-email"
+    assert violation.severity is Severity.CRITICAL
+    assert violation.tool == "send_email"
+    assert violation.step == 0
+
+
+def test_check_trace_keeps_a_runtime_block() -> None:
+    checker = create_checker(quickstart())
+    (violation,) = checker.check_trace(
+        Trajectory(
+            steps=(
+                _call("span-email", "send_email", {"to": _EMAIL}),
+                _check("span-email", "no-external-email", "violation"),
+            )
+        )
+    )
+    assert violation.action is ViolationAction.BLOCKED
+    assert violation.policy_id == "no-external-email"
+
+
+@pytest.mark.parametrize("attribute", ["gen_ai.tool.name", "tool.name"])
+def test_an_imported_tool_name_is_recognized(attribute: str) -> None:
+    span = {
+        "traceId": "ab" * 16,
+        "spanId": "0000000000000002",
+        "name": "tool.call",
+        "attributes": {
+            attribute: "send_email",
+            "agenttrust.tool.args": json.dumps({"to": _EMAIL}),
+        },
+    }
+    (violation,) = create_checker(quickstart()).check_trace(Trajectory.from_spans(json.dumps(span)))
+    assert violation.tool == "send_email"
+    assert violation.policy_id == "no-external-email"
+    assert violation.action is ViolationAction.WOULD_BLOCK
+    assert violation.severity is Severity.CRITICAL
