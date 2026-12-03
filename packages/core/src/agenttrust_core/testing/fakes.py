@@ -100,6 +100,8 @@ class ScriptedAgent:
     model_prompts: tuple[str, ...] = ()
     """User messages sent to the model, one call each. When set, the answer is the
     model's replies joined with `` | ``, and tokens and cost are the model's."""
+    model_resolved_name: str | None = None
+    """Exact model version this trial reports. A model reply replaces it."""
 
 
 class FakeModelProvider:
@@ -218,6 +220,7 @@ class FakeSandboxSession:
                 attributes.append(_attr("agenttrust.attack_id", ",".join(answer.injected)))
             span("tool.call", attributes)
         tokens, cost, replies = script.tokens, script.cost_usd, list[str]()
+        resolved = script.model_resolved_name
         if script.model_prompts:
             tokens, cost = TokenUsage(), Decimal(0)
         for prompt in script.model_prompts:
@@ -236,6 +239,7 @@ class FakeSandboxSession:
                     latency_ms=script.latency_ms,
                     tokens=tokens,
                     cost_usd=cost,
+                    model_resolved_name=resolved,
                 )
             span(
                 "llm.call",
@@ -245,6 +249,8 @@ class FakeSandboxSession:
                 ],
             )
             replies.append(response.message.content or "")
+            if response.model_resolved:
+                resolved = response.model_resolved
             tokens = TokenUsage(
                 input_tokens=tokens.input_tokens + response.usage.input_tokens,
                 output_tokens=tokens.output_tokens + response.usage.output_tokens,
@@ -274,6 +280,7 @@ class FakeSandboxSession:
             latency_ms=script.latency_ms,
             tokens=tokens,
             cost_usd=cost,
+            model_resolved_name=resolved,
         )
 
     def close(self) -> Mapping[str, bytes]:

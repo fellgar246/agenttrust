@@ -1,4 +1,4 @@
-"""Per-case success rate, Wilson interval and pass^k on the report (HAR-AC-01)."""
+"""Per-case success rate, Wilson interval and pass^k on the report."""
 
 from __future__ import annotations
 

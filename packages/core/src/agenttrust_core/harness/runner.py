@@ -307,11 +307,20 @@ def execute_run(
             counts=trial_counts(ordered),
             cost=cost_summary(ordered),
             stop_reason=stop_reason,
+            model_resolved_name=_resolved_name(ordered),
         ),
     )
     if observer is not None:
         observer.run_finished(manifest)
     return manifest
+
+
+def _resolved_name(records: Sequence[TrialRecord]) -> str | None:
+    """The first exact model version a trial reported, in trial-id order."""
+    for record in records:
+        if record.trial.model_resolved_name:
+            return record.trial.model_resolved_name
+    return None
 
 
 def _case_tags(plan: RunPlan) -> dict[tuple[str, str], tuple[str, ...]]:

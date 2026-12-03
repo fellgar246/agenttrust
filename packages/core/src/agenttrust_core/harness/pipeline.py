@@ -408,6 +408,7 @@ class TrialRunner:
             tokens=result.tokens,
             cost_usd=result.cost_usd,
             error=error,
+            model_resolved_name=result.model_resolved_name,
             campaign=trial.campaign,
             attack_id=trial.case.attack_ref,
         )

@@ -163,8 +163,16 @@ class BlobResultStore:
             if not isinstance(update, RunUpdate):
                 update = update(manifest)
             changes = {name: value for name, value in update if value is not None}
+            resolved = changes.pop("model_resolved_name", None)
             run = Run.model_validate({**manifest.run.model_dump(), **changes})
-            updated = RunManifest.model_validate({**manifest.model_dump(), "run": run})
+            agent = manifest.agent_version
+            if isinstance(resolved, str):
+                agent = agent.model_copy(
+                    update={"model": agent.model.model_copy(update={"resolved_name": resolved})}
+                )
+            updated = RunManifest.model_validate(
+                {**manifest.model_dump(), "run": run, "agent_version": agent}
+            )
             self._objects.put(layout.manifest_key(run_id), _encode(updated), content_type=_JSON)
             return updated
 

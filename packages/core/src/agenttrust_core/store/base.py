@@ -36,6 +36,8 @@ class RunUpdate(ATModel):
     cost: CostSummary | None = None
     counts: TrialCounts | None = None
     stop_reason: RunStopReason | None = None
+    model_resolved_name: str | None = None
+    """Exact model version to store on ``agent_version.model``. The first one a trial reports."""
 
 
 class RunFilter(ATModel):

@@ -371,6 +371,20 @@ def test_last_failed_ignores_a_run_of_a_different_agent(project: Path) -> None:
 
 
 @pytest.mark.usefixtures("backend")
+def test_a_latest_model_warns_before_the_run_starts(project: Path) -> None:
+    edit(
+        project / "agenttrust.yaml",
+        "name: ${AGENT_MODEL:-claude-sonnet-5-5-20261001}",
+        "name: gpt-5-mini-latest",
+    )
+    result = invoke("run", "--project", str(project))
+    assert result.exit_code == 0, result.output
+    warning = "model name 'gpt-5-mini-latest' is a moving alias"
+    assert f"warning: {warning}" in result.stderr
+    assert warning in result.stdout
+
+
+@pytest.mark.usefixtures("backend")
 def test_min_severity_and_tags_filter_cases(project: Path) -> None:
     result = invoke("run", "--project", str(project), "--min-severity", "high", "--tag", "refunds")
     assert result.exit_code == 0, result.output

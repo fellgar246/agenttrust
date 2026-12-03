@@ -48,7 +48,13 @@ from agenttrust_core.models.domain import RunManifest, TrialRecord
 from agenttrust_core.models.enums import ModelMode, RunStatus, RunTrigger, SandboxProfile, Severity
 from agenttrust_core.providers.local import EnvSecretStore
 from agenttrust_core.redaction import Redactor
-from agenttrust_core.reporting import REPORT_FILES, ReportFormat, build_report, write_reports
+from agenttrust_core.reporting import (
+    REPORT_FILES,
+    ReportFormat,
+    build_report,
+    model_alias_warning,
+    write_reports,
+)
 from agenttrust_core.store import ResultStore, open_local_store
 from agenttrust_core.store.layout import artifact_key, store_root
 
@@ -449,6 +455,9 @@ def execute(
     ci = ci_provider() is not None
     if unsafe and not ci:
         errors.print(Text(text("run.summary.warning", message=text("run.unsafe_local")), "yellow"))
+    moving = model_alias_warning(loaded.manifest.agent.model.name)
+    if moving is not None:
+        errors.print(Text(text("run.summary.warning", message=moving), "yellow"))
     options = RunOptions(
         filter=CaseFilter(
             suites=frozenset(suite or ()),

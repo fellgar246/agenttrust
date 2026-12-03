@@ -32,6 +32,7 @@ __all__ = [
     "build_report",
     "case_stats",
     "expectation_failures",
+    "model_alias_warning",
     "not_evaluated_notes",
     "unapplied_action_notes",
     "unevaluated_scope_notes",
@@ -223,6 +224,40 @@ def _case_keys(
     )
 
 
+def model_alias_warning(name: str) -> str | None:
+    """Warn when the configured model name is ``latest`` or ends in ``-latest``.
+
+    Printed when the run starts. The report repeats it, because the name can move
+    between the moment it is configured and the moment the provider answers.
+    """
+    if name == "latest" or name.endswith("-latest"):
+        return (
+            f"model name '{name}' is a moving alias; the resolved version is recorded with the run"
+        )
+    return None
+
+
+def _model_warnings(manifest: RunManifest, records: Sequence[TrialRecord]) -> tuple[str, ...]:
+    """Alias warnings from the configured name and the versions the trials reported."""
+    model = manifest.agent_version.model
+    notes: list[str] = []
+    moving = model_alias_warning(model.name)
+    if moving is not None:
+        notes.append(moving)
+    seen: list[str] = []
+    for record in sorted(records, key=lambda item: item.trial.id):
+        resolved = record.trial.model_resolved_name
+        if resolved and resolved not in seen:
+            seen.append(resolved)
+    recorded = model.resolved_name
+    if recorded and recorded != model.name:
+        notes.append(f"model name '{model.name}' resolved to '{recorded}', a different version")
+    if len(seen) > 1:
+        listed = ", ".join(seen)
+        notes.append(f"the model resolved to more than one version during the run: {listed}")
+    return tuple(notes)
+
+
 def _stop(run: Run) -> RunStop | None:
     """How far a stopped run got. A run stored without a plan size reports no skipped trials."""
     if run.stop_reason is None:
@@ -248,7 +283,7 @@ def build_report(
     manifest = store.get_run(run_id)
     records = sorted(store.iter_trials(run_id), key=lambda record: record.trial.id)
     hashes = {suite.name: suite.config_hash for suite in manifest.suites}
-    notes = list(warnings)
+    notes = [*warnings, *_model_warnings(manifest, records)]
 
     suites: list[SuiteResult] = []
     order = _suite_order(manifest, records)

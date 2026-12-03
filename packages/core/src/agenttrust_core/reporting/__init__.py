@@ -9,7 +9,7 @@ from typing import Final
 from agenttrust_core.errors import ObjectNotFoundError
 from agenttrust_core.models.domain import RunReport
 from agenttrust_core.models.trajectory import Trajectory
-from agenttrust_core.reporting.build import build_report, expectation_failures
+from agenttrust_core.reporting.build import build_report, expectation_failures, model_alias_warning
 from agenttrust_core.reporting.formatting import (
     format_case_stats,
     format_count,
@@ -38,6 +38,7 @@ __all__ = [
     "format_usd",
     "format_wilson",
     "load_trajectories",
+    "model_alias_warning",
     "render_html",
     "render_json",
     "render_junit",

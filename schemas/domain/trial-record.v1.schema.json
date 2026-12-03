@@ -283,6 +283,19 @@
           "default": null,
           "title": "Latency Ms"
         },
+        "model_resolved_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Exact model version this trial ran, from the provider or the cassette.",
+          "title": "Model Resolved Name"
+        },
         "output": {
           "anyOf": [
             {

@@ -64,6 +64,8 @@ class Trial(ATModel):
     error: ErrorInfo | None = None
     infra_retries: NonNegativeInt = 0
     """How many times a retryable platform error was tried again. Only the last try is stored."""
+    model_resolved_name: str | None = None
+    """Exact model version this trial ran, from the provider or the cassette."""
     campaign: Slug | None = None
     """Attack campaign that produced this trial. ``None`` for a clean suite trial."""
     attack_id: AttackId | None = None
