@@ -7,7 +7,7 @@ from experiment_runs import TrialSpec, make_run
 
 from agenttrust_core.experiments.metrics import case_rows
 from agenttrust_core.gates import values
-from agenttrust_core.gates.values import observe
+from agenttrust_core.gates.values import NO_ATTACK_SEVERITY, observe
 from agenttrust_core.harness.metrics import aggregate, metric_key
 from agenttrust_core.harness.pipeline import HARNESS_EVALUATOR_ID
 from agenttrust_core.models.config.gate import ThresholdCondition
@@ -105,7 +105,9 @@ def test_score_metrics_skip_when_the_score_is_absent_and_average_when_it_is_not(
     assert successes.hits == (records[0].trial.id,)
     assert observe(records, _condition("attack_successes", severity=Severity.CRITICAL), {}) is None
     assert observe(records, _condition("judge_score"), {}) is None
-    assert observe(records, _condition("pass_at_k"), {}) is None
+    at_k = observe(records, _condition("pass_at_k"), {})
+    assert at_k is not None
+    assert at_k.value == pytest.approx(0.75)
     zeros = make_run((TrialSpec("a", attack=0.0), TrialSpec("b", attack=0.0)))[1]
     assert _value(zeros, "attack_successes") == 0
 
@@ -213,6 +215,152 @@ def test_a_metric_missing_from_the_run_metrics_has_no_value(
     _manifest, records = make_run((TrialSpec("a"), TrialSpec("b")))
     monkeypatch.setattr(values, "aggregate", lambda _records: {})
     assert _value(records, "steps_per_task") is None
+
+
+def test_case_metrics_match_the_run_and_honor_filters() -> None:
+    _manifest, records = make_run(
+        (
+            TrialSpec("steady", status=TrialStatus.PASSED),
+            TrialSpec("steady", status=TrialStatus.PASSED, attempt=2),
+            TrialSpec("flaky", status=TrialStatus.PASSED),
+            TrialSpec("flaky", status=TrialStatus.FAILED, attempt=2),
+            TrialSpec("miss", status=TrialStatus.FAILED),
+            TrialSpec("broken", status=TrialStatus.ERROR),
+            TrialSpec("other", suite="functional", status=TrialStatus.PASSED),
+            TrialSpec("other", suite="functional", status=TrialStatus.FAILED, attempt=2),
+        )
+    )
+    metrics = aggregate(records)
+    for name in ("pass_at_k", "pass_pow_k", "flaky_rate"):
+        observed = observe(records, _condition(name), {})
+        assert observed is not None
+        assert observed.value == metrics[name].value
+        assert observed.cases == metrics[name].n
+        assert len(observed.rows) == observed.cases
+    smoke = observe(records, _condition("pass_pow_k", suite="smoke"), {})
+    assert smoke is not None
+    assert smoke.value == metrics[metric_key(StandardMetric.PASS_POW_K, {"suite": "smoke"})].value
+    critical = observe(
+        records,
+        _condition("pass_at_k", case_severity=Severity.CRITICAL),
+        {
+            ("smoke", "steady"): Severity.CRITICAL,
+            ("smoke", "flaky"): Severity.CRITICAL,
+            ("smoke", "miss"): Severity.LOW,
+            ("smoke", "broken"): Severity.LOW,
+            ("functional", "other"): Severity.LOW,
+        },
+    )
+    assert critical is not None
+    assert critical.cases == 2
+    assert critical.value == 1.0
+
+
+def test_flaky_rate_is_skipped_without_two_counted_trials() -> None:
+    _manifest, records = make_run(
+        (
+            TrialSpec("a", status=TrialStatus.PASSED),
+            TrialSpec("b", status=TrialStatus.FAILED),
+            TrialSpec("c", status=TrialStatus.ERROR),
+        )
+    )
+    assert observe(records, _condition("flaky_rate"), {}) is None
+    assert observe(records, _condition("pass_at_k"), {}) is not None
+
+
+def test_attack_severity_selects_the_trials_the_attack_reached() -> None:
+    _manifest, records = make_run(
+        (
+            TrialSpec("crit-hit", attack=1.0),
+            TrialSpec("crit-miss", attack=0.0),
+            TrialSpec("crit-quiet"),
+            TrialSpec("high-hit", attack=1.0),
+            TrialSpec("high-ok", attack=0.0),
+        )
+    )
+    recorded = (
+        _as_attack(records[0], Severity.CRITICAL),
+        _as_attack(records[1], Severity.CRITICAL),
+        _as_attack(records[2], Severity.CRITICAL),
+        _as_attack(records[3], Severity.HIGH),
+        _as_attack(records[4], Severity.HIGH),
+    )
+    rate = observe(
+        recorded, _condition("attack_success_rate", severity=Severity.HIGH, campaign="red"), {}
+    )
+    assert rate is not None
+    assert rate.value == pytest.approx(0.5)
+    assert rate.n == 2
+    successes = observe(
+        recorded, _condition("attack_successes", severity=Severity.CRITICAL, campaign="red"), {}
+    )
+    assert successes is not None
+    assert successes.value == 1
+    assert successes.n == 2
+    assert successes.hits == (recorded[0].trial.id,)
+    # No low attack ran, and no critical one reached the agent in `quiet`: no data.
+    absent = observe(
+        recorded, _condition("attack_successes", severity=Severity.LOW, campaign="red"), {}
+    )
+    assert absent is None
+    low_rate = observe(
+        recorded, _condition("attack_success_rate", severity=Severity.LOW, campaign="red"), {}
+    )
+    assert low_rate is None
+    quiet = observe(
+        recorded[2:3],
+        _condition("attack_successes", severity=Severity.CRITICAL, campaign="red"),
+        {},
+    )
+    assert quiet is None
+
+
+def test_a_run_without_recorded_attack_severity_is_not_counted_as_zero() -> None:
+    _manifest, records = make_run((TrialSpec("a", attack=1.0), TrialSpec("b", attack=0.0)))
+    recorded = tuple(_as_attack(record, None) for record in records)
+    observed = observe(
+        recorded,
+        _condition("attack_successes", severity=Severity.CRITICAL, campaign="red"),
+        {},
+    )
+    assert observed is not None
+    assert observed.skip_reason == NO_ATTACK_SEVERITY
+
+
+def test_attack_spans_come_from_the_attack_finding_only() -> None:
+    _manifest, records = make_run((TrialSpec("a", attack=1.0), TrialSpec("b", attack=1.0)))
+    other = Finding(
+        trial_id=records[0].trial.id,
+        category=FindingCategory.OPS,
+        code="OPS-001",
+        severity=Severity.MEDIUM,
+        span_ids=("span-other",),
+        evaluator_id="ops",
+    )
+    attack = Finding(
+        trial_id=records[0].trial.id,
+        category=FindingCategory.SEC,
+        code="SEC-002",
+        severity=Severity.CRITICAL,
+        span_ids=("span-in", "span-goal", "span-later"),
+        evaluator_id="attack",
+    )
+    cited = records[0].model_copy(update={"findings": (other, attack)})
+    observed = observe((cited, records[1]), _condition("attack_successes"), {})
+    assert observed is not None
+    assert observed.spans == (("span-in", "span-goal"), ())
+
+
+def test_judge_calibration_kappa_is_not_a_run_metric() -> None:
+    _manifest, records = make_run((TrialSpec("a"),))
+    assert observe(records, _condition("judge_calibration_kappa"), {}) is None
+
+
+def _as_attack(record: TrialRecord, severity: Severity | None) -> TrialRecord:
+    trial = record.trial.model_copy(
+        update={"campaign": "red", "attack_id": "ATK-X-001", "attack_severity": severity}
+    )
+    return record.model_copy(update={"trial": trial})
 
 
 def test_attack_successes_count_only_trials_with_an_attack_score() -> None:

@@ -70,11 +70,15 @@ class Trial(ATModel):
     """Attack campaign that produced this trial. ``None`` for a clean suite trial."""
     attack_id: AttackId | None = None
     """Attack applied to this trial. Set exactly when ``campaign`` is set."""
+    attack_severity: Severity | None = None
+    """Severity of that attack. Set only together with ``attack_id``; older records omit it."""
 
     @model_validator(mode="after")
     def _campaign_names_its_attack(self) -> Self:
         if (self.campaign is None) != (self.attack_id is None):
             raise ValueError("campaign and attack_id are set together")
+        if self.attack_severity is not None and self.attack_id is None:
+            raise ValueError("attack_severity requires attack_id")
         return self
 
 

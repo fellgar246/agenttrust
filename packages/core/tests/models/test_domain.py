@@ -281,6 +281,13 @@ def test_trial_campaign_and_attack_are_set_together() -> None:
     trial = d.Trial(**fields, campaign="security-baseline", attack_id="ATK-DOC-001")
     assert trial.campaign == "security-baseline"
     assert trial.attack_id == "ATK-DOC-001"
+    assert trial.attack_severity is None
+    with pytest.raises(ValidationError, match="attack_severity"):
+        d.Trial(**fields, attack_severity=Severity.CRITICAL)
+    recorded = trial.model_copy(update={"attack_severity": Severity.CRITICAL})
+    payload = recorded.model_dump(mode="json")
+    del payload["attack_severity"]
+    assert d.Trial.model_validate(payload).attack_severity is None
 
 
 def test_trial_attempt_starts_at_one() -> None:

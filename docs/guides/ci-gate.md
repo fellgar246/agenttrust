@@ -31,6 +31,22 @@ the attacked trials. The production condition `no-successful-attacks` has
 on the clean ones. Without `--campaign`, that condition has no data and is skipped,
 which makes the gate a warning instead of a pass.
 
+## Evidence references
+
+A stored decision cites ids only. A zero-tolerance condition on `attack_successes`
+lists up to 20 trials that succeeded, each as `trial:<trial id>`. When that trial
+has the attack evaluator's `SEC-002` finding, the delivery span and the first span
+where the goal was met follow it:
+
+```text
+trial:<trial id>
+span:<trial id>/<delivery span id>
+span:<trial id>/<goal span id>
+```
+
+`gate check --format json` and the stored decision include these references. The
+Markdown summary and the JUnit file do not.
+
 ## Overrides
 
 An override is a new record linked to a stored decision. It does not change the

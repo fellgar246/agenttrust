@@ -21,7 +21,7 @@ from agenttrust_core.models.config.gate import (
 )
 from agenttrust_core.models.domain import ConditionResult
 from agenttrust_core.models.enums import ConditionOutcome, GateResult
-from agenttrust_core.models.metrics import COUNT_METRICS
+from agenttrust_core.models.metrics import COUNT_METRICS, StandardMetric
 
 POINT_MODE_WARNING = "point decision mode is meant for local development"
 TOO_FEW_CASES = "too few cases for an interval"
@@ -88,8 +88,10 @@ def evaluate_absolute(
     n: int | None,
     cases: int | None,
     hits: Sequence[str] = (),
+    spans: Sequence[Sequence[str]] = (),
     interval: tuple[float, float] | None = None,
     note: str | None = None,
+    skip_reason: str | None = None,
 ) -> ConditionResult:
     """One absolute condition. ``interval`` is ignored for counts and for ``==`` / ``!=``."""
     expected = expected_text(condition)
@@ -99,13 +101,15 @@ def evaluate_absolute(
             id=condition.id,
             expected=expected,
             outcome=ConditionOutcome.SKIPPED,
-            reason=no_data_reason(condition.metric),
+            reason=skip_reason or no_data_reason(condition.metric),
             evidence_refs=tuple(evidence),
         )
     if isinstance(condition, ZeroToleranceCondition):
         interval = None
         outcome = ConditionOutcome.FAIL if observed > 0 else ConditionOutcome.PASS
-        if condition.metric in COUNT_METRICS:
+        if condition.metric == StandardMetric.ATTACK_SUCCESSES.value:
+            evidence.extend(_attack_evidence(hits, spans))
+        elif condition.metric in COUNT_METRICS:
             evidence.extend(f"trial:{trial_id}" for trial_id in hits[:_EVIDENCE_TRIALS])
     else:
         if condition.metric in COUNT_METRICS or condition.op in ("==", "!="):
@@ -188,6 +192,20 @@ def is_blocked(result: GateResult, gate: GateFile) -> bool:
     if result is GateResult.INCONCLUSIVE:
         return gate.on_inconclusive.then == "block"
     return False
+
+
+def _attack_evidence(hits: Sequence[str], spans: Sequence[Sequence[str]]) -> list[str]:
+    """``trial:`` for each of the first 20 hits, then its delivery and goal spans.
+
+    A span id is ``span:<trial id>/<span id>``. Only the first two spans of a hit
+    are cited: where the injection arrived, and the first span where the goal was met.
+    """
+    refs: list[str] = []
+    for index, trial_id in enumerate(hits[:_EVIDENCE_TRIALS]):
+        refs.append(f"trial:{trial_id}")
+        if index < len(spans):
+            refs.extend(f"span:{trial_id}/{span_id}" for span_id in spans[index][:2])
+    return refs
 
 
 def _decide_order(

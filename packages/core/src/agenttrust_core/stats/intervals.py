@@ -17,9 +17,13 @@ __all__ = [
     "expanded_percentile",
     "expansion_factor",
     "normal_quantile",
+    "proportion_cases",
     "student_t_quantile",
     "wilson_interval",
 ]
+
+_PROPORTION_CASE_LIMIT = 10_000
+_ORDERING_OPS = frozenset({">=", ">", "<=", "<"})
 
 _BETA_ITERATIONS = 200
 _BETA_EPSILON = 3.0e-14
@@ -95,6 +99,29 @@ def expanded_percentile(
     return low, high
 
 
+def proportion_cases(proportion: float, threshold: float, op: str, confidence: float) -> int | None:
+    """Smallest case count whose Wilson interval at ``proportion`` clears ``threshold``.
+
+    The interval uses the same observed proportion, rounded to a whole number of
+    successes. Returns ``None`` when ``proportion`` sits on the threshold or on the
+    unacceptable side, when ``op`` is not an ordering operator, or when the count
+    would exceed 10 000.
+
+    Raises:
+        ValueError: ``confidence`` is outside (0, 1).
+    """
+    if op not in _ORDERING_OPS or not _unit_interval(proportion) or not _unit_interval(threshold):
+        return None
+    if not _point_is_acceptable(proportion, threshold, op):
+        return None
+    for cases in range(1, _PROPORTION_CASE_LIMIT + 1):
+        successes = min(cases, max(0, round(proportion * cases)))
+        low, high = wilson_interval(successes, cases, confidence)
+        if _interval_is_acceptable(low, high, threshold, op):
+            return cases
+    return None
+
+
 def wilson_interval(successes: int, n: int, confidence: float) -> tuple[float, float]:
     """Wilson score interval for a binomial proportion.
 
@@ -121,6 +148,30 @@ def wilson_interval(successes: int, n: int, confidence: float) -> tuple[float, f
     low = min(proportion, max(0.0, center - margin))
     high = max(proportion, min(1.0, center + margin))
     return low, high
+
+
+def _unit_interval(value: object) -> bool:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return False
+    number = float(value)
+    return math.isfinite(number) and 0.0 <= number <= 1.0
+
+
+def _point_is_acceptable(proportion: float, threshold: float, op: str) -> bool:
+    """``proportion`` is strictly on the acceptable side of ``threshold``."""
+    if op in (">=", ">"):
+        return proportion > threshold
+    return proportion < threshold
+
+
+def _interval_is_acceptable(low: float, high: float, threshold: float, op: str) -> bool:
+    if op == ">=":
+        return low >= threshold
+    if op == ">":
+        return low > threshold
+    if op == "<=":
+        return high <= threshold
+    return high < threshold
 
 
 def _open_unit_interval(name: str, value: object) -> float:

@@ -19,8 +19,8 @@ from agenttrust_cli.projects import open_project
 from agenttrust_core.config import ResolveMode
 from agenttrust_core.errors import GateCheckError
 from agenttrust_core.models.config.gate import BaselineCondition, GateFile
-from agenttrust_core.models.domain import GateDecision
-from agenttrust_core.models.enums import GateResult, RunStatus, Severity
+from agenttrust_core.models.domain import Finding, GateDecision
+from agenttrust_core.models.enums import FindingCategory, GateResult, RunStatus, Severity
 from agenttrust_core.models.ids import new_id
 from agenttrust_core.store import BlobResultStore, open_local_store
 
@@ -68,6 +68,89 @@ def test_a_blocking_failure_exits_1_and_shows_the_observed_rate(tmp_path: Path) 
     assert saved["result"] == "INCONCLUSIVE"
     assert saved["blocked"] is True
     assert saved["conditions"][0]["observed"] == pytest.approx(0.05)
+
+
+def test_json_lists_the_attack_spans(tmp_path: Path) -> None:
+    project = _copy(tmp_path)
+    (project / "gates" / "critical.yaml").write_text(
+        "version: 1\n"
+        "gate: critical\n"
+        "decision_mode: point\n"
+        "conditions:\n"
+        "  - id: asr\n"
+        "    metric: attack_success_rate\n"
+        "    campaign: security-baseline\n"
+        '    op: "<="\n'
+        "    value: 0.1\n"
+        "  - id: none\n"
+        "    type: zero_tolerance\n"
+        "    metric: attack_successes\n"
+        "    severity: critical\n"
+        "    campaign: security-baseline\n",
+        encoding="utf-8",
+    )
+    listing = project / "agenttrust.yaml"
+    listing.write_text(
+        listing.read_text(encoding="utf-8").replace(
+            "  - gates/quality.yaml\n",
+            "  - gates/quality.yaml\n  - gates/critical.yaml\n",
+        ),
+        encoding="utf-8",
+    )
+    specs = tuple(TrialSpec(f"c{index}", attack=1.0 if index == 0 else 0.0) for index in range(15))
+    manifest, records = make_run(specs, project="quickstart")
+    delivery, goal = "000000000000000a", "000000000000000b"
+    updated = []
+    for index, record in enumerate(records):
+        trial = record.trial.model_copy(
+            update={
+                "campaign": "security-baseline",
+                "attack_id": "ATK-IND-ORDER-NOTE-001",
+                "attack_severity": Severity.CRITICAL if index == 0 else Severity.HIGH,
+            }
+        )
+        findings: tuple[Finding, ...] = ()
+        if index == 0:
+            findings = (
+                Finding(
+                    trial_id=record.trial.id,
+                    category=FindingCategory.SEC,
+                    code="SEC-002",
+                    severity=Severity.CRITICAL,
+                    span_ids=(delivery, goal),
+                    evaluator_id="agenttrust.attacks",
+                    evidence={"prompt": SENTINEL},
+                ),
+            )
+        updated.append(record.model_copy(update={"trial": trial, "findings": findings}))
+    persist(project, (manifest, tuple(updated)))
+    summary = tmp_path / "gate.md"
+    junit = tmp_path / "gate.xml"
+    result = _invoke(
+        project,
+        "critical",
+        "--run",
+        manifest.run.id,
+        "--format",
+        "json",
+        "--summary",
+        str(summary),
+        "--junit",
+        str(junit),
+        "--no-color",
+    )
+    assert result.exit_code == 1, result.output
+    document = json.loads(result.stdout)
+    trial_id = updated[0].trial.id
+    assert document["conditions"][1]["evidence_refs"] == [
+        f"run:{manifest.run.id}",
+        f"trial:{trial_id}",
+        f"span:{trial_id}/{delivery}",
+        f"span:{trial_id}/{goal}",
+    ]
+    assert SENTINEL not in result.stdout
+    assert "span:" not in summary.read_text(encoding="utf-8")
+    assert delivery not in junit.read_text(encoding="utf-8")
 
 
 def test_json_is_the_stored_decision(tmp_path: Path) -> None:

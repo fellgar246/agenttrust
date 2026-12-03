@@ -188,8 +188,12 @@ def runs(draw: st.DrawFn, *, agent_version_id: str | None = None) -> d.Run:
     )
 
 
+attack_ids = st.from_regex(r"ATK-[A-Z0-9]{1,6}(-[A-Z0-9]{1,4}){0,2}", fullmatch=True)
+
+
 @st.composite
 def trials(draw: st.DrawFn, *, trial_id: str | None = None) -> d.Trial:
+    attacked = draw(st.booleans())
     return d.Trial(
         id=trial_id or draw(ids("trl")),
         run_id=draw(ids("run")),
@@ -213,6 +217,9 @@ def trials(draw: st.DrawFn, *, trial_id: str | None = None) -> d.Trial:
                 retryable=st.booleans(),
             )
         ),
+        campaign=draw(slugs) if attacked else None,
+        attack_id=draw(attack_ids) if attacked else None,
+        attack_severity=draw(st.none() | st.sampled_from(Severity)) if attacked else None,
     )
 
 

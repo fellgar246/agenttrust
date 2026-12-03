@@ -278,23 +278,35 @@ def _condition(
         observed = observe(records, condition, severities)
         interval = None
         note = None
-        if observed is not None and gate.decision_mode == "interval":
-            interval, note = condition_interval(
-                observed,
-                condition,
-                confidence=gate.confidence,
-                resamples=options.resamples,
-                seed=interval_seed(run_id, gate_version, condition.id),
-            )
+        value = n = cases = None
+        hits: tuple[str, ...] = ()
+        spans: tuple[tuple[str, ...], ...] = ()
+        skip_reason = None if observed is None else observed.skip_reason
+        if observed is not None and skip_reason is None:
+            value = observed.value
+            n = observed.n
+            cases = observed.cases
+            hits = observed.hits
+            spans = observed.spans
+            if gate.decision_mode == "interval":
+                interval, note = condition_interval(
+                    observed,
+                    condition,
+                    confidence=gate.confidence,
+                    resamples=options.resamples,
+                    seed=interval_seed(run_id, gate_version, condition.id),
+                )
         result = evaluate_absolute(
             condition,
             run_id=run_id,
-            observed=None if observed is None else observed.value,
-            n=None if observed is None else observed.n,
-            cases=None if observed is None else observed.cases,
-            hits=() if observed is None else observed.hits,
+            observed=value,
+            n=n,
+            cases=cases,
+            hits=hits,
+            spans=spans,
             interval=interval,
             note=note,
+            skip_reason=skip_reason,
         )
         if result.outcome is ConditionOutcome.INCONCLUSIVE and observed is not None:
             extra = suggested_note(observed, condition, confidence=gate.confidence)

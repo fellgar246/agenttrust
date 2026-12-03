@@ -31,9 +31,9 @@ from agenttrust_core.models.config import (
     ToolNotCalledExpectation,
     ToolOrderExpectation,
 )
-from agenttrust_core.models.config.gate import ThresholdCondition
+from agenttrust_core.models.config.gate import BaselineCondition, ThresholdCondition
 from agenttrust_core.models.enums import AttackVector
-from agenttrust_core.models.metrics import METRIC_CLASS
+from agenttrust_core.models.metrics import METRIC_CLASS, equality_ignores_interval
 
 __all__ = [
     "CORE_ADAPTERS",
@@ -304,6 +304,17 @@ def _gate_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
                     suggestion="use an ordering operator, or set decision_mode to point",
                     severity="warning",
                 )
+            if (
+                isinstance(condition, BaselineCondition)
+                and METRIC_CLASS.get(condition.metric) == "per_case"
+            ):
+                yield project.issue(
+                    IssueCode.PER_CASE_BASELINE,
+                    file,
+                    (*path, "metric"),
+                    f"{condition.metric} is not compared against a baseline yet",
+                    severity="warning",
+                )
         yield from _requirement_rules(project, loaded.model.gate, file, loaded.model.requires)
 
 
@@ -312,8 +323,7 @@ def _equality_ignores_interval(decision_mode: str, condition: object) -> bool:
         return False
     if condition.op not in ("==", "!="):
         return False
-    kind = METRIC_CLASS.get(condition.metric)
-    return kind in ("rate", "percentile") or condition.metric.startswith("x-")
+    return equality_ignores_interval(condition.metric)
 
 
 def _requirement_rules(

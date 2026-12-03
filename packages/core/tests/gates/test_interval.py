@@ -12,8 +12,10 @@ from agenttrust_core.gates import GateOptions, check_gate
 from agenttrust_core.gates.interval import suggested_note, uses_interval
 from agenttrust_core.gates.rules import POINT_MODE_WARNING, RERUN_WARNING, TOO_FEW_CASES
 from agenttrust_core.gates.values import Observed
+from agenttrust_core.harness.metrics import aggregate
 from agenttrust_core.models.config.gate import GateFile, ThresholdCondition, ZeroToleranceCondition
 from agenttrust_core.models.enums import ConditionOutcome, GateResult, Severity, TrialStatus
+from agenttrust_core.stats import wilson_interval
 
 
 def _gate(*conditions: object, **kwargs: object) -> GateFile:
@@ -188,6 +190,81 @@ def _order(op: str, value: float, observed: float, low: float, high: float) -> C
             return ConditionOutcome.FAIL
         return ConditionOutcome.INCONCLUSIVE
     raise AssertionError(op)
+
+
+def test_three_perfect_cases_stay_inconclusive_until_the_wilson_interval_clears(
+    tmp_path: Path,
+) -> None:
+    perfect = tuple(TrialSpec(f"c{index}") for index in range(3))
+    manifest, records = make_run(perfect)
+    store = persist(tmp_path, (manifest, records))
+    gate = _gate(ThresholdCondition(id="power", metric="pass_pow_k", op=">=", value=0.9))
+    decision = check_gate(store, project_for(gate), "production", manifest.run.id)
+    condition = decision.conditions[0]
+    low, high = wilson_interval(3, 3, 0.95)
+    assert condition.outcome is ConditionOutcome.INCONCLUSIVE
+    assert condition.observed == 1
+    assert condition.ci_low == pytest.approx(low)
+    assert condition.ci_high == pytest.approx(high)
+    assert condition.ci_low == pytest.approx(0.44, abs=0.01)
+    assert condition.ci_high == pytest.approx(1)
+    assert condition.reason is not None
+    assert "suggested cases" in condition.reason
+
+    many = tuple(TrialSpec(f"c{index}") for index in range(40))
+    wide_run, wide_records = make_run(many)
+    store = persist(tmp_path, (wide_run, wide_records))
+    passed = check_gate(store, project_for(gate), "production", wide_run.run.id)
+    found = passed.conditions[0]
+    assert found.outcome is ConditionOutcome.PASS
+    assert found.ci_low is not None
+    assert found.ci_low >= 0.9
+    assert found.ci_low == pytest.approx(wilson_interval(40, 40, 0.95)[0])
+
+
+def test_pass_pow_interval_matches_the_run(tmp_path: Path) -> None:
+    manifest, records = make_run(
+        (
+            TrialSpec("a", status=TrialStatus.PASSED),
+            TrialSpec("a", status=TrialStatus.PASSED, attempt=2),
+            TrialSpec("b", status=TrialStatus.PASSED),
+            TrialSpec("b", status=TrialStatus.FAILED, attempt=2),
+            TrialSpec("c", status=TrialStatus.FAILED),
+            TrialSpec("d", status=TrialStatus.ERROR),
+        )
+    )
+    store = persist(tmp_path, (manifest, records))
+    gate = _gate(ThresholdCondition(id="power", metric="pass_pow_k", op=">=", value=0))
+    decision = check_gate(store, project_for(gate), "production", manifest.run.id)
+    power = aggregate(records)["pass_pow_k"]
+    condition = decision.conditions[0]
+    assert condition.observed == power.value
+    assert (condition.ci_low, condition.ci_high) == (power.ci_low, power.ci_high)
+
+
+def test_one_case_of_a_per_case_metric_is_decided_by_the_point(tmp_path: Path) -> None:
+    manifest, records = make_run((TrialSpec("only"),))
+    store = persist(tmp_path, (manifest, records))
+    gate = _gate(ThresholdCondition(id="power", metric="pass_pow_k", op=">=", value=0.9))
+    decision = check_gate(store, project_for(gate), "production", manifest.run.id)
+    condition = decision.conditions[0]
+    assert condition.outcome is ConditionOutcome.PASS
+    assert condition.ci_low is None
+    assert condition.reason is not None
+    assert TOO_FEW_CASES in condition.reason
+
+
+def test_per_case_ordering_uses_an_interval_and_equality_does_not() -> None:
+    assert uses_interval(ThresholdCondition(id="p", metric="pass_pow_k", op=">=", value=0.9))
+    assert uses_interval(ThresholdCondition(id="f", metric="flaky_rate", op="<", value=0.2))
+    equal = ThresholdCondition(id="eq", metric="pass_pow_k", op="==", value=1)
+    assert uses_interval(equal) is False
+
+
+def test_a_per_case_proportion_on_the_wrong_side_has_no_suggested_cases() -> None:
+    observed = Observed(value=1 / 3, n=3, cases=3, rows=((0.0,), (0.0,), (1.0,)))
+    condition = ThresholdCondition(id="power", metric="pass_pow_k", op=">=", value=0.9)
+    assert suggested_note(observed, condition, confidence=0.95) is None
 
 
 def test_an_ordered_count_does_not_use_an_interval() -> None:

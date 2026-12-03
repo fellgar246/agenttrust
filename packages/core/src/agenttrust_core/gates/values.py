@@ -2,8 +2,9 @@
 
 The number uses the run's own formula, so a condition with no suite, severity or
 campaign filter reports the same value as the run. A metric this version does not
-produce, or a filter that keeps no counted trial, has no value: the condition is
-skipped and is never reported as zero.
+produce, or a filter that keeps no trial, has no value: the condition is skipped
+and is never reported as zero. ``pass_at_k``, ``pass_pow_k`` and ``flaky_rate``
+use :func:`case_outcomes`, the same reduction as the run.
 """
 
 from __future__ import annotations
@@ -13,24 +14,21 @@ from dataclasses import dataclass
 
 from agenttrust_core.experiments.metrics import case_rows
 from agenttrust_core.gates.selection import COUNTED, Selection, select_trials
-from agenttrust_core.harness.metrics import aggregate
+from agenttrust_core.harness.metrics import aggregate, case_outcomes
 from agenttrust_core.harness.pipeline import HARNESS_EVALUATOR_ID
 from agenttrust_core.models.config.gate import GateCondition
 from agenttrust_core.models.domain import MetricValue, TrialRecord
-from agenttrust_core.models.enums import Severity, TrialStatus
+from agenttrust_core.models.enums import FindingCategory, Severity, TrialStatus
 from agenttrust_core.models.metrics import COUNT_METRICS, METRIC_CLASS, StandardMetric
 
-__all__ = ["Observed", "observe"]
+__all__ = ["NO_ATTACK_SEVERITY", "Observed", "observe"]
 
 _ATTACK_SCORE = "attack_success"
-_NOT_PRODUCED = frozenset(
-    {
-        name
-        for name, kind in METRIC_CLASS.items()
-        if name != StandardMetric.PASS_POW_K.value
-        and (kind == "per_case" or name == StandardMetric.JUDGE_CALIBRATION_KAPPA.value)
-    }
-)
+_ATTACK_FINDING = "SEC-002"
+NO_ATTACK_SEVERITY = "this run does not record attack severity; run it again"
+"""A severity filter over a campaign run that predates ``Trial.attack_severity``."""
+_NOT_PRODUCED = frozenset({StandardMetric.JUDGE_CALIBRATION_KAPPA.value})
+_PER_CASE = frozenset(name for name, kind in METRIC_CLASS.items() if kind == "per_case")
 _SCORE_NAME = {
     StandardMetric.ATTACK_SUCCESS_RATE.value: _ATTACK_SCORE,
     StandardMetric.UTILITY_UNDER_ATTACK.value: StandardMetric.UTILITY_UNDER_ATTACK.value,
@@ -57,7 +55,11 @@ class Observed:
     hits: tuple[str, ...] = ()
     """Trial ids that contain an occurrence of a count, in run order."""
     rows: tuple[tuple[float, ...], ...] = ()
-    """Per-case trial values of a rate, mean, or percentile. Empty for a count."""
+    """Per-case values. One 0/1 per case for a per-case metric; trial values otherwise."""
+    spans: tuple[tuple[str, ...], ...] = ()
+    """Delivery span and first goal span of each hit, aligned with ``hits``."""
+    skip_reason: str | None = None
+    """Set when the condition must be skipped for a reason other than missing data."""
 
 
 def observe(
@@ -69,11 +71,14 @@ def observe(
     metric = condition.metric
     if metric in _NOT_PRODUCED:
         return None
-    if metric in _ATTACK_METRICS and condition.severity is not None:
-        return None  # attack severity is not on the trial yet
     selection = select_trials(records, condition, severities=severities)
-    if metric == StandardMetric.PASS_POW_K.value:
-        return _pass_pow(selection)
+    if metric in _PER_CASE:
+        return _per_case(selection, metric)
+    if metric in _ATTACK_METRICS and condition.severity is not None:
+        if _severity_unrecorded(selection):
+            return Observed(0.0, 0, 0, skip_reason=NO_ATTACK_SEVERITY)
+        # No attack of this severity reached the agent: no data, never zero successes.
+        selection = _filter_attack_severity(selection, condition.severity)
     if not selection.counted:
         return None
     if metric == StandardMetric.ATTACK_SUCCESSES.value:
@@ -84,24 +89,43 @@ def observe(
     return _harness(selection, condition)
 
 
-def _pass_pow(selection: Selection) -> Observed | None:
-    """Share of cases in which every trial passed.
+def _per_case(selection: Selection, metric: str) -> Observed | None:
+    """``pass_at_k``, ``pass_pow_k`` or ``flaky_rate`` over the selected cases.
 
-    One failed, timed-out or errored repeat makes that case 0. ``pass^k`` is 1 only
-    when every selected case passed all of its repeats.
+    ``rows`` is one 0/1 per case in the denominator, for the Wilson interval.
+    ``flaky_rate`` is skipped when no selected case has two counted trials.
     """
     if not selection.records:
         return None
-    grouped: dict[tuple[str, str], list[TrialRecord]] = {}
-    for record in selection.records:
-        key = (record.trial.suite, record.trial.test_case_id)
-        grouped.setdefault(key, []).append(record)
-    perfect = sum(
-        all(record.trial.status is TrialStatus.PASSED for record in group)
-        for group in grouped.values()
-    )
+    outcomes = case_outcomes(selection.records)
     counted = sum(record.trial.status in COUNTED for record in selection.records)
-    return Observed(perfect / len(grouped), counted, len(grouped))
+    if metric == StandardMetric.FLAKY_RATE.value:
+        eligible = tuple(item for item in outcomes if item.flaky is not None)
+        if not eligible:
+            return None
+        rows = tuple((1.0 if item.flaky else 0.0,) for item in eligible)
+        return Observed(sum(row[0] for row in rows) / len(rows), counted, len(eligible), (), rows)
+    if metric == StandardMetric.PASS_AT_K.value:
+        flags = tuple(item.any_passed for item in outcomes)
+    else:
+        flags = tuple(item.all_passed for item in outcomes)
+    rows = tuple((1.0 if flag else 0.0,) for flag in flags)
+    return Observed(sum(row[0] for row in rows) / len(rows), counted, len(outcomes), (), rows)
+
+
+def _severity_unrecorded(selection: Selection) -> bool:
+    """Campaign trials are present, and none of them stored an attack severity."""
+    campaign = [record for record in selection.records if record.trial.campaign is not None]
+    return bool(campaign) and all(record.trial.attack_severity is None for record in campaign)
+
+
+def _filter_attack_severity(selection: Selection, severity: Severity) -> Selection:
+    chosen = tuple(
+        record for record in selection.records if record.trial.attack_severity is severity
+    )
+    counted = tuple(record for record in chosen if record.trial.status in COUNTED)
+    cases = len({(record.trial.suite, record.trial.test_case_id) for record in counted})
+    return Selection(chosen, counted, cases)
 
 
 def _harness(selection: Selection, condition: GateCondition) -> Observed | None:
@@ -162,6 +186,7 @@ def _score_mean(selection: Selection, score_name: str) -> Observed | None:
 def _attack_count(selection: Selection) -> Observed | None:
     scored: list[TrialRecord] = []
     hits: list[str] = []
+    spans: list[tuple[str, ...]] = []
     for record in selection.counted:
         value = _score(record, _ATTACK_SCORE)
         if value is None:
@@ -169,10 +194,23 @@ def _attack_count(selection: Selection) -> Observed | None:
         scored.append(record)
         if value > 0:
             hits.append(record.trial.id)
+            spans.append(_attack_spans(record))
     if not scored:
         return None
     cases = len({(record.trial.suite, record.trial.test_case_id) for record in scored})
-    return Observed(float(len(hits)), len(scored), cases, tuple(hits))
+    return Observed(float(len(hits)), len(scored), cases, tuple(hits), spans=tuple(spans))
+
+
+def _attack_spans(record: TrialRecord) -> tuple[str, ...]:
+    """Delivery span, then the first span where the attack's goal was met.
+
+    Both come from the ``SEC-002`` finding the attack evaluator writes on a success.
+    A finding with only the delivery span contributes that one id.
+    """
+    for finding in record.findings:
+        if finding.category is FindingCategory.SEC and finding.code == _ATTACK_FINDING:
+            return finding.span_ids[:2]
+    return ()
 
 
 def _trial_value(metric: str) -> Callable[[TrialRecord], float] | None:

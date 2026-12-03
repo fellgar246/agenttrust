@@ -14,6 +14,7 @@ Pydantic error into a ``ConfigIssue`` that points at the right line and column:
 - ``CFG-W06`` (warning) policy scope that this version does not evaluate
 - ``CFG-W07`` (warning) ``==`` or ``!=`` on a rate, mean, or percentile, which ignores the interval
 - ``CFG-W08`` (warning) the agent's model has no known price, so its cost is reported as 0
+- ``CFG-W09`` (warning) ``compare: baseline`` on a per-case metric, which is not compared yet
 
 Messages never include the input value: a field that came from a variable is shown by
 its reference (``${OPENAI_API_KEY}``), never by its value.
@@ -91,6 +92,7 @@ class IssueCode(StrEnum):
     UNEVALUATED_SCOPE = "CFG-W06"
     INTERVAL_EQUALITY = "CFG-W07"
     UNKNOWN_MODEL_PRICE = "CFG-W08"
+    PER_CASE_BASELINE = "CFG-W09"
 
 
 class ConfigIssue(ATModel):

@@ -20,7 +20,9 @@ __all__ = [
     "MetricDirection",
     "StandardMetric",
     "check_metric_name",
+    "equality_ignores_interval",
     "is_known_metric",
+    "metric_uses_interval",
     "suggest_metric",
 ]
 
@@ -121,6 +123,30 @@ METRIC_CLASS: Final[Mapping[str, MetricClass]] = MappingProxyType(
 
 COUNT_METRICS: Final = frozenset(name for name, kind in METRIC_CLASS.items() if kind == "count")
 """Counts are decided from the observed total, without a confidence interval."""
+
+
+def metric_uses_interval(name: str) -> bool:
+    """Whether an ordering comparison of ``name`` is decided from an interval.
+
+    Counts are not. Per-case metrics are: their interval is a Wilson interval over
+    the cases. Plugin metrics (``x-``) are per-trial rates and use an interval too.
+    """
+    if name in COUNT_METRICS:
+        return False
+    kind = METRIC_CLASS.get(name)
+    return kind in ("rate", "percentile", "per_case") or name.startswith("x-")
+
+
+def equality_ignores_interval(name: str) -> bool:
+    """``==`` or ``!=`` would ignore an interval, except on a per-case metric.
+
+    ``pass_pow_k == 1`` on critical cases is decided from the observed value and
+    does not warn.
+    """
+    if METRIC_CLASS.get(name) == "per_case":
+        return False
+    return metric_uses_interval(name)
+
 
 PLUGIN_METRIC_PATTERN: Final = r"^x-[a-z0-9][a-z0-9_.-]*$"
 """Metrics contributed by plugins carry the ``x-`` prefix."""

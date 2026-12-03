@@ -20,6 +20,7 @@ from agenttrust_core.stats.intervals import (
     expanded_percentile,
     expansion_factor,
     normal_quantile,
+    proportion_cases,
     student_t_quantile,
     wilson_interval,
 )
@@ -70,6 +71,7 @@ __all__ = [
     "paired_permutation",
     "pass_at_k",
     "pass_pow_k",
+    "proportion_cases",
     "repeats_for_effect",
     "student_t_quantile",
     "suggested_cases",

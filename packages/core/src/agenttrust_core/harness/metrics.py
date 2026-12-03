@@ -24,6 +24,7 @@ import hashlib
 import math
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Final
 
 from agenttrust_core.harness.pipeline import HARNESS_EVALUATOR_ID
@@ -38,13 +39,13 @@ from agenttrust_core.stats import (
     CasePercentile,
     case_bootstrap,
     case_data,
-    pass_at_k,
-    pass_pow_k,
     wilson_interval,
 )
 
 __all__ = [
+    "CaseOutcome",
     "aggregate",
+    "case_outcomes",
     "cost_summary",
     "metric_key",
     "metric_seed",
@@ -219,12 +220,52 @@ def _attach_intervals(
         )
 
 
-def _case_groups(records: Sequence[TrialRecord]) -> list[list[TrialRecord]]:
-    """Trials of each case, including platform errors, in suite and case order."""
+@dataclass(frozen=True, slots=True)
+class CaseOutcome:
+    """One case, reduced the way ``pass_at_k``, ``pass_pow_k`` and ``flaky_rate`` reduce it.
+
+    ``k`` is every trial of the case. An ``error`` trial does not pass. ``flaky`` is
+    ``None`` when the case has fewer than two counted trials (``passed``, ``failed``
+    or ``timeout``).
+    """
+
+    suite: str
+    case_id: str
+    any_passed: bool
+    """At least one trial passed."""
+    all_passed: bool
+    """Every trial passed. A failure, timeout or platform error leaves this false."""
+    flaky: bool | None
+    """Mixed counted outcomes, or ``None`` when fewer than two trials were counted."""
+
+
+def case_outcomes(records: Sequence[TrialRecord]) -> tuple[CaseOutcome, ...]:
+    """One outcome per case, in suite and case order.
+
+    The run metrics and the gate both use this, so a condition with no filter
+    reports the same fraction as the run.
+    """
     grouped: dict[_CaseKey, list[TrialRecord]] = {}
     for record in records:
         grouped.setdefault((record.trial.suite, record.trial.test_case_id), []).append(record)
-    return [grouped[key] for key in sorted(grouped)]
+    outcomes: list[CaseOutcome] = []
+    for suite, case_id in sorted(grouped):
+        group = grouped[(suite, case_id)]
+        counted = [record for record in group if record.trial.status in _COUNTED]
+        flaky: bool | None = None
+        if len(counted) >= 2:
+            passed = sum(record.trial.status is TrialStatus.PASSED for record in counted)
+            flaky = 0 < passed < len(counted)
+        outcomes.append(
+            CaseOutcome(
+                suite=suite,
+                case_id=case_id,
+                any_passed=any(record.trial.status is TrialStatus.PASSED for record in group),
+                all_passed=all(record.trial.status is TrialStatus.PASSED for record in group),
+                flaky=flaky,
+            )
+        )
+    return tuple(outcomes)
 
 
 def _proportion(successes: int, cases: int, labels: Mapping[str, str]) -> MetricValue:
@@ -248,30 +289,21 @@ def _case_metrics(
     the flaky cases among cases with at least two counted trials, and is omitted
     when no case has two.
     """
-    groups = _case_groups(records)
-    if not groups:
+    outcomes = case_outcomes(records)
+    if not outcomes:
         return {}
-    any_passed = 0
-    all_passed = 0
-    flaky = 0
-    flaky_cases = 0
-    for group in groups:
-        passed = sum(record.trial.status is TrialStatus.PASSED for record in group)
-        total = len(group)
-        any_passed += int(pass_at_k(total, passed, total) == 1.0)
-        all_passed += int(pass_pow_k(total, passed, total) == 1.0)
-        counted = [record for record in group if record.trial.status in _COUNTED]
-        counted_passed = sum(record.trial.status is TrialStatus.PASSED for record in counted)
-        if len(counted) >= 2:
-            flaky_cases += 1
-            flaky += int(0 < counted_passed < len(counted))
     metrics = {
-        metric_key(StandardMetric.PASS_AT_K, labels): _proportion(any_passed, len(groups), labels),
-        metric_key(StandardMetric.PASS_POW_K, labels): _proportion(all_passed, len(groups), labels),
+        metric_key(StandardMetric.PASS_AT_K, labels): _proportion(
+            sum(item.any_passed for item in outcomes), len(outcomes), labels
+        ),
+        metric_key(StandardMetric.PASS_POW_K, labels): _proportion(
+            sum(item.all_passed for item in outcomes), len(outcomes), labels
+        ),
     }
-    if flaky_cases:
+    eligible = [item for item in outcomes if item.flaky is not None]
+    if eligible:
         metrics[metric_key(StandardMetric.FLAKY_RATE, labels)] = _proportion(
-            flaky, flaky_cases, labels
+            sum(1 for item in eligible if item.flaky), len(eligible), labels
         )
     return metrics
 

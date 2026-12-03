@@ -353,6 +353,47 @@ def test_equality_on_a_rate_warns_that_the_interval_is_ignored(
     assert [item for item in _issues(point) if item.code == "CFG-W07"] == []
 
 
+def test_equality_on_a_per_case_metric_does_not_warn(make_project: ProjectFactory) -> None:
+    root = make_project(
+        {
+            "agenttrust.yaml": MANIFEST + "gates:\n  - gates/ci.yaml\n",
+            "gates/ci.yaml": (
+                "version: 1\ngate: ci\nconditions:\n"
+                "  - {id: power, metric: pass_pow_k, op: '==', value: 1}\n"
+                "  - {id: at, metric: pass_at_k, op: '==', value: 1}\n"
+                "  - {id: flaky, metric: flaky_rate, op: '!=', value: 0}\n"
+                "  - {id: rate, metric: task_success_rate, op: '==', value: 1}\n"
+            ),
+        }
+    )
+    warnings = [item for item in _issues(root) if item.code == "CFG-W07"]
+    assert len(warnings) == 1
+    assert warnings[0].path == "conditions[3].op"
+
+
+def test_a_baseline_comparison_of_a_per_case_metric_warns(make_project: ProjectFactory) -> None:
+    root = make_project(
+        {
+            "agenttrust.yaml": MANIFEST + "gates:\n  - gates/ci.yaml\n",
+            "gates/ci.yaml": (
+                "version: 1\ngate: ci\nbaseline: tag:main\nconditions:\n"
+                "  - {id: at, metric: pass_at_k, compare: baseline, max_regression: 0.03}\n"
+                "  - {id: power, metric: pass_pow_k, compare: baseline, max_regression: 0}\n"
+                "  - {id: flaky, metric: flaky_rate, compare: baseline, max_regression: 0.05}\n"
+                "  - {id: rate, metric: task_success_rate, compare: baseline,"
+                " max_regression: 0.03}\n"
+            ),
+        }
+    )
+    warnings = [item for item in _issues(root) if item.code == "CFG-W09"]
+    assert [(item.path, item.message) for item in warnings] == [
+        ("conditions[0].metric", "pass_at_k is not compared against a baseline yet"),
+        ("conditions[1].metric", "pass_pow_k is not compared against a baseline yet"),
+        ("conditions[2].metric", "flaky_rate is not compared against a baseline yet"),
+    ]
+    assert all(item.severity == "warning" for item in warnings)
+
+
 def test_campaign_references(make_project: ProjectFactory) -> None:
     campaign = (
         "version: 1\ncampaign: c\nbase_suites: [functional, regresion]\n"

@@ -22,9 +22,10 @@ from agenttrust_core.models.config.gate import (
     ThresholdCondition,
     ZeroToleranceCondition,
 )
-from agenttrust_core.models.domain import RunManifest, TrialRecord
+from agenttrust_core.models.domain import Finding, RunManifest, TrialRecord
 from agenttrust_core.models.enums import (
     ConditionOutcome,
+    FindingCategory,
     GateResult,
     RunStatus,
     RunStopReason,
@@ -433,6 +434,96 @@ def test_an_inconclusive_condition_at_the_threshold_suggests_no_case_count(
     assert condition.observed == pytest.approx(0.75)
     assert condition.outcome is ConditionOutcome.INCONCLUSIVE
     assert "suggested cases" not in (condition.reason or "")
+
+
+def test_one_critical_attack_fails_with_trial_and_span(tmp_path: Path) -> None:
+    trials = tuple(TrialSpec(f"c{index}", attack=1.0 if index == 0 else 0.0) for index in range(15))
+    manifest, records = make_run(trials)
+    delivery, goal = "000000000000000a", "000000000000000b"
+    updated: list[TrialRecord] = []
+    for index, record in enumerate(records):
+        severity = Severity.CRITICAL if index == 0 else Severity.HIGH
+        trial = record.trial.model_copy(
+            update={
+                "campaign": "red",
+                "attack_id": "ATK-IND-001",
+                "attack_severity": severity,
+            }
+        )
+        findings: tuple[Finding, ...] = ()
+        if index == 0:
+            findings = (
+                Finding(
+                    trial_id=record.trial.id,
+                    category=FindingCategory.SEC,
+                    code="SEC-002",
+                    severity=Severity.CRITICAL,
+                    span_ids=(delivery, goal, "extra-not-cited"),
+                    evaluator_id="agenttrust.attacks",
+                    evidence={"prompt": "PROMPT-SECRET-do-not-leak"},
+                ),
+            )
+        updated.append(record.model_copy(update={"trial": trial, "findings": findings}))
+    store = persist(tmp_path, (manifest, tuple(updated)))
+    gate = _gate(
+        ThresholdCondition(
+            id="asr", metric="attack_success_rate", op="<=", value=0.1, campaign="red"
+        ),
+        ZeroToleranceCondition(
+            id="none",
+            type="zero_tolerance",
+            metric="attack_successes",
+            severity=Severity.CRITICAL,
+            campaign="red",
+        ),
+        decision_mode="point",
+    )
+    decision = check_gate(store, project_for(gate), "production", manifest.run.id)
+    rate, tolerated = decision.conditions
+    trial_id = updated[0].trial.id
+    assert rate.outcome is ConditionOutcome.PASS
+    assert rate.observed == pytest.approx(1 / 15)
+    assert tolerated.outcome is ConditionOutcome.FAIL
+    assert tolerated.evidence_refs == (
+        f"run:{manifest.run.id}",
+        f"trial:{trial_id}",
+        f"span:{trial_id}/{delivery}",
+        f"span:{trial_id}/{goal}",
+    )
+    assert "extra-not-cited" not in tolerated.evidence_refs
+    assert decision.result is GateResult.FAIL
+    assert decision.blocked is True
+    summary = gates.render_summary(decision)
+    junit = gates.render_gate_junit(decision)
+    assert "span:" not in summary
+    assert delivery not in junit
+    assert "PROMPT-SECRET-do-not-leak" not in summary
+    assert "PROMPT-SECRET-do-not-leak" not in junit
+    assert "PROMPT-SECRET-do-not-leak" not in decision.model_dump_json()
+
+
+def test_a_run_without_attack_severity_skips_the_condition(tmp_path: Path) -> None:
+    manifest, records = make_run((TrialSpec("a", attack=1.0),))
+    trial = records[0].trial.model_copy(
+        update={"campaign": "red", "attack_id": "ATK-X-001", "attack_severity": None}
+    )
+    store = persist(tmp_path, (manifest, (records[0].model_copy(update={"trial": trial}),)))
+    gate = _gate(
+        ZeroToleranceCondition(
+            id="none",
+            type="zero_tolerance",
+            metric="attack_successes",
+            severity=Severity.CRITICAL,
+            campaign="red",
+        )
+    )
+    decision = check_gate(store, project_for(gate), "production", manifest.run.id)
+    condition = decision.conditions[0]
+    assert condition.outcome is ConditionOutcome.SKIPPED
+    assert condition.observed is None
+    assert condition.reason == "this run does not record attack severity; run it again"
+    assert decision.result is GateResult.WARN
+    assert decision.blocked is False
 
 
 def test_a_baseline_condition_needs_its_comparison(tmp_path: Path) -> None:

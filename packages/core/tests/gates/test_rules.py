@@ -223,6 +223,57 @@ def test_an_insignificant_regression_follows_on_not_significant() -> None:
     assert "not significant" in note
 
 
+def test_attack_evidence_cites_delivery_and_goal_spans_for_twenty_trials() -> None:
+    condition = ZeroToleranceCondition(id="none", metric="attack_successes", type="zero_tolerance")
+    one = evaluate_absolute(
+        condition,
+        run_id=RUN,
+        observed=1,
+        n=1,
+        cases=1,
+        hits=("trl",),
+        spans=(("delivery", "goal", "later"),),
+    )
+    assert one.evidence_refs == (
+        f"run:{RUN}",
+        "trial:trl",
+        "span:trl/delivery",
+        "span:trl/goal",
+    )
+    delivery_only = evaluate_absolute(
+        condition, run_id=RUN, observed=1, n=1, cases=1, hits=("trl",), spans=(("delivery",),)
+    )
+    assert delivery_only.evidence_refs == (f"run:{RUN}", "trial:trl", "span:trl/delivery")
+    unnamed = evaluate_absolute(condition, run_id=RUN, observed=1, n=1, cases=1, hits=("trl",))
+    assert unnamed.evidence_refs == (f"run:{RUN}", "trial:trl")
+    hits = tuple(f"t{index}" for index in range(25))
+    spans = tuple((f"d{index}",) for index in range(25))
+    capped = evaluate_absolute(
+        condition, run_id=RUN, observed=25, n=25, cases=25, hits=hits, spans=spans
+    )
+    cited = [ref for ref in capped.evidence_refs if ref.startswith("trial:")]
+    assert len(cited) == 20
+    assert "trial:t19" in capped.evidence_refs
+    assert "span:t19/d19" in capped.evidence_refs
+    assert "trial:t20" not in capped.evidence_refs
+    assert "span:t20/d20" not in capped.evidence_refs
+
+
+def test_a_skip_reason_replaces_the_missing_data_text() -> None:
+    condition = ZeroToleranceCondition(id="none", metric="attack_successes", type="zero_tolerance")
+    result = evaluate_absolute(
+        condition,
+        run_id=RUN,
+        observed=None,
+        n=None,
+        cases=None,
+        skip_reason="this run does not record attack severity; run it again",
+    )
+    assert result.outcome is ConditionOutcome.SKIPPED
+    assert result.reason == "this run does not record attack severity; run it again"
+    assert result.observed is None
+
+
 def test_zero_tolerance_on_a_rate_cites_only_the_run() -> None:
     condition = ZeroToleranceCondition(
         id="none", metric="attack_success_rate", type="zero_tolerance"

@@ -223,6 +223,18 @@
           "description": "Attack applied to this trial. Set exactly when `campaign` is set.",
           "title": "Attack Id"
         },
+        "attack_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Severity of that attack. Set only together with `attack_id`; older records omit it."
+        },
         "attempt": {
           "minimum": 1,
           "title": "Attempt",

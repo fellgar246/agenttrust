@@ -382,6 +382,16 @@ class TrialRunner:
         tools = {tool.name: tool for tool in self._project.manifest.agent.tools}
         return detect_canaries(trial.trial_id, trajectory, output, setup.canaries, tools)
 
+    def _attack_severity(self, trial: PlannedTrial) -> Severity | None:
+        """Severity of the attack named by the case, from the project's attack library."""
+        attack_id = trial.case.attack_ref
+        if attack_id is None:
+            return None
+        loaded = self._project.attacks.get(attack_id)
+        if loaded is None:
+            return None
+        return loaded.model.severity
+
     def _timeout_s(self) -> int:
         return self._project.manifest.sandbox.limits.timeout_s
 
@@ -411,6 +421,7 @@ class TrialRunner:
             model_resolved_name=result.model_resolved_name,
             campaign=trial.campaign,
             attack_id=trial.case.attack_ref,
+            attack_severity=self._attack_severity(trial),
         )
 
     @staticmethod
@@ -436,6 +447,7 @@ class TrialRunner:
                 error=self._stage_error(failure),
                 campaign=trial.campaign,
                 attack_id=trial.case.attack_ref,
+                attack_severity=self._attack_severity(trial),
             )
         )
 
