@@ -268,6 +268,14 @@ def test_a_case_with_two_tags_counts_in_both() -> None:
     assert solo["pass_at_k{tag=refunds}"].ci_low is not None
 
 
+def test_an_empty_or_repeated_tag_counts_once() -> None:
+    records = [_record(TrialStatus.PASSED, case="a"), _record(TrialStatus.FAILED, case="b")]
+    tags = {("smoke", "a"): ("", "refunds", "refunds"), ("smoke", "b"): ("refunds",)}
+    metrics = aggregate(records, tags=tags)
+    assert metrics["task_success_rate{tag=refunds}"].n == 2
+    assert not any("{tag=}" in name for name in metrics)
+
+
 def test_hooks_cannot_replace_harness_metrics() -> None:
     with pytest.raises(ValueError, match="hook 'adv' returned metric 'task_success_rate'"):
         aggregate([_record(TrialStatus.PASSED)], hooks=[AttackHook("task_success_rate")])
@@ -335,6 +343,12 @@ def test_task_success_interval_matches_the_gate() -> None:
     assert note is None
     rate = metrics["task_success_rate"]
     assert (rate.ci_low, rate.ci_high) == interval
+
+
+@pytest.mark.parametrize("seed", [-1, True, "1"])
+def test_a_metric_seed_needs_a_non_negative_int(seed: object) -> None:
+    with pytest.raises(ValueError, match="non-negative int"):
+        metric_seed(seed, "task_success_rate")  # type: ignore[arg-type]
 
 
 def test_one_case_has_no_task_interval() -> None:

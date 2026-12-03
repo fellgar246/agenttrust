@@ -183,6 +183,11 @@ def test_missing_components_exit_2_and_leave_no_store(
     [
         (("--suite", "nope"), "the project has no suite 'nope'", "run.hint.InvalidFilterError"),
         (
+            ("--last-failed", "--suite", "nope"),
+            "the project has no suite 'nope'",
+            "run.hint.InvalidFilterError",
+        ),
+        (
             ("--tag", "nope"),
             "no test case matches the filters (--tag nope)",
             "run.hint.EmptyPlanError",
@@ -357,6 +362,47 @@ def test_last_failed_reruns_failures_and_says_when_it_runs_everything(
     assert suite.exit_code == 1, suite.output
     assert suite.stdout.startswith("Run completed: 0 of 3 trials passed")
     del backend
+
+
+def test_last_failed_skips_newer_runs_of_other_suites(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    functional = (project / "suites/functional.yaml").read_text(encoding="utf-8")
+    extra = functional.replace("suite: functional", "suite: extra", 1)
+    (project / "suites/extra.yaml").write_text(extra, encoding="utf-8")
+    edit(
+        project / "agenttrust.yaml",
+        "  - suites/functional.yaml\n",
+        "  - suites/functional.yaml\n  - suites/extra.yaml\n",
+    )
+
+    def failing(invocation: AgentInvocation) -> ScriptedAgent:
+        content = invocation.input.messages[0].content or ""
+        if "1002" in content:
+            return dataclasses.replace(GOOD, outcome=AgentOutcome.AGENT_ERROR, error_type="Boom")
+        return GOOD
+
+    _with_agent(monkeypatch, failing)
+    failed = invoke("run", "--project", str(project), "--suite", "functional")
+    assert failed.exit_code == 1, failed.output
+    _with_agent(monkeypatch, GOOD)
+    other = invoke("run", "--project", str(project), "--suite", "extra")
+    assert other.exit_code == 0, other.output
+
+    rerun = invoke("run", "--project", str(project), "--last-failed", "--suite", "functional")
+    assert rerun.exit_code == 0, rerun.output
+    assert rerun.stdout.startswith("Run completed: 3 of 3 trials passed")
+
+
+@pytest.mark.usefixtures("backend")
+def test_last_failed_store_errors_exit_2(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def disk_error(*args: object, **kwargs: object) -> None:
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr("agenttrust_cli.commands.run.last_failed_filter", disk_error)
+    result = invoke("run", "--project", str(project), "--last-failed")
+    assert result.exit_code == 2
+    assert "Input/output error" in result.stderr
 
 
 @pytest.mark.usefixtures("backend")

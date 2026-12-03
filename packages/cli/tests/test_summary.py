@@ -146,3 +146,16 @@ def test_a_case_without_stats_is_not_measured(report: RunReport) -> None:
     case = suite.cases[0].model_copy(update={"stats": None})
     changed = report.model_copy(update={"suites": (suite.model_copy(update={"cases": (case,)}),)})
     assert "    ok: not measured" in _render(changed).splitlines()
+
+
+def test_pass_rates_without_an_interval_show_only_the_value(report: RunReport) -> None:
+    names = ("pass_pow_k", "pass_at_k", "flaky_rate")
+    metrics = {
+        name: metric.model_copy(update={"ci_low": None, "ci_high": None})
+        if name in names
+        else metric
+        for name, metric in report.run.metrics.items()
+    }
+    changed = report.model_copy(update={"run": report.run.model_copy(update={"metrics": metrics})})
+    power, at, flaky = (format_percent(metrics[name].value) for name in names)
+    assert f"pass^k {power}, pass@k {at}, flaky {flaky}" in _render(changed)

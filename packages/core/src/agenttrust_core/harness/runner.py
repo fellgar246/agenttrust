@@ -232,9 +232,7 @@ def _budget_hit(store: ResultStore, run_id: str, options: RunOptions) -> bool:
     return hit
 
 
-def _final_status(records: Sequence[TrialRecord], stopped: bool) -> RunStatus:
-    if stopped:
-        return RunStatus.CANCELLED
+def _final_status(records: Sequence[TrialRecord]) -> RunStatus:
     counts = trial_counts(records)
     if counts.total and counts.error / counts.total > MAX_ERROR_FRACTION:
         return RunStatus.FAILED
@@ -343,7 +341,7 @@ def _outcome(
         return RunStatus.CANCELLED, RunStopReason.CANCELLED
     if halted is not None:
         return RunStatus.COMPLETED, halted
-    return _final_status(records, False), None
+    return _final_status(records), None
 
 
 def _interrupted(failure: BaseException) -> bool:

@@ -92,9 +92,7 @@ def make_stored_run(make_project: ProjectFactory) -> StoredRun:
     components = HarnessComponents(
         sandbox=FakeSandboxBackend(_script), evaluator=FakeEvaluator(), policies=ViolationOnOk()
     )
-    manifest = execute_run(
-        project, store, components, RunOptions(seed=9, concurrency=1, retries=0)
-    )
+    manifest = execute_run(project, store, components, RunOptions(seed=9, concurrency=1, retries=0))
     return StoredRun(project=project, store=store, manifest=manifest)
 
 

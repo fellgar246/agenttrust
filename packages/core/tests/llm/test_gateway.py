@@ -136,6 +136,33 @@ def test_a_call_that_changed_since_the_recording_is_a_miss(tmp_path: Path) -> No
         replaying.complete(_trial(case="refund"), _request("plan"))
 
 
+def _counting_provider() -> FakeModelProvider:
+    calls = iter(range(1, 100))
+    return FakeModelProvider(lambda request: f"answer {next(calls)}")
+
+
+def test_a_reset_trial_records_from_scratch(tmp_path: Path) -> None:
+    recording = _gateway(tmp_path, "record", _counting_provider())
+    recording.complete(_trial(), _request("plan"))
+    recording.reset(_trial())  # the platform failed; the retry starts clean
+    recording.complete(_trial(), _request("plan"))
+    (path,) = recording.write_cassettes()
+    entries = read_cassette(path).entries
+    assert [(entry.attempt, entry.occurrence) for entry in entries] == [(1, 0)]
+    _gateway(tmp_path, "replay").reset(_trial(case="never-called"))
+
+
+def test_a_reset_trial_replays_from_the_first_call(tmp_path: Path) -> None:
+    recording = _gateway(tmp_path, "record", _counting_provider())
+    first = recording.complete(_trial(), _request("plan"))
+    recording.complete(_trial(), _request("plan"))
+    recording.write_cassettes()
+    replaying = _gateway(tmp_path, "replay")
+    assert replaying.complete(_trial(), _request("plan")).message == first.message
+    replaying.reset(_trial())
+    assert replaying.complete(_trial(), _request("plan")).message == first.message
+
+
 def test_concurrent_replays_read_the_cassette_once(tmp_path: Path) -> None:
     recording = _gateway(tmp_path, "record", FakeModelProvider())
     for attempt in range(1, 9):

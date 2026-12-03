@@ -16,6 +16,7 @@ from agenttrust_core.models.enums import (
     GateResult,
     RiskLevel,
     RunStatus,
+    RunStopReason,
     RunTrigger,
     SandboxProfile,
     Severity,
@@ -538,6 +539,32 @@ def trial_results(draw: st.DrawFn) -> d.TrialResult:
 
 
 @st.composite
+def case_stats(draw: st.DrawFn) -> d.CaseStats:
+    rate = draw(st.none() | st.sampled_from((0.0, 0.5, 1.0)))
+    low = high = None
+    if rate is not None:
+        low = draw(st.sampled_from((0.0, rate / 2, rate)))
+        high = draw(st.sampled_from((rate, (rate + 1.0) / 2, 1.0)))
+    return d.CaseStats(
+        success_rate=rate,
+        ci_low=low,
+        ci_high=high,
+        k=draw(st.integers(min_value=0, max_value=10)),
+        pass_at_k=draw(st.sampled_from((0.0, 0.5, 1.0))),
+        pass_pow_k=draw(st.sampled_from((0.0, 0.5, 1.0))),
+        flaky=draw(st.booleans()),
+    )
+
+
+run_stops = st.builds(
+    d.RunStop,
+    reason=st.sampled_from(RunStopReason),
+    planned=st.integers(min_value=0, max_value=50),
+    ran=st.integers(min_value=0, max_value=50),
+)
+
+
+@st.composite
 def run_reports(draw: st.DrawFn) -> d.RunReport:
     agent_version = draw(agent_versions)
     trial_id = st.shared(ids("trl"), key="report-trial")
@@ -548,6 +575,7 @@ def run_reports(draw: st.DrawFn) -> d.RunReport:
         tags=st.lists(slugs, max_size=2).map(tuple),
         counts=trial_counts(),
         trials=st.lists(trial_results(), min_size=1, max_size=2).map(tuple),
+        stats=st.none() | case_stats(),
     )
     suites = st.builds(
         d.SuiteResult,
@@ -591,6 +619,7 @@ def run_reports(draw: st.DrawFn) -> d.RunReport:
         ),
         warnings=tuple(draw(st.lists(short_text, max_size=2))),
         limits=draw(st.none() | st.builds(d.ReportLimits, notes=st.lists(short_text).map(tuple))),
+        stop=draw(st.none() | run_stops),
     )
 
 

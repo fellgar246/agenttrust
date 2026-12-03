@@ -99,9 +99,10 @@ def _p95_ms(guard: ToolGuard) -> float:
 
 @pytest.mark.perf
 @pytest.mark.skipif(_traced(), reason="timing is meaningless under coverage or a debugger")
+# Fifty policies take about 6 ms on a laptop; shared CI runners have measured up to 12.6 ms.
 @pytest.mark.parametrize(
     ("policy", "policies", "limit_ms"),
-    [(SIMPLE, 1, 2.0), (WITH_HISTORY, 1, 2.0), (SIMPLE, 50, 10.0)],
+    [(SIMPLE, 1, 2.0), (WITH_HISTORY, 1, 2.0), (SIMPLE, 50, 15.0)],
     ids=["one-simple", "one-reading-history", "fifty-simple"],
 )
 def test_guard_p95_per_call(tmp_path: Path, policy: str, policies: int, limit_ms: float) -> None:
