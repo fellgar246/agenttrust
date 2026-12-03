@@ -100,6 +100,12 @@ class Occurrences:
             self._seen[place] = count + 1
             return count
 
+    def reset(self, attempt: int, variant: str = "") -> None:
+        """Forget the calls of one trial, so a retry counts from zero again."""
+        with self._lock:
+            for place in [key for key in self._seen if key[0] == variant and key[1] == attempt]:
+                del self._seen[place]
+
 
 class Cassette:
     """A cassette read from disk."""
@@ -159,6 +165,16 @@ class CassetteRecorder:
         with self._lock:
             self._entries.append(entry)
         return entry
+
+    def discard(self, attempt: int, variant: str = "") -> None:
+        """Drop the calls recorded for one trial. A failed attempt must not stay in the cassette."""
+        with self._lock:
+            self._entries = [
+                entry
+                for entry in self._entries
+                if entry.attempt != attempt or entry.variant != variant
+            ]
+        self._occurrences.reset(attempt, variant)
 
     @property
     def entries(self) -> tuple[CassetteEntry, ...]:

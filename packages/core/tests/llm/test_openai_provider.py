@@ -198,8 +198,9 @@ def test_an_empty_answer_without_usage_is_still_an_answer() -> None:
 
 def test_an_answer_without_choices_is_a_provider_error() -> None:
     server = _Server(_json(_completion(choices=[])))
-    with pytest.raises(ModelProviderError, match="without a choice"):
+    with pytest.raises(ModelProviderError, match="without a choice") as caught:
         _provider(server).complete(MODEL, _ask())
+    assert caught.value.retryable is False
 
 
 @pytest.mark.parametrize(
@@ -218,14 +219,18 @@ def test_http_errors_are_explained_without_the_request(status: int, message: str
         )
     assert "SECRET-PROMPT" not in str(caught.value)
     assert FAKE_KEY not in str(caught.value)
+    assert caught.value.retryable is (status != 401)
 
 
 def test_an_unreachable_api_is_a_provider_error() -> None:
     def refuse(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("no route")
 
-    with pytest.raises(ModelProviderError, match=r"could not be reached \(APIConnectionError\)"):
+    with pytest.raises(
+        ModelProviderError, match=r"could not be reached \(APIConnectionError\)"
+    ) as caught:
         _provider(_Server(refuse)).complete(MODEL, _ask())
+    assert caught.value.retryable is True
 
 
 def test_without_a_key_the_provider_is_unavailable() -> None:
@@ -245,6 +250,7 @@ def test_the_key_is_read_once_and_the_real_client_is_built_without_calling_it() 
     provider = OpenAIProvider(key)
     first = provider._connect()
     assert isinstance(first, openai.OpenAI)
+    assert first.max_retries == 0
     assert provider._connect() is first
     assert reads == ["read"]
 

@@ -131,7 +131,7 @@ def test_a_run_failed_by_platform_errors_exits_1(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _with_agent(monkeypatch, dataclasses.replace(GOOD, outcome=AgentOutcome.INFRA_ERROR))
-    result = invoke("run", "--project", str(project))
+    result = invoke("run", "--project", str(project), "--retries", "0")
     assert result.exit_code == 1
     assert result.stdout.startswith("Run failed: 0 of 0 trials passed, 12 did not run")
     assert manifest(only_run(project))["run"]["status"] == "failed"

@@ -77,6 +77,10 @@ class ModelGateway(Protocol):
         """The model's answer; raise an ``AgentTrustError`` the agent should see."""
         ...
 
+    def reset(self, trial: TrialRef) -> None:
+        """Drop this trial's recorded calls and replay counts before it is tried again."""
+        ...
+
 
 # --------------------------------------------------------------------------- sandbox
 

@@ -262,6 +262,9 @@ def run(
         int | None,
         typer.Option("--budget-tokens", help=text("option.budget_tokens"), show_default=False),
     ] = None,
+    retries: Annotated[
+        int, typer.Option("--retries", help=text("option.retries"), min=0, max=10)
+    ] = 2,
     campaign: Annotated[
         list[str] | None,
         typer.Option("--campaign", help=text("option.campaign"), show_default=False),
@@ -296,6 +299,7 @@ def run(
         run_timeout=run_timeout,
         budget_usd=budget_usd,
         budget_tokens=budget_tokens,
+        retries=retries,
         report=report,
         unsafe_local=unsafe_local,
         strict_env=strict_env,
@@ -412,6 +416,7 @@ def execute(
     run_timeout: float | None = None,
     budget_usd: float | None = None,
     budget_tokens: int | None = None,
+    retries: int = 2,
 ) -> None:
     """Shared body of ``agenttrust run`` and ``agenttrust attack run``."""
     formats = parse_formats(report)
@@ -458,6 +463,7 @@ def execute(
         ),
         budget_tokens=budget_tokens,
         replay=models == "replay",
+        retries=retries,
     )
 
     gateway = model_gateway(loaded, models, seed, key)

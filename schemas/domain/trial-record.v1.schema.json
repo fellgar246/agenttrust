@@ -263,6 +263,13 @@
           "title": "Id",
           "type": "string"
         },
+        "infra_retries": {
+          "default": 0,
+          "description": "How many times a retryable platform error was tried again. Only the last try is stored.",
+          "minimum": 0,
+          "title": "Infra Retries",
+          "type": "integer"
+        },
         "latency_ms": {
           "anyOf": [
             {

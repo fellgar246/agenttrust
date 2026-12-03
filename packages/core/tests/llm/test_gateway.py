@@ -180,7 +180,13 @@ def test_the_agent_is_told_what_went_wrong() -> None:
         "no recorded call",
     )
     provider = model_error(ModelProviderError("rate limited"))
-    assert (provider.type, provider.code) == ("ModelProvider", "llm.provider")
+    assert (provider.type, provider.code, provider.retryable) == (
+        "ModelProvider",
+        "llm.provider",
+        False,
+    )
+    retryable = model_error(ModelProviderError("could not be reached", retryable=True))
+    assert retryable.retryable is True
     other = model_error(ValueError("boom"))
     assert (other.type, other.code) == ("ModelGatewayError", "llm.gateway")
     assert other.message == "the model gateway failed: Value: boom"

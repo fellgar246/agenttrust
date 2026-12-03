@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import BinaryIO
 
@@ -14,13 +14,19 @@ from project_files import MANIFEST, ProjectFactory
 
 from agenttrust_core.config import LoadOptions, load_project_or_raise
 from agenttrust_core.config.project import LoadedProject
-from agenttrust_core.errors import ObjectNotFoundError, SandboxUnavailableError
+from agenttrust_core.errors import (
+    CassetteMissError,
+    ModelProviderError,
+    ObjectNotFoundError,
+    SandboxUnavailableError,
+)
 from agenttrust_core.harness import plan_run, run_env
 from agenttrust_core.harness.pipeline import (
     EXPECTATION_SCORE_PREFIX,
     HARNESS_EVALUATOR_ID,
     HarnessComponents,
     TrialRunner,
+    retry_delay_s,
 )
 from agenttrust_core.harness.planning import PlannedTrial, RunPlan
 from agenttrust_core.harness.ports import (
@@ -29,7 +35,10 @@ from agenttrust_core.harness.ports import (
     EvalOutcome,
     FailedExpectation,
     HookOutcome,
+    TrialRef,
 )
+from agenttrust_core.llm import Gateway, read_cassette
+from agenttrust_core.models.config import ModelConfig
 from agenttrust_core.models.domain import (
     Finding,
     Run,
@@ -49,6 +58,7 @@ from agenttrust_core.models.enums import (
     ViolationAction,
 )
 from agenttrust_core.models.execution import AgentOutcome, TrialSetup
+from agenttrust_core.models.llm import ChatMessage, ModelResponse
 from agenttrust_core.models.trajectory import Trajectory
 from agenttrust_core.redaction import REDACTED, REDACTED_HEADER, Redactor
 from agenttrust_core.reporting import build_report, render_html
@@ -162,6 +172,8 @@ def _runner(
     evaluator: object | None = None,
     policies: object | None = None,
     hooks: Sequence[object] = (),
+    retries: int = 0,
+    sleep: Callable[[float], None] | None = None,
     **options: object,
 ) -> TrialRunner:
     components = HarnessComponents(
@@ -170,7 +182,9 @@ def _runner(
         policies=policies or NoPolicies(),  # type: ignore[arg-type]
         hooks=tuple(hooks),  # type: ignore[arg-type]
     )
-    return TrialRunner(project, store, components, **options)  # type: ignore[arg-type]
+    return TrialRunner(  # type: ignore[arg-type]
+        project, store, components, retries=retries, sleep=sleep, **options
+    )
 
 
 class Recorder:
@@ -242,8 +256,8 @@ def test_pipeline_stages_in_order(
     record = runner.run(trial)
     assert record.trial.status is TrialStatus.PASSED
     assert calls == [
-        "hook.before_trial", "open", "run", "write_trace", "evaluate", "policies",
-        "hook.after_trial", "write_trial", "close", "write_artifact",
+        "hook.before_trial", "open", "run", "evaluate", "policies", "hook.after_trial",
+        "close", "write_artifact", "write_trace", "write_trial",
     ]  # fmt: skip
 
 
@@ -857,3 +871,193 @@ def test_model_calls_without_a_gateway_are_unavailable(
         "ModelUnavailable",
         "llm.unavailable",
     )
+
+
+def _answer(text: str) -> ModelResponse:
+    return ModelResponse(
+        message=ChatMessage(role="assistant", content=text),
+        finish_reason="stop",
+        source="live",
+    )
+
+
+class _Network:
+    """Fails the first ``fail_first`` calls with a retryable provider error."""
+
+    def __init__(self, fail_first: int) -> None:
+        self.fail_first = fail_first
+        self.calls = 0
+
+    def complete(self, model: object, request: object) -> ModelResponse:
+        self.calls += 1
+        if self.calls <= self.fail_first:
+            raise ModelProviderError("could not be reached", retryable=True)
+        content = request.messages[-1].content  # type: ignore[attr-defined]
+        return _answer(str(content))
+
+
+def _with_gateway(
+    project: LoadedProject,
+    store: BlobResultStore,
+    backend: FakeSandboxBackend,
+    provider: object,
+    *,
+    retries: int,
+    sleep: Callable[[float], None],
+    mode: str = "live",
+) -> TrialRunner:
+    gateway = Gateway(
+        ModelConfig(provider="anthropic", name="small-model"),
+        mode=mode,  # type: ignore[arg-type]
+        project_root=project.root,
+        providers={"anthropic": provider},  # type: ignore[dict-item]
+    )
+    return TrialRunner(
+        project,
+        store,
+        HarnessComponents(
+            sandbox=backend,
+            evaluator=FakeEvaluator(),
+            policies=NoPolicies(),
+            models=gateway,
+        ),
+        retries=retries,
+        sleep=sleep,
+    )
+
+
+def test_retry_delays_double_until_thirty_seconds() -> None:
+    assert [retry_delay_s(retry, 0) for retry in range(1, 8)] == [1, 2, 4, 8, 16, 30, 30]
+    assert retry_delay_s(1, 500) == 1.5
+
+
+def test_infra_errors_are_retried_then_marked_error(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    waited: list[float] = []
+    provider = _Network(fail_first=99)
+    backend = FakeSandboxBackend(
+        ScriptedAgent(tool_calls=GOOD.tool_calls, model_prompts=("hello",))
+    )
+    record = _with_gateway(project, store, backend, provider, retries=2, sleep=waited.append).run(
+        trial
+    )
+    assert record.trial.status is TrialStatus.ERROR
+    assert record.trial.infra_retries == 2
+    assert record.trial.error is not None
+    assert record.trial.error.retryable is True
+    assert provider.calls == 3
+    assert waited == [retry_delay_s(1, trial.seed or 0), retry_delay_s(2, trial.seed or 0)]
+    assert backend.opened == backend.closed == 3
+    assert backend.open_sessions == 0
+    stored = list(store.iter_trials(trial.run_id))
+    assert len(stored) == 1
+    assert stored[0].trial.infra_retries == 2
+
+
+def test_a_retryable_error_that_clears_keeps_only_the_final_attempt(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    provider = _Network(fail_first=1)
+    backend = FakeSandboxBackend(
+        ScriptedAgent(tool_calls=GOOD.tool_calls, model_prompts=("hello",))
+    )
+    record = _with_gateway(
+        project, store, backend, provider, retries=2, sleep=lambda _seconds: None
+    ).run(trial)
+    assert record.trial.status is TrialStatus.PASSED
+    assert record.trial.infra_retries == 1
+    assert provider.calls == 2
+    assert backend.opened == 2
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        ModelProviderError("refused the API key", retryable=False),
+        CassetteMissError("no recorded call"),
+    ],
+)
+def test_a_refusal_or_a_cassette_miss_is_not_retried(
+    project: LoadedProject,
+    store: BlobResultStore,
+    trial: PlannedTrial,
+    failure: Exception,
+) -> None:
+    calls = {"n": 0}
+
+    class Once:
+        def complete(self, model: object, request: object) -> ModelResponse:
+            calls["n"] += 1
+            raise failure
+
+    backend = FakeSandboxBackend(
+        ScriptedAgent(tool_calls=GOOD.tool_calls, model_prompts=("hello",))
+    )
+    record = _with_gateway(
+        project, store, backend, Once(), retries=2, sleep=lambda _seconds: None
+    ).run(trial)
+    assert record.trial.infra_retries == 0
+    assert calls["n"] == 1
+    assert backend.opened == 1
+
+
+@pytest.mark.parametrize("outcome", [AgentOutcome.AGENT_ERROR, AgentOutcome.TIMEOUT])
+def test_a_failed_or_timed_out_trial_is_not_retried(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial, outcome: AgentOutcome
+) -> None:
+    backend = FakeSandboxBackend(ScriptedAgent(tool_calls=GOOD.tool_calls, outcome=outcome))
+    record = _runner(project, store, backend, retries=2, sleep=lambda _seconds: None).run(trial)
+    assert record.trial.infra_retries == 0
+    assert record.trial.status is (
+        TrialStatus.FAILED if outcome is AgentOutcome.AGENT_ERROR else TrialStatus.TIMEOUT
+    )
+    assert backend.opened == 1
+
+
+def test_a_recorded_retry_keeps_only_the_final_attempt(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    class SecondCallFailsOnce:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def complete(self, model: object, request: object) -> ModelResponse:
+            self.calls += 1
+            content = str(request.messages[-1].content)  # type: ignore[attr-defined]
+            if self.calls == 2:
+                raise ModelProviderError("could not be reached", retryable=True)
+            return _answer(content)
+
+    provider = SecondCallFailsOnce()
+    backend = FakeSandboxBackend(
+        ScriptedAgent(tool_calls=GOOD.tool_calls, model_prompts=("one", "two"))
+    )
+    runner = _with_gateway(
+        project, store, backend, provider, retries=2, sleep=lambda _seconds: None, mode="record"
+    )
+    record = runner.run(trial)
+    assert record.trial.status is TrialStatus.PASSED
+    assert record.trial.infra_retries == 1
+    gateway = runner._components.models
+    assert isinstance(gateway, Gateway)
+    (path,) = gateway.write_cassettes()
+    cassette = read_cassette(path)
+    assert [entry.request.messages[-1].content for entry in cassette.entries] == ["one", "two"]
+
+    replay = Gateway(
+        ModelConfig(provider="anthropic", name="small-model"),
+        mode="replay",
+        project_root=project.root,
+    )
+    ref = TrialRef(
+        run_id=trial.run_id,
+        trial_id=trial.trial_id,
+        suite=trial.suite,
+        case_id=trial.case.id,
+        attempt=trial.attempt,
+    )
+    first = replay.complete(ref, cassette.entries[0].request)
+    second = replay.complete(ref, cassette.entries[1].request)
+    assert (first.message.content, second.message.content) == ("one", "two")
+    assert (first.source, second.source) == ("replay", "replay")

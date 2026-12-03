@@ -66,9 +66,10 @@ ExitClassifier = Callable[[int | None], ErrorInfo | None]
 
 @dataclass(frozen=True, slots=True)
 class _Event:
-    kind: str  # "message", "invalid" or "eof"
+    kind: str  # "message", "invalid", "eof" or "infra"
     at: float
     message: ReadyMessage | SpanMessage | ModelRequestMessage | ResultMessage | None = None
+    error: ErrorInfo | None = None
 
 
 def _sandbox_event(index: int, target: str) -> str:
@@ -182,7 +183,13 @@ class RunnerProcess:
                 raise ModelUnavailableError("no model gateway serves this trial")
             reply = ModelReplyMessage(id=message.id, response=self._models(message.request))
         except Exception as error:  # the agent is told; the trial goes on
-            reply = ModelReplyMessage(id=message.id, error=model_error(error))
+            info = model_error(error)
+            if info.retryable:
+                # A network failure, 429 or 5xx ends the trial. The harness opens a new
+                # session and tries again; handing it to the agent would make a `failed`.
+                self._events.put(_Event("infra", self._clock(), error=info))
+                return
+            reply = ModelReplyMessage(id=message.id, error=info)
         line = reply.model_dump_json().encode("utf-8") + b"\n"
         if len(line) > MAX_MESSAGE_BYTES:
             too_large = _error(
@@ -230,6 +237,14 @@ class RunnerProcess:
                 event = self._events.get(timeout=max(remaining, 0)) if remaining > 0 else None
             except queue.Empty:
                 event = None
+            if event is not None and event.kind == "infra":
+                self.end()
+                return AgentResult(
+                    outcome=AgentOutcome.INFRA_ERROR,
+                    error=event.error,
+                    spans=_join(spans),
+                    latency_ms=self._latency(ready_at, event.at),
+                )
             if event is None:  # out of time
                 self.end()
                 if ready_at is None:

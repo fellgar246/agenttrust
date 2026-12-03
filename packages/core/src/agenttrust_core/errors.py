@@ -297,9 +297,17 @@ class ModelUnavailableError(AgentTrustError):
 
 
 class ModelProviderError(AgentTrustError):
-    """The provider failed to answer: network, authentication, rate limit or refusal."""
+    """The provider failed to answer: network, authentication, rate limit or refusal.
+
+    ``retryable`` is set for a network failure, a 429, or a 5xx. A 401 and any other
+    refusal are not retried.
+    """
 
     code = "llm.provider"
+
+    def __init__(self, message: str, *, retryable: bool = False) -> None:
+        super().__init__(message)
+        self.retryable = retryable
 
 
 # --------------------------------------------------------------------------- experiments

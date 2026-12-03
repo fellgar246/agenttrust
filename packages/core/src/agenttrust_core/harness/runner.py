@@ -59,6 +59,8 @@ class RunOptions(ATModel):
     """Stop starting trials once input and output tokens together reach this count."""
     replay: bool = False
     """Recorded model calls are not charged, so the budgets above are not applied."""
+    retries: Annotated[int, Field(ge=0, le=10)] = 2
+    """Extra tries after a retryable platform error. Each try opens a new sandbox session."""
 
 
 class RunObserver(Protocol):
@@ -267,7 +269,9 @@ def execute_run(
     start_run(project, store, plan, options)
     if observer is not None:
         observer.run_started(plan)
-    runner = TrialRunner(project, store, components, unsafe_local=options.unsafe_local)
+    runner = TrialRunner(
+        project, store, components, unsafe_local=options.unsafe_local, retries=options.retries
+    )
     try:
         records, halted = asyncio.run(_execute(plan, store, runner, options, stop, observer))
     except BaseException as failure:

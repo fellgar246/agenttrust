@@ -89,12 +89,14 @@ def model_error(error: Exception) -> ErrorInfo:
     (``CassetteMiss``). Anything else is reported as a gateway failure.
     """
     kind = type(error).__name__.removesuffix("Error") or type(error).__name__
+    retryable = bool(getattr(error, "retryable", False))
     if isinstance(error, AgentTrustError):
-        return ErrorInfo(type=kind, message=str(error), code=error.code)
+        return ErrorInfo(type=kind, message=str(error), code=error.code, retryable=retryable)
     return ErrorInfo(
         type="ModelGatewayError",
         message=f"the model gateway failed: {kind}: {error}",
         code="llm.gateway",
+        retryable=retryable,
     )
 
 
@@ -142,6 +144,17 @@ class Gateway:
         if self.mode == "record":
             self._recorder(trial).record(trial.attempt, key, request, response, trial.variant)
         return response
+
+    def reset(self, trial: TrialRef) -> None:
+        """Drop this trial's recorded calls and replay counts, so a retry starts clean."""
+        case = (trial.suite, trial.case_id)
+        with self._lock:
+            recorder = self._recorders.get(case)
+            occurrences = self._occurrences.get(case)
+        if recorder is not None:
+            recorder.discard(trial.attempt, trial.variant)
+        if occurrences is not None:
+            occurrences.reset(trial.attempt, trial.variant)
 
     def write_cassettes(self) -> tuple[Path, ...]:
         """Write the cassette of every case recorded so far; returns their paths."""

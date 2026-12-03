@@ -383,7 +383,7 @@ def test_fail_fast_ignores_platform_errors(make_project: ProjectFactory) -> None
         project,
         _store(project),
         _components(FakeSandboxBackend(ScriptedAgent(outcome=AgentOutcome.INFRA_ERROR))),
-        RunOptions(concurrency=1, fail_fast=True),
+        RunOptions(concurrency=1, fail_fast=True, retries=0),
     )
     assert manifest.run.stop_reason is None
     assert manifest.run.counts.total == 3

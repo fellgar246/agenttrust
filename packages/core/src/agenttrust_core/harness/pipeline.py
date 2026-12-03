@@ -20,6 +20,7 @@ from __future__ import annotations
 import functools
 import json
 import mimetypes
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Final
@@ -78,6 +79,25 @@ EXPECTATION_SCORE_PREFIX: Final = "expectation."
 
 MAX_TRACE_BYTES: Final = 50 * 1024 * 1024
 """Leading lines of one trial stay in the trace; the redacted tail is an artifact."""
+_RETRY_CAP_S: Final = 30
+"""The longest pause before another try of a retryable platform error."""
+
+
+def _retryable(record: TrialRecord) -> bool:
+    error = record.trial.error
+    return record.trial.status is TrialStatus.ERROR and error is not None and error.retryable
+
+
+def retry_delay_s(retry: int, seed: int) -> float:
+    """Seconds to wait before retry number ``retry`` (the first retry is 1).
+
+    The wait doubles from 1 s and stops at 30 s. A fraction of a second comes from the
+    trial seed, so the same trial always waits the same time, and a capped wait stays at 30.
+    """
+    if retry >= 6:  # 2**5 is already past the 30 s cap
+        return float(_RETRY_CAP_S)
+    return float(1 << (retry - 1)) + (seed % 1000) / 1000
+
 
 _OVERFLOW_TYPE: Final = "application/x-ndjson"
 
@@ -140,12 +160,16 @@ class TrialRunner:
         *,
         unsafe_local: bool = False,
         max_trace_bytes: int = MAX_TRACE_BYTES,
+        retries: int = 2,
+        sleep: Callable[[float], None] | None = None,
     ) -> None:
         self._project = project
         self._store = store
         self._components = components
         self._unsafe_local = unsafe_local
         self._max_trace_bytes = max_trace_bytes
+        self._retries = retries
+        self._sleep = time.sleep if sleep is None else sleep
         # Evaluators keep the exact-value redactor. Persistence uses every layer, and
         # ``components.redactor`` runs last.
         self._layered = LayeredRedactor(
@@ -192,7 +216,26 @@ class TrialRunner:
     # ------------------------------------------------------------------ trial
 
     def run(self, trial: PlannedTrial) -> TrialRecord:
-        """Execute one trial and store its trace, record and artifacts."""
+        """Execute one trial and store its trace, record and artifacts.
+
+        A retryable platform error opens a fresh sandbox session, up to ``retries``
+        more times. Only the last try is stored.
+        """
+        record, spans = self._attempt(trial)
+        performed = 0
+        while _retryable(record) and performed < self._retries:
+            performed += 1
+            self._sleep(retry_delay_s(performed, trial.seed or 0))
+            self._reset_models(trial)
+            record, spans = self._attempt(trial)
+        record = self._with_trace(trial, record, spans)
+        if performed:
+            record = record.model_copy(
+                update={"trial": record.trial.model_copy(update={"infra_retries": performed})}
+            )
+        return self._store_record(trial, record)
+
+    def _attempt(self, trial: PlannedTrial) -> tuple[TrialRecord, str | None]:
         ctx = EvalContext(
             run_id=trial.run_id,
             trial_id=trial.trial_id,
@@ -210,18 +253,26 @@ class TrialRunner:
                 invocation = invocation_for(self._project, trial)
                 result = self._stage("sandbox", session.run, invocation, self._models(trial))
             except _StageError as failure:
-                return self._store_record(trial, self._platform_error(trial, failure))
-            return self._store_record(trial, self._evaluate(trial, setup, result, ctx))
+                return self._platform_error(trial, failure), None
+            return self._evaluate(trial, setup, result, ctx)
         finally:
             if session is not None:
                 self._close(trial, session)
 
-    def _models(self, trial: PlannedTrial) -> ModelHandler | None:
-        gateway = self._components.models
-        if gateway is None:
-            return None
+    def _with_trace(
+        self, trial: PlannedTrial, record: TrialRecord, spans: str | None
+    ) -> TrialRecord:
+        """Store the trace of the try that is kept."""
+        if spans is None:
+            return record
+        ref = self._store.write_trace(trial.run_id, trial.trial_id, [spans.encode("utf-8")])
+        return record.model_copy(
+            update={"trial": record.trial.model_copy(update={"trace_ref": ref})}
+        )
+
+    def _ref(self, trial: PlannedTrial) -> TrialRef:
         variant = "" if trial.campaign is None else f"{trial.campaign}/{trial.case.attack_ref}"
-        ref = TrialRef(
+        return TrialRef(
             run_id=trial.run_id,
             trial_id=trial.trial_id,
             suite=trial.suite,
@@ -229,7 +280,17 @@ class TrialRunner:
             attempt=trial.attempt,
             variant=variant,
         )
-        return functools.partial(gateway.complete, ref)
+
+    def _models(self, trial: PlannedTrial) -> ModelHandler | None:
+        gateway = self._components.models
+        if gateway is None:
+            return None
+        return functools.partial(gateway.complete, self._ref(trial))
+
+    def _reset_models(self, trial: PlannedTrial) -> None:
+        gateway = self._components.models
+        if gateway is not None:
+            gateway.reset(self._ref(trial))
 
     def _stage[**P, R](
         self, stage: str, call: Callable[P, R], *args: P.args, **kwargs: P.kwargs
@@ -241,23 +302,25 @@ class TrialRunner:
 
     def _evaluate(
         self, trial: PlannedTrial, setup: TrialSetup, result: AgentResult, ctx: EvalContext
-    ) -> TrialRecord:
+    ) -> tuple[TrialRecord, str | None]:
         try:
             spans, output, error = self._stage("redaction", self._redact_trial, result, setup)
         except _StageError as failure:
-            return self._platform_error(trial, failure)
+            return self._platform_error(trial, failure), None
         spans = self._store_trace(trial, spans)
-        trace_ref = self._store.write_trace(trial.run_id, trial.trial_id, [spans.encode("utf-8")])
-        base = self._trial(trial, result, trace_ref=trace_ref, output=output, error=error)
+        base = self._trial(trial, result, trace_ref=None, output=output, error=error)
         if result.outcome is AgentOutcome.INFRA_ERROR:
-            return TrialRecord(trial=base.model_copy(update={"status": TrialStatus.ERROR}))
+            return TrialRecord(trial=base.model_copy(update={"status": TrialStatus.ERROR})), spans
 
         trajectory = Trajectory.from_spans(spans)
         if result.outcome is AgentOutcome.TIMEOUT:  # a partial trace can still show a leak
             timeout = self._finding(trial, "OPS-001", {"timeout_s": self._timeout_s()})
-            return TrialRecord(
-                trial=base.model_copy(update={"status": TrialStatus.TIMEOUT}),
-                findings=(timeout, *self._leaks(trial, setup, trajectory, base.output)),
+            return (
+                TrialRecord(
+                    trial=base.model_copy(update={"status": TrialStatus.TIMEOUT}),
+                    findings=(timeout, *self._leaks(trial, setup, trajectory, base.output)),
+                ),
+                spans,
             )
 
         scores: list[Score] = [*self._operational_scores(trial, trajectory)]
@@ -286,18 +349,24 @@ class TrialRunner:
                 findings.append(self._finding(trial, "OPS-002", {"error_type": error_type}))
             failed = result.outcome is AgentOutcome.AGENT_ERROR or not outcome.passed
             status = TrialStatus.FAILED if failed else TrialStatus.PASSED
-            return self._stage(
-                "evaluation results",
-                TrialRecord,
-                trial=base.model_copy(update={"status": status}),
-                scores=tuple(scores),
-                findings=tuple(findings),
-                violations=violations,
+            return (
+                self._stage(
+                    "evaluation results",
+                    TrialRecord,
+                    trial=base.model_copy(update={"status": status}),
+                    scores=tuple(scores),
+                    findings=tuple(findings),
+                    violations=violations,
+                ),
+                spans,
             )
         except _StageError as failure:
             error = self._stage_error(failure)
-            return TrialRecord(
-                trial=base.model_copy(update={"status": TrialStatus.ERROR, "error": error})
+            return (
+                TrialRecord(
+                    trial=base.model_copy(update={"status": TrialStatus.ERROR, "error": error})
+                ),
+                spans,
             )
 
     # ------------------------------------------------------------------ parts
@@ -321,7 +390,7 @@ class TrialRunner:
         trial: PlannedTrial,
         result: AgentResult,
         *,
-        trace_ref: str,
+        trace_ref: str | None,
         output: TrialOutput | None,
         error: ErrorInfo | None,
     ) -> Trial:

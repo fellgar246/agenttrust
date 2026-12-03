@@ -62,6 +62,8 @@ class Trial(ATModel):
     tokens: TokenUsage = Field(default_factory=TokenUsage)
     cost_usd: Money = Decimal(0)
     error: ErrorInfo | None = None
+    infra_retries: NonNegativeInt = 0
+    """How many times a retryable platform error was tried again. Only the last try is stored."""
     campaign: Slug | None = None
     """Attack campaign that produced this trial. ``None`` for a clean suite trial."""
     attack_id: AttackId | None = None

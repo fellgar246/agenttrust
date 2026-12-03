@@ -255,6 +255,8 @@ def test_a_false_positive_on_the_golden_agent_exits_1(
 def test_a_run_of_only_platform_errors_is_scored_as_a_false_negative(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    # A scripted platform error is retryable. Skip the real backoff; the outcome stays an error.
+    monkeypatch.setattr("agenttrust_core.harness.pipeline.time.sleep", lambda _seconds: None)
     _use_backend(monkeypatch, lambda _invocation: ScriptedAgent(outcome=AgentOutcome.INFRA_ERROR))
     project = _zoo(tmp_path, BENCH)
     result = invoke("benchmark", "run", "--project", str(project), "--seed", "7", "--no-color")

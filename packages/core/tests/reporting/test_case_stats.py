@@ -182,7 +182,7 @@ def test_case_metrics_with_wilson_ci_and_pass_pow_k(make_project: ProjectFactory
             evaluator=FakeEvaluator(),
             policies=NoPolicies(),
         ),
-        RunOptions(seed=7, concurrency=1),
+        RunOptions(seed=7, concurrency=1, retries=0),
     )
     report = build_report(store, manifest.run.id, project=project)
     cases = report.suites[0].cases

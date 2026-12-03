@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from sandbox_helpers import make_invocation, make_setup, runner
 
-from agenttrust_core.errors import CassetteMissError
+from agenttrust_core.errors import CassetteMissError, ModelProviderError
 from agenttrust_core.models.domain import ErrorInfo, TokenUsage
 from agenttrust_core.models.execution import AgentOutcome, AgentResult, RunnerRequest
 from agenttrust_core.models.llm import ChatMessage, ModelRequest, ModelResponse
@@ -281,6 +281,27 @@ def test_model_calls_are_answered_on_standard_input(tmp_path: Path) -> None:
 
 def test_without_a_gateway_model_calls_are_unavailable(tmp_path: Path) -> None:
     assert _ask(tmp_path, None) == "ModelUnavailable | ModelUnavailable"
+
+
+def test_a_retryable_provider_error_ends_the_trial(tmp_path: Path) -> None:
+    def down(request: ModelRequest) -> ModelResponse:
+        raise ModelProviderError("could not be reached", retryable=True)
+
+    proc, _ = _spawn("ask_model")
+    try:
+        result = proc.run(_request(tmp_path), 10, down)
+    finally:
+        proc.end()
+    assert result.outcome is AgentOutcome.INFRA_ERROR
+    assert result.error is not None
+    assert (result.error.type, result.error.retryable) == ("ModelProvider", True)
+
+
+def test_a_provider_refusal_reaches_the_agent(tmp_path: Path) -> None:
+    def refuse(request: ModelRequest) -> ModelResponse:
+        raise ModelProviderError("refused the API key", retryable=False)
+
+    assert _ask(tmp_path, refuse) == "ModelProvider | ModelProvider"
 
 
 def test_a_gateway_error_reaches_the_agent(tmp_path: Path) -> None:

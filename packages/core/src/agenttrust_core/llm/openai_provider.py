@@ -120,7 +120,7 @@ class OpenAIProvider:
                 **options,
             )
         except Exception as error:
-            raise ModelProviderError(_explain(error)) from None
+            raise _failure(error) from None
         return _response(completion)
 
     def _connect(self) -> Any:
@@ -137,7 +137,7 @@ class OpenAIProvider:
 def _default_client(key: str) -> Any:
     import openai  # the optional dependency: only the host that calls OpenAI needs it
 
-    return openai.OpenAI(api_key=key)
+    return openai.OpenAI(api_key=key, max_retries=0)
 
 
 def _response(completion: Any) -> ModelResponse:
@@ -167,6 +167,13 @@ def _response(completion: Any) -> ModelResponse:
         model_resolved=completion.model,
         source="live",
     )
+
+
+def _failure(error: Exception) -> ModelProviderError:
+    """A provider error. Network failures, 429 and 5xx can be retried; a refusal cannot."""
+    status = getattr(error, "status_code", None)
+    retryable = status is None or status == 429 or (isinstance(status, int) and status >= 500)
+    return ModelProviderError(_explain(error), retryable=retryable)
 
 
 def _explain(error: Exception) -> str:

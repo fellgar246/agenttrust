@@ -117,6 +117,10 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
             "Stop starting trials once input and output tokens together reach this count. "
             "Trials already running finish."
         ),
+        "option.retries": (
+            "Extra tries after a retryable platform error (a runner that did not start, or a "
+            "model provider network error, 429 or 5xx). Each try waits longer, up to 30 seconds."
+        ),
         "option.record": (
             "Call the model provider and record each model call in the case's cassette "
             "(<cassettes>/<suite>/<case>.jsonl), written when the run ends."
