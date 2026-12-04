@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -45,7 +47,7 @@ def _command() -> list[str]:
     return [installed] if installed else [sys.executable, "-m", "agenttrust_cli"]
 
 
-def _project(tmp_path: Path) -> Path:
+def _project(tmp_path: Path, pid_file: Path) -> Path:
     root = Path(shutil.copytree(QUICKSTART, tmp_path / "quickstart"))
     (root / ".env").unlink(missing_ok=True)
     manifest = root / "agenttrust.yaml"
@@ -56,10 +58,14 @@ def _project(tmp_path: Path) -> Path:
     agent = root / "support_agent" / "main.py"
     source = agent.read_text(encoding="utf-8")
     needle = "def run(inp: AgentInput, ctx: AgentContext) -> AgentOutput:\n"
-    agent.write_text(
-        source.replace(needle, needle + "    import time\n    time.sleep(120)\n", 1),
-        encoding="utf-8",
+    # The agent records its pid: the runner starts it in its own process group, so
+    # killing the CLI leaves it alive and the test has to stop it too.
+    slow = (
+        "    import os, pathlib, time\n"
+        f"    pathlib.Path({str(pid_file)!r}).write_text(str(os.getpid()))\n"
+        "    time.sleep(120)\n"
     )
+    agent.write_text(source.replace(needle, needle + slow, 1), encoding="utf-8")
     return root
 
 
@@ -73,9 +79,19 @@ def _has_running(root: Path) -> bool:
     return any(summary.status is RunStatus.RUNNING for summary in summaries)
 
 
+def _stop_agent(pid_file: Path) -> None:
+    try:
+        pid = int(pid_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(os.getpgid(pid), signal.SIGKILL)
+
+
 @pytest.mark.skipif(not CAN_RUN, reason="needs every component and the agent runner")
 def test_a_killed_run_stays_running_and_is_read_as_interrupted(tmp_path: Path) -> None:
-    root = _project(tmp_path)
+    pid_file = tmp_path / "agent.pid"
+    root = _project(tmp_path, pid_file)
     env = {key: value for key, value in os.environ.items() if key not in _CLEARED}
     process = subprocess.Popen(
         [*_command(), "run", "--project", str(root), "--unsafe-local"],
@@ -87,7 +103,7 @@ def test_a_killed_run_stays_running_and_is_read_as_interrupted(tmp_path: Path) -
     )
     deadline = time.monotonic() + 45
     try:
-        while time.monotonic() < deadline and not _has_running(root):
+        while time.monotonic() < deadline and not (pid_file.exists() and _has_running(root)):
             if process.poll() is not None:
                 stdout, stderr = process.communicate()
                 pytest.fail(
@@ -101,6 +117,7 @@ def test_a_killed_run_stays_running_and_is_read_as_interrupted(tmp_path: Path) -
         if process.poll() is None:
             process.kill()
             process.wait(timeout=10)
+        _stop_agent(pid_file)
 
     stored = open_local_store(root, environ={})
     (summary,) = stored.list_runs()

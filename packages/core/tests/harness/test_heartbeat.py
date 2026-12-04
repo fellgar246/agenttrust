@@ -153,3 +153,18 @@ def test_a_heartbeat_write_error_is_logged_once_and_the_run_finishes(
     assert [record.message for record in caplog.records if "heartbeat" in record.message] == [
         f"could not write the heartbeat for run {manifest.run.id}: disk full"
     ]
+
+
+def test_a_heartbeat_interval_that_is_not_positive_is_refused_before_the_run_exists(
+    make_project: ProjectFactory,
+) -> None:
+    project = _project(make_project)
+    store = open_local_store(project.root, environ={})
+    with pytest.raises(ValueError, match="heartbeat_interval must be positive"):
+        execute_run(
+            project,
+            store,
+            _components(FakeSandboxBackend(ScriptedAgent())),
+            heartbeat_interval=0,
+        )
+    assert store.list_runs() == []

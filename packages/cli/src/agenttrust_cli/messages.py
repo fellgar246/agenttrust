@@ -387,6 +387,7 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "runs.limit": "Maximum number of runs to show.",
         "runs.format": "Output format: text or json.",
         "runs.none": "no runs yet in {path}",
+        "runs.no_match": "no runs in the requested states",
         "runs.last_beat": "last beat {age} ago",
         # gc
         "gc.help": (

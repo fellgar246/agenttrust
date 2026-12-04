@@ -8,9 +8,11 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
+import pytest
 from experiment_runs import TrialSpec, make_run, persist
 from typer.testing import CliRunner
 
+from agenttrust_cli.commands.runs import _age
 from agenttrust_cli.main import app
 from agenttrust_core.models.domain import CostSummary, TrialCounts
 from agenttrust_core.models.enums import RunStatus
@@ -54,9 +56,7 @@ def _completed_and_interrupted(project: Path) -> tuple[str, str, str]:
 
 
 def _list(project: Path, *args: str) -> tuple[int, str, str]:
-    result = runner.invoke(
-        app, ["runs", "list", *args, "--project", str(project), "--no-color"]
-    )
+    result = runner.invoke(app, ["runs", "list", *args, "--project", str(project), "--no-color"])
     return result.exit_code, result.stdout, result.stderr or ""
 
 
@@ -112,7 +112,7 @@ def test_limit_truncates_the_newest_rows(tmp_path: Path) -> None:
     code, stdout, _stderr = _list(project, "--limit", "1")
     assert code == 0
     assert stdout.split()[0] == corrupt
-    assert stdout.count("\n") == 1 or stdout.strip().count("  ") >= 1
+    assert len(stdout.splitlines()) == 1
     assert "completed" not in stdout
 
 
@@ -127,3 +127,41 @@ def test_an_unreadable_project_exits_2(tmp_path: Path) -> None:
     assert code == 2
     assert stdout == ""
     assert "error:" in stderr
+
+
+def test_a_filter_that_matches_nothing_says_so(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    _completed_and_interrupted(project)
+    code, stdout, _stderr = _list(project, "--status", "cancelled")
+    assert code == 0
+    assert "no runs in the requested states" in stdout
+
+
+def test_a_store_without_runs_exits_0(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    persist(project)
+    code, stdout, _stderr = _list(project)
+    assert code == 0
+    assert "no runs yet" in stdout
+
+
+def test_an_unreadable_store_exits_2(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = _project(tmp_path)
+    persist(project)
+
+    def unreadable(*_args: object, **_kwargs: object) -> object:
+        raise PermissionError(13, "Permission denied", "runs")
+
+    monkeypatch.setattr("agenttrust_cli.commands.runs.open_local_store", unreadable)
+    code, stdout, stderr = _list(project)
+    assert code == 2
+    assert stdout == ""
+    assert "Permission denied" in stderr
+
+
+@pytest.mark.parametrize(
+    ("seconds", "shown"),
+    [(-5, "0 s"), (59, "59 s"), (60, "1 min"), (3599, "59 min"), (3600, "1 h"), (172800, "2 d")],
+)
+def test_ages_use_the_largest_whole_unit(seconds: int, shown: str) -> None:
+    assert _age(timedelta(seconds=seconds)) == shown

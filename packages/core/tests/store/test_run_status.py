@@ -65,9 +65,7 @@ def test_a_finished_run_is_never_interrupted(tmp_path: Path) -> None:
 
 def test_a_status_filter_uses_the_observed_status(tmp_path: Path) -> None:
     fresh = make_manifest(started_at=_LATE)
-    fresh = fresh.model_copy(
-        update={"run": fresh.run.model_copy(update={"heartbeat_at": _LATE})}
-    )
+    fresh = fresh.model_copy(update={"run": fresh.run.model_copy(update={"heartbeat_at": _LATE})})
     stale = make_manifest(started_at=STARTED)
     store = open_local_store(tmp_path, environ={}, clock=lambda: _LATE)
     store.create_run(stale)

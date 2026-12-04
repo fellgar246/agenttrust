@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
+import sys
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, cast
 
 import typer
 
@@ -14,7 +15,8 @@ from agenttrust_cli.messages import text
 from agenttrust_cli.output import EXIT_OK, display_path, fail, make_console
 from agenttrust_cli.projects import open_project
 from agenttrust_core.config import ResolveMode
-from agenttrust_core.models.enums import RunStatus
+from agenttrust_core.models.domain import CostSummary
+from agenttrust_core.models.enums import RunStatus, RunTrigger
 from agenttrust_core.store import CORRUPT, RunFilter, RunSummary, open_local_store
 from agenttrust_core.store.layout import store_root
 
@@ -52,18 +54,6 @@ def _trials(summary: RunSummary) -> str:
     return f"{total}/{summary.planned_trials}"
 
 
-def _cost(summary: RunSummary) -> str:
-    if summary.cost is None:
-        return ""
-    return f"${summary.cost.usd:.2f}"
-
-
-def _started(summary: RunSummary) -> str:
-    if summary.started_at is None:
-        return ""
-    return summary.started_at.strftime("%Y-%m-%d %H:%M")
-
-
 def _agent(summary: RunSummary) -> str:
     return " ".join(part for part in (summary.agent_id, summary.agent_version_id) if part)
 
@@ -72,10 +62,13 @@ def _row(summary: RunSummary, now: datetime) -> str:
     if summary.status == CORRUPT:
         problem = summary.problem or "unreadable"
         return f"{summary.run_id}  corrupt  {problem}"
-    trigger = summary.trigger.value if summary.trigger is not None else ""
+    # Only a corrupt row lacks these; RunSummary.of fills them from the manifest.
+    trigger = cast(RunTrigger, summary.trigger)
+    started = cast(datetime, summary.started_at).strftime("%Y-%m-%d %H:%M")
+    cost = cast(CostSummary, summary.cost)
     line = (
-        f"{summary.run_id}  {summary.status.value}  {_agent(summary)}  {trigger}  "
-        f"{_started(summary)}  {_trials(summary)}  {_cost(summary)}"
+        f"{summary.run_id}  {summary.status.value}  {_agent(summary)}  "
+        f"{trigger.value}  {started}  {_trials(summary)}  ${cost.usd:.2f}"
     )
     last = summary.heartbeat_at or summary.started_at
     if summary.status is RunStatus.INTERRUPTED and last is not None:
@@ -115,12 +108,14 @@ def list_runs(
         path = error.filename or directory
         raise fail(errors, text("error.unreadable", path=path, reason=error.strerror)) from None
     if not summaries:
-        console.print(text("runs.none", path=display_path(directory)))
+        none = text("runs.no_match") if status else text("runs.none", path=display_path(directory))
+        console.print(none)
         raise typer.Exit(EXIT_OK)
     if output_format is OutputFormat.JSON:
         rows = [summary.model_dump(mode="json") for summary in summaries]
-        console.print(json.dumps(rows, indent=2))
+        sys.stdout.write(json.dumps(rows, indent=2) + "\n")
     else:
         for summary in summaries:
-            console.print(_row(summary, moment))
+            # Ids and problems are data: brackets in them are not Rich markup.
+            console.print(_row(summary, moment), markup=False)
     raise typer.Exit(EXIT_OK)

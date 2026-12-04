@@ -303,6 +303,11 @@ def execute_run(
     """
     options = options or RunOptions()
     stop = stop or threading.Event()
+    interval = (
+        HEARTBEAT_INTERVAL.total_seconds() if heartbeat_interval is None else heartbeat_interval
+    )
+    if interval <= 0:
+        raise ValueError("heartbeat_interval must be positive")
     components.sandbox.check(
         project.manifest.sandbox.profile,
         ci=ci_provider() is not None,
@@ -319,11 +324,6 @@ def execute_run(
     runner = TrialRunner(
         project, store, components, unsafe_local=options.unsafe_local, retries=options.retries
     )
-    interval = (
-        HEARTBEAT_INTERVAL.total_seconds() if heartbeat_interval is None else heartbeat_interval
-    )
-    if interval <= 0:
-        raise ValueError("heartbeat_interval must be positive")
     pulse, beater = _start_heartbeat(store, plan.run_id, interval)
     try:
         records, halted = asyncio.run(_execute(plan, store, runner, options, stop, observer))
