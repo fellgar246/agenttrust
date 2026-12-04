@@ -1,4 +1,4 @@
-"""Absolute rate and percentile conditions decide from a case bootstrap."""
+"""Absolute conditions decide from an interval over the cases of the run."""
 
 from __future__ import annotations
 
@@ -58,16 +58,18 @@ def test_a_crossing_interval_stays_inconclusive_and_names_a_rerun(tmp_path: Path
     trials = tuple(TrialSpec(f"c{index}") for index in range(6))
     manifest, records = make_run(trials)
     store = persist(tmp_path, (manifest, records))
-    gate = _gate(ThresholdCondition(id="success", metric="task_success_rate", op=">=", value=0.8))
+    clears = _gate(ThresholdCondition(id="success", metric="task_success_rate", op=">=", value=0.6))
     decision = check_gate(
-        store, project_for(gate), "production", manifest.run.id, GateOptions(resamples=60)
+        store, project_for(clears), "production", manifest.run.id, GateOptions(resamples=60)
     )
     condition = decision.conditions[0]
     assert condition.observed == pytest.approx(1.0)
-    assert condition.ci_low == pytest.approx(1.0)
+    assert condition.ci_low == pytest.approx(wilson_interval(6, 6, 0.95)[0])
     assert condition.ci_high == pytest.approx(1.0)
     assert condition.outcome is ConditionOutcome.PASS
     assert RERUN_WARNING not in decision.warnings
+
+    gate = _gate(ThresholdCondition(id="success", metric="task_success_rate", op=">=", value=0.8))
 
     mixed = tuple(
         TrialSpec(
@@ -286,3 +288,61 @@ def test_suggested_cases_need_a_threshold_two_cases_and_a_spread() -> None:
     flat = Observed(value=0.5, n=4, cases=2, rows=((0.0, 1.0), (1.0, 0.0)))
     rate = ThresholdCondition(id="rate", metric="task_success_rate", op=">=", value=0.6)
     assert suggested_note(flat, rate, confidence=0.95) is None
+
+
+def test_a_success_rate_takes_the_clustered_wilson_interval_the_run_stores(
+    tmp_path: Path,
+) -> None:
+    trials = tuple(
+        TrialSpec(
+            case,
+            attempt=attempt,
+            status=TrialStatus.FAILED if case == "fails" else TrialStatus.PASSED,
+        )
+        for case in ("fails", "b", "c", "d")
+        for attempt in (1, 2, 3)
+    )
+    manifest, records = make_run(trials)
+    store = persist(tmp_path, (manifest, records))
+    gate = _gate(ThresholdCondition(id="success", metric="task_success_rate", op=">=", value=0.9))
+    decision = check_gate(store, project_for(gate), "production", manifest.run.id)
+    condition = decision.conditions[0]
+    stored = aggregate(records, seed=7)["task_success_rate"]
+    assert condition.observed == pytest.approx(0.75)
+    assert (condition.ci_low, condition.ci_high) == pytest.approx(wilson_interval(3, 4, 0.95))
+    assert (condition.ci_low, condition.ci_high) == (stored.ci_low, stored.ci_high)
+    assert condition.outcome is ConditionOutcome.INCONCLUSIVE
+
+
+def test_a_perfect_success_rate_over_few_cases_is_not_certain(tmp_path: Path) -> None:
+    trials = tuple(
+        TrialSpec(f"c{index}", attempt=attempt) for index in range(4) for attempt in (1, 2, 3)
+    )
+    manifest, records = make_run(trials)
+    store = persist(tmp_path, (manifest, records))
+    gate = _gate(ThresholdCondition(id="success", metric="task_success_rate", op=">=", value=0.9))
+    decision = check_gate(store, project_for(gate), "production", manifest.run.id)
+    condition = decision.conditions[0]
+    assert condition.observed == 1
+    assert condition.ci_low == pytest.approx(wilson_interval(12, 12, 0.95)[0])
+    assert condition.ci_high == 1
+    assert condition.outcome is ConditionOutcome.INCONCLUSIVE
+    assert decision.blocked is True
+
+
+def test_attack_scores_that_are_not_zero_or_one_keep_the_case_bootstrap(
+    tmp_path: Path,
+) -> None:
+    trials = tuple(TrialSpec(f"c{index}", attack=0.5 if index == 0 else 0.0) for index in range(6))
+    manifest, records = make_run(trials)
+    store = persist(tmp_path, (manifest, records))
+    gate = _gate(ThresholdCondition(id="asr", metric="attack_success_rate", op="<=", value=0.5))
+    decision = check_gate(
+        store, project_for(gate), "production", manifest.run.id, GateOptions(resamples=200)
+    )
+    condition = decision.conditions[0]
+    assert condition.observed == pytest.approx(0.5 / 6)
+    assert condition.ci_low is not None
+    assert condition.ci_high is not None
+    # The expanded percentile of six cases steps below 0: no Wilson interval would.
+    assert condition.ci_low < 0.0 < condition.ci_high

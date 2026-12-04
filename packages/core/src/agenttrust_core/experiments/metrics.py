@@ -28,6 +28,7 @@ from agenttrust_core.stats import (
     MeanDifference,
     PercentileDifference,
     Statistic,
+    binary_rows,
     case_data,
     effective_sample_size,
     holm,
@@ -360,6 +361,13 @@ def _evaluate(
         seed=settings.seed,
     )
     delta = candidate.value - baseline.value
+    low = float(interval.low)
+    high = float(interval.high)
+    if binary and binary_rows(baseline_rows) and binary_rows(candidate_rows):
+        # Two proportions differ by at most 1 either way; the expanded percentile does
+        # not know that bound and can step past it with few cases.
+        low = max(-1.0, low)
+        high = min(1.0, high)
     test: _StatTest = (
         "mcnemar_exact"
         if binary and _is_mcnemar(baseline_rows, candidate_rows)
@@ -370,8 +378,8 @@ def _evaluate(
         baseline=baseline,
         candidate=candidate,
         delta=delta,
-        ci_low=min(float(interval.low), delta),
-        ci_high=max(float(interval.high), delta),
+        ci_low=min(low, delta),
+        ci_high=max(high, delta),
         p_value=float(p_value),
         test=test,
         n_cases=len(baseline_rows),

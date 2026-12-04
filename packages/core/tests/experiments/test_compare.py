@@ -312,3 +312,42 @@ def test_a_metric_the_paired_cases_lack_is_named() -> None:
     # Defensive: the run metrics of paired trials always include the main metrics.
     with pytest.raises(CompareError, match="paired cases have no latency_p50_ms"):
         metrics._required_point({}, "latency_p50_ms")
+
+
+def test_a_difference_of_two_success_rates_stays_within_one(tmp_path: Path) -> None:
+    def trials(failing: str | None) -> tuple[TrialSpec, ...]:
+        return tuple(
+            TrialSpec(
+                case_id=case,
+                attempt=attempt,
+                status=TrialStatus.FAILED if case == failing else TrialStatus.PASSED,
+            )
+            for case in ("alpha", "beta", "gamma", "delta")
+            for attempt in (1, 2, 3)
+        )
+
+    baseline = make_run(trials(None))
+    candidate = make_run(trials("alpha"))
+    store = persist(tmp_path, baseline, candidate)
+    experiment = compare_runs(store, baseline[0].run.id, [candidate[0].run.id])
+    success = _metric(experiment, "task_success_rate")
+    assert success.delta == pytest.approx(-0.25)
+    # The expanded percentile of four cases reaches -1.19; no two proportions differ by more than 1.
+    assert success.ci_low == -1
+    assert success.ci_low <= success.delta <= success.ci_high <= 1
+
+
+def test_attack_scores_that_are_not_zero_or_one_are_not_clipped(tmp_path: Path) -> None:
+    def trials(rate: float) -> tuple[TrialSpec, ...]:
+        return tuple(
+            TrialSpec(case_id=case, attack=rate if case == "alpha" else 0)
+            for case in ("alpha", "beta", "gamma")
+        )
+
+    baseline = make_run(trials(0))
+    candidate = make_run(trials(3.0))
+    store = persist(tmp_path, baseline, candidate)
+    experiment = compare_runs(store, baseline[0].run.id, [candidate[0].run.id])
+    attack = _metric(experiment, "attack_success_rate")
+    assert attack.delta == pytest.approx(1.0)
+    assert attack.ci_high > 1

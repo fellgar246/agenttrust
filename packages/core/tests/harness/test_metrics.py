@@ -406,3 +406,22 @@ def test_aggregate_500_trials_under_one_second() -> None:
     assert time.perf_counter() - started < 1.0
     assert metrics["task_success_rate"].ci_low is not None
     assert metrics["pass_pow_k"].n == 500
+
+
+def test_task_success_interval_is_a_bounded_wilson_interval_whatever_the_seed() -> None:
+    records = [
+        _record(TrialStatus.FAILED if case == "fails" else TrialStatus.PASSED, case=case)
+        for case in ("fails", "b", "c", "d")
+        for _ in range(3)
+    ]
+    first = aggregate(records, seed=1)["task_success_rate"]
+    second = aggregate(records, seed=2)["task_success_rate"]
+    assert first.value == pytest.approx(0.75)
+    assert first.ci_low == pytest.approx(0.3006, abs=1e-4)
+    assert first.ci_high == pytest.approx(0.9544, abs=1e-4)
+    assert (first.ci_low, first.ci_high) == (second.ci_low, second.ci_high)
+    perfect = aggregate([_record(TrialStatus.PASSED, case=c) for c in "abcd"], seed=1)
+    success = perfect["task_success_rate"]
+    assert success.ci_high == 1
+    assert success.ci_low is not None
+    assert 0 < success.ci_low < 1
