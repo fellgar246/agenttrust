@@ -6,6 +6,7 @@ import io
 import threading
 from collections.abc import Buffer, Callable, Iterable, Iterator, Mapping
 from contextlib import suppress
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import BinaryIO
 
@@ -103,8 +104,11 @@ class BlobResultStore:
     with an in-process lock: a run has a single writing process.
     """
 
-    def __init__(self, objects: ObjectStore) -> None:
+    def __init__(
+        self, objects: ObjectStore, *, clock: Callable[[], datetime] | None = None
+    ) -> None:
         self._objects = objects
+        self._clock = clock or (lambda: datetime.now(UTC))
         self._guard = threading.Lock()
         self._locks: dict[str, threading.Lock] = {}
         self._check_layout()
@@ -237,7 +241,7 @@ class BlobResultStore:
 
     def _summary(self, run_id: str) -> RunSummary | None:
         try:
-            return RunSummary.of(self.get_run(run_id))
+            return RunSummary.of(self.get_run(run_id), self._clock())
         except RunNotFoundError:  # deleted while listing
             return None
         except CorruptRecordError as error:
@@ -488,16 +492,21 @@ class BlobResultStore:
 
 
 def open_local_store(
-    project_root: Path, *, environ: Mapping[str, str] | None = None
+    project_root: Path,
+    *,
+    environ: Mapping[str, str] | None = None,
+    clock: Callable[[], datetime] | None = None,
 ) -> BlobResultStore:
     """Open (creating it if needed) the project's result store on the local disk.
 
     The store lives in ``<project_root>/.agenttrust`` unless ``AGENTTRUST_HOME`` is set.
     It is created with mode 0700, a ``LAYOUT`` file and a ``.gitignore`` that ignores
     everything, so results never reach git even if the project lacks the rule.
+    ``clock`` is the time ``list_runs`` uses to decide whether a ``running`` run is
+    ``interrupted``. It defaults to the current time.
     """
     objects = LocalFSObjectStore(layout.store_root(project_root, environ), temp_dir=layout.TEMP_DIR)
-    store = BlobResultStore(objects)
+    store = BlobResultStore(objects, clock=clock)
     if not objects.exists(layout.GITIGNORE_FILE):
         with suppress(ObjectExistsError):  # created concurrently by another process
             objects.put(layout.GITIGNORE_FILE, b"*\n", content_type="text/plain", if_absent=True)

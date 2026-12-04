@@ -78,7 +78,9 @@ class TestBlobResultStoreContract(ResultStoreContract):
 
 @pytest.fixture
 def store(tmp_path: Path) -> BlobResultStore:
-    return open_local_store(tmp_path, environ={})
+    # The records in this file are dated around STARTED. Read them from that clock so a
+    # running run is still running; a reader using the wall clock would call it interrupted.
+    return open_local_store(tmp_path, environ={}, clock=lambda: later(4))
 
 
 @pytest.fixture

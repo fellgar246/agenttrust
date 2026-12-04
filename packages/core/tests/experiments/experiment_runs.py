@@ -72,6 +72,7 @@ def make_run(
     suite_hashes: Mapping[str, str] | None = None,
     trigger: RunTrigger = RunTrigger.LOCAL,
     started_at: datetime | None = None,
+    heartbeat_at: datetime | None = None,
 ) -> tuple[RunManifest, tuple[TrialRecord, ...]]:
     manifest = make_manifest(status=status)
     suites = tuple(
@@ -92,6 +93,7 @@ def make_run(
             "sandbox_profile": profile,
             "trigger": trigger,
             "started_at": started_at or manifest.run.started_at,
+            "heartbeat_at": heartbeat_at,
             "suite_versions": tuple(
                 SuiteVersionRef(name=suite.name, config_hash=suite.config_hash) for suite in suites
             ),

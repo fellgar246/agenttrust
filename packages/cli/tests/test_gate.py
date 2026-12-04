@@ -315,6 +315,26 @@ def test_an_unknown_run_lists_the_runs_that_exist(tmp_path: Path) -> None:
     assert _decisions(project) == []
 
 
+def test_an_interrupted_run_exits_2_and_says_so(tmp_path: Path) -> None:
+    project = _copy(tmp_path)
+    old = datetime(2020, 1, 1, tzinfo=UTC)
+    manifest, records = make_run(
+        (_spec("c0", attack=0.0),),
+        project="quickstart",
+        status=RunStatus.RUNNING,
+        started_at=old,
+        heartbeat_at=old,
+    )
+    persist(project, (manifest, records))
+    result = _invoke(project, "release", "--no-color")
+    assert result.exit_code == 2
+    assert "interrupted" in result.stderr
+    assert "the process ended without closing the run" in result.stderr
+    assert "only a completed run can be checked" in result.stderr
+    stored = open_local_store(project).get_run(manifest.run.id)
+    assert stored.run.status is RunStatus.RUNNING
+
+
 def test_a_run_that_did_not_complete_exits_2(tmp_path: Path) -> None:
     project = _copy(tmp_path)
     manifest, records = make_run(

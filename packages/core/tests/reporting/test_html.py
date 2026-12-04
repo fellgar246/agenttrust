@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import timedelta
 from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
+from experiment_runs import TrialSpec, make_run, persist
 from report_runs import ATTACK, CAMPAIGN, HOSTILE, StoredRun, add_attacked_trials
 
 from agenttrust_core.models.domain import ReportLimits, RunReport, TrialOutput
+from agenttrust_core.models.enums import RunStatus
 from agenttrust_core.models.trajectory import Trajectory
 from agenttrust_core.reporting import (
     ReportFormat,
@@ -28,6 +31,7 @@ from agenttrust_core.reporting.formatting import (
     format_usd,
     format_wilson,
 )
+from agenttrust_core.store.status import STALE_AFTER
 
 REPO = Path(__file__).resolve().parents[4]
 ALLOWED_TAGS = {
@@ -345,6 +349,16 @@ def test_missing_traces_are_skipped(stored_run: StoredRun, report: RunReport) ->
     )
     assert trial.trial_id not in trajectories
     assert no_ref.trial_id not in trajectories
+
+
+def test_a_stale_running_run_is_labelled_interrupted(tmp_path: Path) -> None:
+    manifest, records = make_run((TrialSpec("a"),), status=RunStatus.RUNNING)
+    store = persist(tmp_path, (manifest, records))
+    report = build_report(store, manifest.run.id)
+    moment = manifest.run.started_at + STALE_AFTER + timedelta(seconds=1)
+    page = render_html(report, now=moment).decode("utf-8")
+    assert "Run interrupted" in page
+    assert report.run.status is RunStatus.RUNNING
 
 
 def test_attacked_trials_get_their_own_rows(stored_run: StoredRun) -> None:

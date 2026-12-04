@@ -29,10 +29,10 @@ from agenttrust_core.models.domain import (
     StatMethod,
     TrialRecord,
 )
-from agenttrust_core.models.enums import RunStatus
 from agenttrust_core.models.ids import new_id
 from agenttrust_core.stats import DEFAULT_CONFIDENCE, DEFAULT_PERMUTATIONS, DEFAULT_RESAMPLES
 from agenttrust_core.store.base import ResultStore
+from agenttrust_core.store.status import unfinished_reason
 
 __all__ = [
     "CompareOptions",
@@ -216,8 +216,6 @@ def _load(store: ResultStore, run_id: str) -> tuple[RunManifest, tuple[TrialReco
 
 
 def _require_completed(manifest: RunManifest) -> None:
-    if manifest.run.status is not RunStatus.COMPLETED:
-        status = manifest.run.status.value
-        raise CompareError(
-            f"run {manifest.run.id} is {status}; only completed runs can be compared"
-        )
+    reason = unfinished_reason(manifest.run, requirement="only completed runs can be compared")
+    if reason is not None:
+        raise CompareError(reason)

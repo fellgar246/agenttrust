@@ -292,9 +292,20 @@ uv run agenttrust traces export latest --endpoint http://localhost:4318/v1/trace
 uv run agenttrust traces check ./imported.jsonl
 ```
 
+`agenttrust runs list` prints stored runs, newest first. A run left `running` because
+its process ended without a final update is shown as `interrupted`, with how long ago
+it last reported progress. `--status` can be repeated. `--format json` prints the same rows.
+
+```bash
+uv run agenttrust runs list
+uv run agenttrust runs list --status interrupted --limit 20
+```
+
 `agenttrust gc` deletes local runs that started more than a number of days ago. The
 number is `--older-than`, or `retention_days` in `agenttrust.yaml`. A run that a tag
-points to, such as a gate baseline, is kept and listed.
+points to, such as a gate baseline, is kept and listed. A run that is still running is
+kept even when it started before the window. A run that was interrupted is deleted
+like any other finished run.
 
 ```bash
 uv run agenttrust gc --older-than 30

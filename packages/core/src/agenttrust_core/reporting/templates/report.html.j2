@@ -41,7 +41,7 @@
 <header id="verdict">
   <div class="at-row">
     <h1 class="title">{{ view.run_label }}</h1>
-    {{ badge(view.run_state, report.run.status.value, "") }}
+    {{ badge(view.run_state, view.status, "") }}
   </div>
   <p class="body-lg">{{ view.verdict }}</p>
   <p class="report__meta body-sm">

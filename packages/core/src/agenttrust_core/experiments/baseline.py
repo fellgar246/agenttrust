@@ -22,6 +22,7 @@ from agenttrust_core.harness.runner import RunOptions, execute_run
 from agenttrust_core.models.domain import RunManifest, TrialRecord
 from agenttrust_core.models.enums import RunStatus, RunTrigger, SandboxProfile
 from agenttrust_core.store.base import ResultStore
+from agenttrust_core.store.status import status_text, unfinished_reason
 
 __all__ = ["fresh_baseline", "stored_baseline_warnings"]
 
@@ -115,18 +116,16 @@ def fresh_baseline(
             )
         except HarnessError as error:
             raise CompareError(str(error)) from None
-    if manifest.run.status is not RunStatus.COMPLETED:
-        status = manifest.run.status.value
-        raise CompareError(f"the fresh baseline {manifest.run.id} is {status}")
+    shown = status_text(manifest.run)
+    if shown != RunStatus.COMPLETED.value:
+        raise CompareError(f"the fresh baseline {manifest.run.id} is {shown}")
     return manifest.run.id
 
 
 def _require_completed(manifest: RunManifest) -> None:
-    if manifest.run.status is not RunStatus.COMPLETED:
-        status = manifest.run.status.value
-        raise CompareError(
-            f"run {manifest.run.id} is {status}; only completed runs can be compared"
-        )
+    reason = unfinished_reason(manifest.run, requirement="only completed runs can be compared")
+    if reason is not None:
+        raise CompareError(reason)
 
 
 def _resolved_model_differs(baseline: RunManifest, candidate: RunManifest) -> bool:

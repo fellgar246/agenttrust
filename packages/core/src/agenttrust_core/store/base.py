@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from datetime import UTC, datetime
 from typing import BinaryIO, Literal, Protocol, runtime_checkable
 
 from agenttrust_core.models.base import ATModel, Sha256Digest, UtcDatetime
@@ -19,6 +20,7 @@ from agenttrust_core.models.domain import (
     TrialRecord,
 )
 from agenttrust_core.models.enums import RunStatus, RunStopReason, RunTrigger
+from agenttrust_core.store.status import observed_status
 
 __all__ = ["CORRUPT", "ResultStore", "RunFilter", "RunSummary", "RunUpdate"]
 
@@ -71,15 +73,20 @@ class RunSummary(ATModel):
     trigger: RunTrigger | None = None
     started_at: UtcDatetime | None = None
     finished_at: UtcDatetime | None = None
+    heartbeat_at: UtcDatetime | None = None
+    """Last stored beat. ``None`` when the run never wrote one, or when it is corrupt."""
+    planned_trials: int | None = None
     counts: TrialCounts | None = None
     cost: CostSummary | None = None
 
     @classmethod
-    def of(cls, manifest: RunManifest) -> RunSummary:
+    def of(cls, manifest: RunManifest, now: datetime | None = None) -> RunSummary:
+        """One row. ``status`` is the status observed at ``now`` (default: the current time)."""
         run = manifest.run
+        moment = datetime.now(UTC) if now is None else now
         return cls(
             run_id=run.id,
-            status=run.status,
+            status=observed_status(run, moment),
             project=run.project,
             agent_id=manifest.agent_version.agent_id,
             agent_version_id=run.agent_version_id,
@@ -87,6 +94,8 @@ class RunSummary(ATModel):
             trigger=run.trigger,
             started_at=run.started_at,
             finished_at=run.finished_at,
+            heartbeat_at=run.heartbeat_at,
+            planned_trials=run.planned_trials,
             counts=run.counts,
             cost=run.cost,
         )

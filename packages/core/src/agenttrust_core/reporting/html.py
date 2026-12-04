@@ -12,7 +12,7 @@ import json
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from importlib.resources import files
 from typing import Final
 
@@ -32,6 +32,7 @@ from agenttrust_core.reporting.formatting import (
     format_usd,
     format_wilson,
 )
+from agenttrust_core.store.status import observed_status
 
 __all__ = [
     "CSP",
@@ -196,6 +197,7 @@ class _View:
     report: RunReport
     run_state: str
     run_label: str
+    status: str
     verdict: str
     kpis: tuple[_Kpi, ...]
     suite_rows: tuple[tuple[str, tuple[str, ...]], ...]
@@ -398,7 +400,7 @@ def _case_figures(stats: CaseStats | None) -> tuple[str, str, str]:
     return format_percent(stats.success_rate), format_wilson(stats.ci_low, stats.ci_high), repeats
 
 
-def _view(report: RunReport, trajectories: Mapping[str, Trajectory]) -> _View:
+def _view(report: RunReport, trajectories: Mapping[str, Trajectory], now: datetime) -> _View:
     counts = report.run.counts
     counted = counts.passed + counts.failed + counts.timeout
     suite_count = len({suite.name for suite in report.suites})
@@ -410,7 +412,8 @@ def _view(report: RunReport, trajectories: Mapping[str, Trajectory]) -> _View:
             f" Stopped ({report.stop.reason.value}): "
             f"{report.stop.ran} of {report.stop.planned} planned trials ran."
         )
-    run_state, run_label = _RUN_STATES[report.run.status]
+    status = observed_status(report.run, now)
+    run_state, run_label = _RUN_STATES[status]
 
     cases = []
     for suite in report.suites:
@@ -457,6 +460,7 @@ def _view(report: RunReport, trajectories: Mapping[str, Trajectory]) -> _View:
         report=report,
         run_state=run_state,
         run_label=run_label,
+        status=status.value,
         verdict=verdict,
         kpis=_kpis(report.run.metrics),
         suite_rows=_suite_rows(report),
@@ -513,9 +517,18 @@ def _stylesheet() -> Markup:
     return Markup(css)  # noqa: S704 - packaged stylesheet, not user content
 
 
-def render_html(report: RunReport, trajectories: Mapping[str, Trajectory] | None = None) -> bytes:
-    """The report page; ``trajectories`` (by trial id) fill the traces section."""
-    view = _view(report, trajectories or {})
+def render_html(
+    report: RunReport,
+    trajectories: Mapping[str, Trajectory] | None = None,
+    *,
+    now: datetime | None = None,
+) -> bytes:
+    """The report page; ``trajectories`` (by trial id) fill the traces section.
+
+    A run left ``running`` is shown as interrupted once its last heartbeat is stale
+    at ``now`` (default: the current time). The stored run is not rewritten.
+    """
+    view = _view(report, trajectories or {}, now or datetime.now(UTC))
     html = _ENVIRONMENT.get_template("report.html.j2").render(
         view=view, css=_stylesheet(), csp=CSP, severities=_SEVERITY_ORDER
     )

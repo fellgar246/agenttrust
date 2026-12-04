@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+from agenttrust_core.models.enums import RunStatus
 from agenttrust_core.store.base import ResultStore
 
 __all__ = ["GcResult", "gc_runs"]
@@ -24,8 +25,14 @@ def gc_runs(store: ResultStore, *, days: int, now: datetime | None = None) -> Gc
     """Delete runs that started more than ``days`` ago.
 
     A run that started exactly ``days`` ago stays, and so does a corrupt run, which
-    has no start time. A run a tag points to stays too: a tag is usually a gate
-    baseline, and deleting its run would leave the tag naming nothing.
+    has no start time. A run that is still ``running`` stays too, even when it started
+    before the window: its heartbeat is fresh, so the process may still be writing it.
+    A run observed as ``interrupted`` is deleted like any other finished run. A run a
+    tag points to stays: a tag is usually a gate baseline, and deleting its run would
+    leave the tag naming nothing.
+
+    Liveness uses the status ``list_runs`` observed with the store's clock, so that
+    clock and ``now`` should be the same moment.
     """
     if days < 1:
         raise ValueError("days must be at least 1")
@@ -40,7 +47,7 @@ def gc_runs(store: ResultStore, *, days: int, now: datetime | None = None) -> Gc
     kept: list[tuple[str, str]] = []
     for summary in store.list_runs(limit=None):
         started = summary.started_at
-        if started is None or started >= cutoff:
+        if started is None or started >= cutoff or summary.status is RunStatus.RUNNING:
             continue
         if summary.run_id in tags:
             kept.append((summary.run_id, tags[summary.run_id]))

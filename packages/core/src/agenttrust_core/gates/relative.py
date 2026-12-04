@@ -35,9 +35,10 @@ from agenttrust_core.models.domain import (
     RunManifest,
     TrialRecord,
 )
-from agenttrust_core.models.enums import ConditionOutcome, RunStatus, Severity
+from agenttrust_core.models.enums import ConditionOutcome, Severity
 from agenttrust_core.models.metrics import METRIC_DIRECTION, StandardMetric
 from agenttrust_core.store.base import ResultStore
+from agenttrust_core.store.status import unfinished_reason
 
 __all__ = ["BaselineView", "evaluate_relative", "prepare_baseline"]
 
@@ -198,11 +199,9 @@ def _resolve(
 
 
 def _require_completed(manifest: RunManifest) -> None:
-    if manifest.run.status is not RunStatus.COMPLETED:
-        status = manifest.run.status.value
-        raise GateCheckError(
-            f"run {manifest.run.id} is {status}; only a completed run can be a baseline"
-        )
+    reason = unfinished_reason(manifest.run, requirement="only a completed run can be a baseline")
+    if reason is not None:
+        raise GateCheckError(reason)
 
 
 def _confidence(gate: GateFile) -> float:

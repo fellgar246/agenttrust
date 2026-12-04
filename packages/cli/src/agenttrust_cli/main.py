@@ -19,6 +19,7 @@ from agenttrust_cli.commands.init import init
 from agenttrust_cli.commands.policy import policy_app
 from agenttrust_cli.commands.report import report
 from agenttrust_cli.commands.run import run
+from agenttrust_cli.commands.runs import runs_app
 from agenttrust_cli.commands.scan import scan
 from agenttrust_cli.commands.tag import tag_app
 from agenttrust_cli.commands.traces import traces_app
@@ -46,6 +47,7 @@ app.add_typer(gate_app, name="gate", help=text("gate.help"))
 app.add_typer(tag_app, name="tag", help=text("tag.help"))
 app.command("scan", help=text("scan.help"))(scan)
 app.add_typer(traces_app, name="traces", help=text("traces.help"))
+app.add_typer(runs_app, name="runs", help=text("runs.help"))
 app.command("gc", help=text("gc.help"))(gc)
 
 _console = Console()

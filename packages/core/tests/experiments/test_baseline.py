@@ -157,13 +157,16 @@ def test_a_project_that_does_not_load_at_the_commit_is_named(
 def test_only_completed_runs_and_an_available_git_get_a_fresh_baseline(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    running = make_run((_trial(1),), status=RunStatus.RUNNING)
+    old = datetime(2020, 1, 1, tzinfo=UTC)
+    running = make_run((_trial(1),), status=RunStatus.RUNNING, started_at=old, heartbeat_at=old)
     recorded = _with_commit(make_run((_trial(1),)), "a" * 40)
     candidate = make_run((_trial(1),))
     store = persist(tmp_path, running, recorded, candidate)
     components = _components()
-    with pytest.raises(CompareError, match="only completed runs"):
+    with pytest.raises(CompareError, match="interrupted") as error:
         fresh_baseline(store, tmp_path, running[0].run.id, candidate[0].run.id, components)
+    assert "only completed runs" in str(error.value)
+    assert "the process ended without closing the run" in str(error.value)
 
     monkeypatch.setattr(baseline_module.shutil, "which", lambda _name: None)
     with pytest.raises(CompareError, match="git is required"):

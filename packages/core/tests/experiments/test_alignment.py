@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -26,11 +27,31 @@ def test_rejects_a_run_that_is_not_completed(tmp_path: Path) -> None:
         RunStatus.CANCELLED,
     )
     for status in statuses:
-        baseline = make_run((_case("refund"),), status=status)
+        moment = datetime.now(UTC)
+        baseline = make_run(
+            (_case("refund"),),
+            status=status,
+            started_at=moment,
+            heartbeat_at=moment if status is RunStatus.RUNNING else None,
+        )
         candidate = make_run((_case("refund"),))
         store = persist(tmp_path / status.value, baseline, candidate)
         with pytest.raises(CompareError, match=f"is {status.value}; only completed"):
             compare_runs(store, baseline[0].run.id, [candidate[0].run.id])
+
+
+def test_a_stale_running_run_is_reported_as_interrupted(tmp_path: Path) -> None:
+    old = datetime(2020, 1, 1, tzinfo=UTC)
+    baseline = make_run(
+        (_case("refund"),), status=RunStatus.RUNNING, started_at=old, heartbeat_at=old
+    )
+    candidate = make_run((_case("refund"),))
+    store = persist(tmp_path, baseline, candidate)
+    with pytest.raises(CompareError, match="is interrupted;") as error:
+        compare_runs(store, baseline[0].run.id, [candidate[0].run.id])
+    message = str(error.value)
+    assert "the process ended without closing the run" in message
+    assert "only completed runs can be compared" in message
 
 
 def test_rejects_a_run_compared_with_itself(tmp_path: Path) -> None:

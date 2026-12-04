@@ -44,9 +44,10 @@ from agenttrust_core.models.domain import (
     RunManifest,
     TrialRecord,
 )
-from agenttrust_core.models.enums import ConditionOutcome, GateResult, RunStatus, Severity
+from agenttrust_core.models.enums import ConditionOutcome, GateResult, Severity
 from agenttrust_core.models.ids import new_id
 from agenttrust_core.store.base import ResultStore
+from agenttrust_core.store.status import unfinished_reason
 
 __all__ = [
     "GateOptions",
@@ -334,9 +335,9 @@ def _gate(project: LoadedProject, name: str) -> GateFile:
 
 def _run(store: ResultStore, project: LoadedProject, run_id: str) -> RunManifest:
     manifest = store.get_run(run_id)
-    if manifest.run.status is not RunStatus.COMPLETED:
-        status = manifest.run.status.value
-        raise GateCheckError(f"run {run_id} is {status}; only a completed run can be checked")
+    reason = unfinished_reason(manifest.run, requirement="only a completed run can be checked")
+    if reason is not None:
+        raise GateCheckError(reason)
     project_name = project.manifest.project
     if manifest.run.project != project_name:
         raise GateCheckError(

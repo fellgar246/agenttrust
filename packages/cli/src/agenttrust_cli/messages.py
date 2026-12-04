@@ -375,12 +375,26 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "traces.check.failed": "could not read a trace ({reason})",
         "traces.check.violation": "{trace} step {step} {tool} {policy} {severity} {action}",
         "traces.check.summary": "{violations} violation(s) in {traces} trace(s)",
+        # runs
+        "runs.help": "List stored runs.",
+        "runs.list.help": (
+            "List stored runs, newest first. A run left running because its process ended "
+            "without closing it is shown as interrupted, with how long ago it last reported "
+            "progress. Exit code 0 when the store can be read, including when it is empty, "
+            "and 2 when the project or the store cannot be read."
+        ),
+        "runs.status": "Only runs in this state. Repeat the option to combine states.",
+        "runs.limit": "Maximum number of runs to show.",
+        "runs.format": "Output format: text or json.",
+        "runs.none": "no runs yet in {path}",
+        "runs.last_beat": "last beat {age} ago",
         # gc
         "gc.help": (
             "Delete local runs that started more than a number of days ago. The number is "
             "--older-than, or retention_days in agenttrust.yaml when that option is omitted. "
-            "A run that a tag points to is kept. Exit code 0 when finished, 2 when no "
-            "window is set or the store cannot be read."
+            "A run that a tag points to is kept, and so is a run that is still running. "
+            "A run left interrupted is deleted with the others. Exit code 0 when finished, "
+            "2 when no window is set or the store cannot be read."
         ),
         "gc.older_than": "Delete runs that started more than this many days ago.",
         "gc.deleted": "deleted {run_id}",

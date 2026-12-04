@@ -28,12 +28,16 @@ from agenttrust_core.harness.planning import (
     last_failed_filter,
     plan_run,
 )
+from agenttrust_core.logging import get_logger
 from agenttrust_core.models.base import ATModel, Money
 from agenttrust_core.models.domain import Run, RunManifest, SuiteVersionRef, TrialRecord
 from agenttrust_core.models.enums import RunStatus, RunStopReason, RunTrigger, TrialStatus
 from agenttrust_core.models.ids import RunId
 from agenttrust_core.store.base import ResultStore, RunUpdate
 from agenttrust_core.store.snapshot import config_snapshot, write_config_snapshot
+from agenttrust_core.store.status import HEARTBEAT_INTERVAL
+
+_log = get_logger("harness")
 
 __all__ = [
     "MAX_ERROR_FRACTION",
@@ -83,6 +87,38 @@ class RunObserver(Protocol):
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+def _start_heartbeat(
+    store: ResultStore, run_id: str, interval: float
+) -> tuple[threading.Event, threading.Thread]:
+    done = threading.Event()
+    thread = threading.Thread(
+        target=_beat,
+        name=f"agenttrust-heartbeat-{run_id}",
+        args=(store, run_id, interval, done),
+        daemon=True,
+    )
+    thread.start()
+    return done, thread
+
+
+def _stop_heartbeat(done: threading.Event, thread: threading.Thread) -> None:
+    """Wake the heartbeat thread and wait for it, so the close is not delayed by a sleep."""
+    done.set()
+    thread.join()
+
+
+def _beat(store: ResultStore, run_id: str, interval: float, done: threading.Event) -> None:
+    """Rewrite ``heartbeat_at`` until ``done`` is set. A write error is logged once."""
+    logged = False
+    while not done.wait(interval):
+        try:
+            store.update_run(run_id, RunUpdate(heartbeat_at=_now()))
+        except Exception as error:
+            if not logged:
+                _log.warning("could not write the heartbeat for run %s: %s", run_id, error)
+                logged = True
 
 
 def start_run(
@@ -248,11 +284,15 @@ def execute_run(
     observer: RunObserver | None = None,
     stop: threading.Event | None = None,
     plan: RunPlan | None = None,
+    heartbeat_interval: float | None = None,
 ) -> RunManifest:
     """Plan and execute a run, then store its metrics and final status.
 
     ``plan`` skips planning. A fresh baseline passes the plan it built from the
-    candidate's cases, attempts and seed.
+    candidate's cases, attempts and seed. While the run is open, a daemon thread
+    rewrites ``heartbeat_at`` every ``heartbeat_interval`` seconds (default 30). The
+    thread is stopped before the final status is stored, including when the run
+    fails or is cancelled.
 
     Raises:
         InvalidFilterError, EmptyPlanError: the filters select nothing usable.
@@ -279,9 +319,16 @@ def execute_run(
     runner = TrialRunner(
         project, store, components, unsafe_local=options.unsafe_local, retries=options.retries
     )
+    interval = (
+        HEARTBEAT_INTERVAL.total_seconds() if heartbeat_interval is None else heartbeat_interval
+    )
+    if interval <= 0:
+        raise ValueError("heartbeat_interval must be positive")
+    pulse, beater = _start_heartbeat(store, plan.run_id, interval)
     try:
         records, halted = asyncio.run(_execute(plan, store, runner, options, stop, observer))
     except BaseException as failure:
+        _stop_heartbeat(pulse, beater)
         stop.set()
         interrupted = _interrupted(failure)
         _close(
@@ -293,6 +340,7 @@ def execute_run(
         if isinstance(failure, BaseExceptionGroup) and len(failure.exceptions) == 1:
             raise failure.exceptions[0] from None
         raise
+    _stop_heartbeat(pulse, beater)
     ordered = sorted(records, key=lambda record: record.trial.id)
     status, stop_reason = _outcome(ordered, len(plan.trials), stop, halted)
     manifest = store.update_run(
