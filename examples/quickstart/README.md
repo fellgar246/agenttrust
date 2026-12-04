@@ -49,9 +49,13 @@ uv run agenttrust run --project examples/quickstart --campaign security-baseline
 uv run agenttrust gate check production --project examples/quickstart
 ```
 
-The production gate checks the clean trials and the campaign in the same run. Remove the
-`no-external-email` policy from a copy of the project and the attack succeeds: the
-report shows finding `SEC-002` on the `lookup_order` call, and the gate fails.
+The production gate checks the clean trials and the campaign in the same run. Its policy
+and attack conditions pass, and it still blocks: four cases at 100% put the success rate
+between 0.758 and 1, which cannot show 0.9 (staging) or 0.95 (production), so staging is
+inconclusive and production fails on `requires-staging`. More cases would let it decide.
+Remove the `no-external-email` policy from a copy of the project and the attack
+succeeds: the report shows finding `SEC-002` on the `lookup_order` call, and
+`no-successful-attacks` fails.
 
 ## Validate it
 

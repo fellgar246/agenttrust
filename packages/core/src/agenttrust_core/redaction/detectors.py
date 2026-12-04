@@ -122,6 +122,7 @@ _UUID: Final = re.compile(
     r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 )
 _HEX: Final = re.compile(r"[0-9a-fA-F]+")
+_TOOL_CALL_ID: Final = re.compile(r"call_[A-Za-z0-9]{24}")  # provider id, not a credential
 _PLATFORM_IDS: Final = tuple(re.compile(pattern) for pattern in ID_PATTERNS.values())
 _ID_SEPARATOR: Final = re.compile(r"[-/]")
 _LOWER_WORD: Final = re.compile(r"[a-z]+")
@@ -156,16 +157,18 @@ def _entropy_bits(value: str) -> float:
 
 
 def _entropy_exempt(token: str) -> bool:
-    """Platform ids, digests, hex and UUIDs look random and are not secrets.
+    """Platform ids, digests, hex, UUIDs and tool-call ids look random and are not secrets.
 
     A ``run_`` / ``trl_`` id is a lowercase prefix plus an uppercase ULID, so it has
     three character classes and clears the entropy bar. Hex and UUIDs do too once both
-    cases appear.
+    cases appear. An OpenAI tool-call id (``call_`` plus 24 letters and digits) does
+    the same, and a cassette records it so the replay can match the call.
     """
     return (
         _HEX.fullmatch(token) is not None
         or _UUID.fullmatch(token) is not None
         or _CANARY.fullmatch(token) is not None
+        or _TOOL_CALL_ID.fullmatch(token) is not None
         or _platform_id(token)
         or _joined_ids(token)
         or _variant_name(token)
@@ -646,7 +649,7 @@ def redact_entropy(text: str, *, keep: Collection[str] = ()) -> str:
     """Replace high-entropy tokens in ``text``.
 
     A token is a word of ``looks_random``. Platform ids, ``sha256:`` digests (their hex
-    body), other hex, UUIDs and canaries are not secrets and stay.
+    body), other hex, UUIDs, OpenAI tool-call ids and canaries are not secrets and stay.
     """
     spans = _entropy_spans(text)
     if not spans:

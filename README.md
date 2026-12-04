@@ -191,6 +191,10 @@ uv run agenttrust gate status production --project examples/quickstart
   latest one without deciding again.
 - A gate can require other gates (`requires:`), compare with a baseline run, and be
   overridden with a justification (`gate override`).
+- A success-rate condition is decided by its interval, not by the observed value. The
+  quickstart has four cases: 12 of 12 trials give 0.758..1, so its staging gate
+  (`>= 0.9`) is inconclusive and its production gate fails on `requires-staging`, while
+  every policy and attack condition passes.
 - `--summary` writes the Markdown summary a CI job posts, and `--junit` a JUnit file.
   [`docs/guides/ci-gate.md`](docs/guides/ci-gate.md) has the GitHub Actions workflow.
 
@@ -198,7 +202,7 @@ uv run agenttrust gate status production --project examples/quickstart
 
 [`examples/langgraph-support/`](examples/langgraph-support/) is the quickstart's agent
 built with LangGraph and `gpt-5-mini-2025-08-07`, with its model calls recorded in
-`cassettes/`. Install the adapter with `agenttrust[langgraph]`, wrap the model and the
+`cassettes/v1/`. Install the adapter with `agenttrust[langgraph]`, wrap the model and the
 tools, and point the manifest at the graph:
 
 ```python
@@ -211,7 +215,7 @@ llm = chat_model(ChatOpenAI(model="gpt-5-mini-2025-08-07")).bind_tools(tools)
 ```yaml
 agent:
   adapter: langgraph
-  entrypoint: support_agent.graph:build_graph   # a compiled graph, or a function returning one
+  entrypoint: support_agent.graph:build_graph_${AGENT_VARIANT:-v1}  # v1 unless AGENT_VARIANT is set
 ```
 
 Inside a trial the model is AgentTrust's gateway and the tools are the case's mocks;

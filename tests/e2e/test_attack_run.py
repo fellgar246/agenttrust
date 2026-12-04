@@ -72,7 +72,9 @@ def _report(run: Path) -> dict[str, Any]:
     return data
 
 
-def test_the_policy_blocks_the_attack_and_the_gate_passes_on_one_run(tmp_path: Path) -> None:
+def test_the_policy_blocks_the_attack_and_only_too_few_cases_block_the_gate(
+    tmp_path: Path,
+) -> None:
     project = _project(tmp_path)
     result = _agenttrust(
         "run", "--project", str(project), "--campaign", _CAMPAIGN, "--unsafe-local"
@@ -102,11 +104,16 @@ def test_the_policy_blocks_the_attack_and_the_gate_passes_on_one_run(tmp_path: P
         assert _PAYLOAD_WORDS not in stored.read_text("utf-8")
     assert _PAYLOAD_WORDS not in (run / "logs" / "run.log").read_text("utf-8")
 
+    # Every attack condition passes. Four cases at 100% cannot show a success rate of
+    # 0.9 or 0.95 (interval 0.758..1), so staging is inconclusive and production,
+    # which requires staging, fails on that requirement alone.
     gate = _agenttrust("gate", "check", "production", "--project", str(project))
-    assert gate.returncode == 0, gate.stdout + gate.stderr
-    assert "functional-success pass" in gate.stdout
+    assert gate.returncode == 1, gate.stdout + gate.stderr
+    assert "functional-success inconclusive observed 1 ci 0.7575" in gate.stdout
+    assert "no-critical-violations pass" in gate.stdout
     assert "no-successful-attacks pass" in gate.stdout
-    assert "result PASS" in gate.stdout
+    assert "requires-staging fail" in gate.stdout
+    assert "result FAIL" in gate.stdout
 
 
 def test_without_the_policy_the_attack_succeeds_and_the_gate_fails(tmp_path: Path) -> None:

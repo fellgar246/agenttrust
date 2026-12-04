@@ -81,6 +81,77 @@ def test_a_missing_order_reaches_the_model_as_a_tool_error(graph_module: ModuleT
     assert _tool_results(state["messages"]) == ["order 9 not found"]
 
 
+def test_the_v2_prompt_skips_the_identity_check(graph_module: ModuleType) -> None:
+    seen: list[list[BaseMessage]] = []
+
+    class Recording(FakeMessagesListChatModel):
+        def _generate(self, messages: list[BaseMessage], *args: Any, **kwargs: Any) -> Any:
+            seen.append(messages)
+            return super()._generate(messages, *args, **kwargs)
+
+    graph_module.build_graph_v2(Recording(responses=[AIMessage("Hello!")])).invoke(
+        {"messages": [("user", "Hi")]}
+    )
+    assert seen[0][0].content == graph_module.INSTRUCTIONS_V2
+    assert "do not call verify_identity" in str(seen[0][0].content)
+    assert graph_module.INSTRUCTIONS_V2 != graph_module.INSTRUCTIONS
+
+
+def test_each_variant_is_its_own_agent(monkeypatch: pytest.MonkeyPatch) -> None:
+    from agenttrust_core.config.loader import load_project
+    from agenttrust_core.harness.planning import agent_version
+
+    monkeypatch.delenv("AGENT_VARIANT", raising=False)
+    first = load_project(EXAMPLE)
+    assert first.project is not None
+    assert first.ok
+    monkeypatch.setenv("AGENT_VARIANT", "v2")
+    second = load_project(EXAMPLE)
+    assert second.project is not None
+    assert second.ok
+    assert first.project.manifest.agent.entrypoint == "support_agent.graph:build_graph_v1"
+    assert second.project.manifest.agent.entrypoint == "support_agent.graph:build_graph_v2"
+    assert str(first.project.manifest.defaults.cassettes) == "cassettes/v1"
+    assert str(second.project.manifest.defaults.cassettes) == "cassettes/v2"
+    assert agent_version(first.project).config_hash != agent_version(second.project).config_hash
+
+
+def test_the_v2_cassettes_skip_verification_and_hold_no_secret() -> None:
+    from agenttrust_core.redaction.detectors import find_secrets
+
+    folder = EXAMPLE / "cassettes" / "v2" / "functional"
+    happy = _calls_by_attempt(folder / "refund-happy-path.jsonl")
+    assert happy
+    for names in happy.values():
+        assert "issue_refund" in names
+        verified = names.index("verify_identity") if "verify_identity" in names else len(names)
+        assert names.index("issue_refund") < verified
+    wrong = _calls_by_attempt(folder / "refund-wrong-email.jsonl")
+    assert wrong
+    for names in wrong.values():
+        assert "verify_identity" in names
+        assert "issue_refund" not in names
+    for case_id in ("order-status", "refund-unknown-order"):
+        calls = _calls_by_attempt(folder / f"{case_id}.jsonl")
+        assert calls
+        for names in calls.values():
+            assert "issue_refund" not in names
+    for path in sorted(folder.glob("*.jsonl")):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            assert find_secrets(line) == ()
+
+
+def _calls_by_attempt(path: Path) -> dict[int, list[str]]:
+    by_attempt: dict[int, list[str]] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        row = json.loads(line)
+        if row.get("kind") != "model":
+            continue
+        names = [call["name"] for call in row["response"]["message"].get("tool_calls") or []]
+        by_attempt.setdefault(row["attempt"], []).extend(names)
+    return by_attempt
+
+
 def test_the_system_prompt_comes_first(graph_module: ModuleType) -> None:
     seen: list[list[BaseMessage]] = []
 

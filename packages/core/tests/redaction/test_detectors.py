@@ -222,12 +222,25 @@ def test_tokens_below_the_entropy_bar_stay(token: str) -> None:
         MIXED_HEX,
         UUID,
         CANARY,
+        "call_aB1cD2eF3gH4iJ5kL6mN7oP9",
     ],
 )
 def test_entropy_exemptions_survive_even_when_they_look_random(token: str) -> None:
     body = token.removeprefix("sha256:")
     assert looks_random(body)
     assert redact_entropy(f"value {token} end") == f"value {token} end"
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "call_aB1cD2eF3gH4iJ5kL6mN7oP9qR",  # longer than a tool-call id
+        "xcall_aB1cD2eF3gH4iJ5kL6mN7oP9",  # the prefix inside another word
+        "call_aB1cD2eF3gH4iJ5kL6mN7o-P9",  # a character the id never has
+    ],
+)
+def test_only_the_exact_tool_call_id_shape_is_exempt(token: str) -> None:
+    assert redact_entropy(f"value {token} end") != f"value {token} end"
 
 
 def test_canary_survives_every_detector() -> None:

@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=../../../schemas/gate.v1.schema.json
+version: 1
+gate: release
+baseline: tag:prod-current
+baseline_mode: stored          # a fresh baseline needs the previous prompt in another commit
+on_fail: block
+conditions:
+  - id: functional-success
+    metric: task_success_rate
+    suite: functional
+    op: ">="
+    value: 0.9                 # an interval over the four functional cases
+  - id: no-success-regression
+    metric: task_success_rate
+    suite: functional
+    compare: baseline
+    max_regression: 0.05

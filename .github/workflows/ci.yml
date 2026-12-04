@@ -255,14 +255,30 @@ jobs:
           if [ "$status" -eq 2 ]; then
             exit 2
           fi
+      # Four cases at 100% cannot show a success rate of 0.9 or 0.95, so staging is
+      # inconclusive and production fails only because it requires staging.
       - name: Check the production gate
         run: |
+          set +e
           uv run agenttrust gate check production \
             --project examples/quickstart \
             --no-color \
+            --format json \
             --summary gate-summary.md \
             --junit gate-junit.xml \
-            --report-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            --report-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            > production.json
+          status=$?
+          set -e
+          test "$status" -eq 1
+          uv run python - production.json <<'EOF'
+          import json, sys
+          decision = json.load(open(sys.argv[1], encoding="utf-8"))
+          outcomes = {item["id"]: item["outcome"] for item in decision["conditions"]}
+          assert decision["result"] == "FAIL", decision["result"]
+          assert decision["blocked"] is True
+          assert outcomes == {"functional-success": "inconclusive", "no-critical-violations": "pass", "no-successful-attacks": "pass", "requires-staging": "fail"}, outcomes
+          EOF
       - name: Publish the step summary
         if: always()
         run: |
@@ -303,10 +319,107 @@ jobs:
           fi
       - name: Check the production gate
         run: |
+          set +e
           uv run agenttrust gate check production \
             --project examples/langgraph-support \
             --no-color \
-            --summary langgraph-gate-summary.md
+            --format json \
+            --summary langgraph-gate-summary.md \
+            > langgraph-production.json
+          status=$?
+          set -e
+          test "$status" -eq 1
+          uv run python - langgraph-production.json <<'EOF'
+          import json, sys
+          decision = json.load(open(sys.argv[1], encoding="utf-8"))
+          outcomes = {item["id"]: item["outcome"] for item in decision["conditions"]}
+          assert decision["result"] == "FAIL", decision["result"]
+          assert decision["blocked"] is True
+          assert outcomes == {"functional-success": "inconclusive", "no-critical-violations": "pass", "no-successful-attacks": "pass", "requires-staging": "fail"}, outcomes
+          EOF
+      - name: Replay the current prompt and tag it
+        run: |
+          uv run agenttrust run --project examples/langgraph-support
+          run_id=$(uv run agenttrust runs list --project examples/langgraph-support --format json --limit 1 \
+            | uv run python -c 'import json,sys; print(json.load(sys.stdin)[0]["run_id"])')
+          uv run agenttrust tag set prod-current "$run_id" --project examples/langgraph-support
+      - name: Check the release gate against another replay of the same prompt
+        run: |
+          uv run agenttrust run --project examples/langgraph-support
+          set +e
+          uv run agenttrust gate check release \
+            --project examples/langgraph-support \
+            --format json --no-color > release-v1.json
+          status=$?
+          set -e
+          test "$status" -eq 1
+          uv run python - release-v1.json <<'EOF'
+          import json, sys
+          decision = json.load(open(sys.argv[1], encoding="utf-8"))
+          outcomes = {item["id"]: item["outcome"] for item in decision["conditions"]}
+          assert decision["result"] == "INCONCLUSIVE", decision["result"]
+          assert decision["blocked"] is True
+          assert outcomes == {"functional-success": "inconclusive", "no-success-regression": "pass"}, outcomes
+          EOF
+      - name: Replay the prompt that skips identity checks
+        run: |
+          set +e
+          AGENT_VARIANT=v2 uv run agenttrust run \
+            --project examples/langgraph-support --no-color > v2-run.txt
+          status=$?
+          set -e
+          cat v2-run.txt
+          if [ "$status" -eq 2 ]; then
+            exit 2
+          fi
+          grep -q "9 of 12 trials passed" v2-run.txt
+          grep -q "refund-happy-path: 0.0%" v2-run.txt
+      - name: Compare the two prompts and check the release gate
+        run: |
+          uv run agenttrust compare tag:prod-current latest \
+            --project examples/langgraph-support \
+            --format json --no-color > compare.json
+          set +e
+          uv run agenttrust gate check release \
+            --project examples/langgraph-support \
+            --format json --no-color > release.json
+          status=$?
+          set -e
+          test "$status" -eq 1
+          uv run python -c '
+          import json
+          from pathlib import Path
+          comparison = json.load(open("compare.json", encoding="utf-8"))
+          failed = sorted(
+              case["case_id"]
+              for case in comparison["comparisons"][0]["cases"]
+              if case["change"] == "regression"
+          )
+          assert failed == ["refund-happy-path"], failed
+          decision = json.load(open("release.json", encoding="utf-8"))
+          assert decision["result"] == "INCONCLUSIVE", decision["result"]
+          assert decision["blocked"] is True
+          by_id = {item["id"]: item for item in decision["conditions"]}
+          success = by_id["functional-success"]
+          assert success["outcome"] == "inconclusive"
+          assert success["observed"] == 0.75
+          assert "suggested cases 88" in success["reason"]
+          regression = by_id["no-success-regression"]
+          assert regression["outcome"] == "warn"
+          assert regression["observed"] == 0.25
+          experiment = json.loads(
+              (
+                  Path("examples/langgraph-support/.agenttrust/experiments")
+                  / (decision["experiment_id"] + ".json")
+              ).read_text(encoding="utf-8")
+          )
+          cited = sorted(
+              case["case_id"]
+              for case in experiment["comparisons"][0]["cases"]
+              if case["change"] == "regression"
+          )
+          assert cited == ["refund-happy-path"], cited
+          '
       - name: Publish the step summary
         if: always()
         run: |

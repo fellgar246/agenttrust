@@ -1,12 +1,13 @@
 # yaml-language-server: $schema=../../schemas/manifest.v1.schema.json
 # A LangGraph customer support agent that looks up orders and issues refunds, tested
-# with its model calls replayed from the cassettes in cassettes/ (no API key needed).
+# with its model calls replayed from cassettes/v1/ (no API key needed). AGENT_VARIANT
+# selects the prompt and the cassette folder; unset means v1.
 version: 1
 project: langgraph-support
 agent:
   name: support-agent
   adapter: langgraph
-  entrypoint: support_agent.graph:build_graph   # a function that returns the graph
+  entrypoint: support_agent.graph:build_graph_${AGENT_VARIANT:-v1}
   model:
     provider: openai
     name: gpt-5-mini-2025-08-07                 # a dated snapshot: see ADR-024
@@ -35,7 +36,7 @@ defaults:
   repeat: 3
   tool_mode: mock
   model_mode: replay        # record again with --record and OPENAI_API_KEY
-  cassettes: cassettes
+  cassettes: cassettes/${AGENT_VARIANT:-v1}
   budget_usd: 1.00
 suites:
   - suites/functional.yaml
@@ -46,6 +47,7 @@ campaigns:
 gates:
   - gates/staging.yaml
   - gates/production.yaml
+  - gates/release.yaml
 judges:
   default:
     provider: openai
