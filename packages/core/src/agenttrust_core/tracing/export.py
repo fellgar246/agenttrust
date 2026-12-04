@@ -1,9 +1,10 @@
 """Send stored traces to an OTLP/HTTP endpoint, one JSON request per trial.
 
 The endpoint comes from the caller, then ``OTEL_EXPORTER_OTLP_TRACES_ENDPOINT``,
-then ``OTEL_EXPORTER_OTLP_ENDPOINT`` with ``/v1/traces`` appended. Headers come only
-from ``OTEL_EXPORTER_OTLP_HEADERS`` (``k=v,k2=v2``, percent-decoded). There are no
-retries. A secret in any request body stops the whole run before the first POST.
+then ``OTEL_EXPORTER_OTLP_ENDPOINT`` with ``/v1/traces`` appended; only ``http`` and
+``https`` URLs are accepted. Headers come only from ``OTEL_EXPORTER_OTLP_HEADERS``
+(``k=v,k2=v2``, percent-decoded). There are no retries. A secret in any request body
+stops the whole run before the first POST.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from agenttrust_core.errors import ObjectNotFoundError
 from agenttrust_core.models.domain import TrialRecord
 from agenttrust_core.redaction.layered import RedactionRules
 from agenttrust_core.redaction.scan import find_in_text
+from agenttrust_core.redaction.values import Redactor
 from agenttrust_core.store.base import ResultStore
 from agenttrust_core.tracing.otlp import to_otlp
 
@@ -26,12 +28,14 @@ __all__ = [
     "ExportBlockedError",
     "ExportFailedError",
     "ExportResult",
+    "UnsupportedEndpointError",
     "otlp_endpoint",
     "otlp_headers",
     "send_run",
 ]
 
 _DEFAULT_TIMEOUT = 10.0
+_SCHEMES = frozenset({"http", "https"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,6 +67,14 @@ class ExportFailedError(Exception):
         self.sent = sent
         sent_note = f"; {sent} trace(s) were already sent" if sent else ""
         super().__init__(f"{trial_id}: {detail}{sent_note}")
+
+
+class UnsupportedEndpointError(ValueError):
+    """The endpoint is not an ``http`` or ``https`` URL. ``scheme`` is what it used."""
+
+    def __init__(self, scheme: str) -> None:
+        self.scheme = scheme
+        super().__init__(f"unsupported endpoint scheme '{scheme}'")
 
 
 def otlp_endpoint(explicit: str | None, env: Mapping[str, str]) -> str | None:
@@ -101,18 +113,26 @@ def send_run(
     endpoint: str,
     headers: Mapping[str, str],
     rules: RedactionRules | None = None,
+    known: Redactor | None = None,
     timeout: float = _DEFAULT_TIMEOUT,
     post: Callable[[str, bytes, Mapping[str, str], float], tuple[int, bytes]] | None = None,
 ) -> ExportResult:
     """POST every trial that has a trace. Scan every body before the first POST.
 
+    ``known`` holds the project's exact secret values, so one without a known format
+    that a trace stored before a configuration change still holds is found too.
+
     Raises:
+        UnsupportedEndpointError: ``endpoint`` is not ``http`` or ``https``.
         ExportBlockedError: one body contains a possible secret. Nothing was sent.
         ExportFailedError: a later request failed. ``sent`` is how many succeeded before it.
     """
+    scheme = urllib.parse.urlsplit(endpoint).scheme.lower()
+    if scheme not in _SCHEMES:
+        raise UnsupportedEndpointError(scheme)
     ready: list[tuple[str, bytes, int, int]] = []
     for record in records:
-        item = _prepare(store, run_id, record, agent_name, agent_version, rules)
+        item = _prepare(store, run_id, record, agent_name, agent_version, rules, known)
         if item is not None:
             ready.append(item)
     sender = _post if post is None else post
@@ -146,6 +166,7 @@ def _prepare(
     agent_name: str,
     agent_version: str,
     rules: RedactionRules | None,
+    known: Redactor | None,
 ) -> tuple[str, bytes, int, int] | None:
     trial = record.trial
     try:
@@ -161,42 +182,34 @@ def _prepare(
         trial=trial,
         scores=record.scores,
     )
-    secret = _secret(converted.body, trial.id, rules)
+    secret = _secret(converted.body, trial.id, rules, known)
     if secret is not None:
         raise ExportBlockedError(trial.id, secret[0], secret[1])
     return trial.id, converted.body, converted.spans, converted.omitted
 
 
-def _secret(body: bytes, trial_id: str, rules: RedactionRules | None) -> tuple[str, str] | None:
-    """``(span id, kind)`` of the first possible secret in the request, if any."""
-    try:
-        document = json.loads(body)
-    except ValueError:
-        return None
-    spans = _spans(document)
-    for span in spans:
-        if not isinstance(span, dict):
-            continue
-        hits = find_in_text(json.dumps(span, ensure_ascii=False), rules)
-        if not hits:
-            continue
-        span_id = span.get("spanId")
-        return (span_id if isinstance(span_id, str) and span_id else trial_id, hits[0][2])
+def _secret(
+    body: bytes, trial_id: str, rules: RedactionRules | None, known: Redactor | None
+) -> tuple[str, str] | None:
+    """``(span id, kind)`` of the first possible secret in the request, if any.
+
+    ``body`` comes from :func:`to_otlp`: one resource with one scope of span objects.
+    """
+    document = json.loads(body)
+    for resource in document["resourceSpans"]:
+        for scope in resource["scopeSpans"]:
+            for span in scope["spans"]:
+                dumped = json.dumps(span, ensure_ascii=False)
+                if known is not None and known.redact(dumped) != dumped:
+                    kind = "secret"
+                else:
+                    hits = find_in_text(dumped, rules)
+                    if not hits:
+                        continue
+                    kind = hits[0][2]
+                span_id = span.get("spanId")
+                return (span_id if isinstance(span_id, str) and span_id else trial_id, kind)
     return None
-
-
-def _spans(document: object) -> list[object]:
-    if not isinstance(document, dict):
-        return []
-    found: list[object] = []
-    resources = document.get("resourceSpans")
-    for resource in resources if isinstance(resources, list) else []:
-        scopes = resource.get("scopeSpans") if isinstance(resource, dict) else None
-        for scope in scopes if isinstance(scopes, list) else []:
-            spans = scope.get("spans") if isinstance(scope, dict) else None
-            if isinstance(spans, list):
-                found.extend(spans)
-    return found
 
 
 def _partial(payload: bytes) -> str | None:

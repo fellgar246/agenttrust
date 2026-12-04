@@ -14,12 +14,14 @@ import pytest
 from cli_runs import copy_quickstart, invoke
 from evaluation_helpers import eval_context
 from experiment_runs import TrialSpec, make_run, persist
+from typer.testing import Result
 
 from agenttrust_core.config import LoadOptions, load_project_or_raise
 from agenttrust_core.models.domain import Trial, TrialRecord
 from agenttrust_core.models.enums import Severity, TrialStatus, ViolationAction
 from agenttrust_core.models.trajectory import Trajectory
 from agenttrust_core.policy import create_checker
+from agenttrust_core.redaction.detectors import DetectorNotInstalledError
 from agenttrust_core.store import BlobResultStore
 from agenttrust_core.tracing import to_otlp
 
@@ -63,6 +65,16 @@ def _write(store: BlobResultStore, run_id: str, record: TrialRecord, *lines: str
     store.write_trace(run_id, record.trial.id, [("\n".join(lines) + "\n").encode()])
 
 
+class _Server(ThreadingHTTPServer):
+    """Closing waits for every handler, so a late reply never lands in another test."""
+
+    daemon_threads = False
+    block_on_close = True
+
+    def handle_error(self, request: object, client_address: object) -> None:
+        return  # the client gave up (a timeout test): the late reply has nowhere to go
+
+
 class _Collector:
     def __init__(
         self,
@@ -95,7 +107,7 @@ class _Collector:
             def log_message(self, format: str, *args: object) -> None:
                 return
 
-        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._server = _Server(("127.0.0.1", 0), Handler)
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()
 
@@ -435,3 +447,145 @@ def test_gen_ai_tool_name_is_recognized(tmp_path: Path) -> None:
     assert "no-external-email" in output
     assert "critical" in output
     assert "would_block" in output
+
+
+def _broken_project(tmp_path: Path) -> Path:
+    root = tmp_path / "broken"
+    root.mkdir()
+    (root / "agenttrust.yaml").write_text("version: 1\nproject: [\n", encoding="utf-8")
+    return root
+
+
+def _export(root: Path, *args: str) -> Result:
+    return invoke("traces", "export", *args, "--project", str(root), "--no-color", "--lenient-env")
+
+
+def test_export_refuses_an_endpoint_that_is_not_http(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _quiet(monkeypatch)
+    root, store, manifest, records = _stored(tmp_path)
+    _write(store, manifest.run.id, records[0], _span("0000000000000001"))
+    result = _export(root, "--endpoint", "file:///etc/passwd")
+    output = _output(result)
+    assert result.exit_code == 2, output
+    assert "must be an http or https URL, not 'file'" in output
+
+
+def test_export_blocks_a_loaded_secret_that_has_no_known_format(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, collector: _Collector
+) -> None:
+    _quiet(monkeypatch)
+    loaded = "orchid lantern passphrase"
+    monkeypatch.setenv("SUPPORT_TOKEN", loaded)
+    root, store, manifest, records = _stored(tmp_path)
+    path = root / "agenttrust.yaml"
+    path.write_text(
+        path.read_text(encoding="utf-8").replace(
+            "      max_tokens: 2048\n", "      max_tokens: 2048\n      tag: ${SUPPORT_TOKEN}\n"
+        ),
+        encoding="utf-8",
+    )
+    _write(store, manifest.run.id, records[0], _span("00000000000000aa", note=loaded))
+    result = _export(root, "--endpoint", collector.url)
+    output = _output(result)
+    assert result.exit_code == 2, output
+    assert "00000000000000aa: possible secret (secret)" in output
+    assert loaded not in output
+    assert collector.received == []
+
+
+def test_export_one_trial_in_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, collector: _Collector
+) -> None:
+    _quiet(monkeypatch)
+    root, store, manifest, records = _stored(tmp_path, 2)
+    for record in records:
+        _write(store, manifest.run.id, record, _span("0000000000000001"))
+    chosen = records[1].trial.id
+    result = _export(root, "--trial", chosen, "--endpoint", collector.url)
+    output = _output(result)
+    assert result.exit_code == 0, output
+    assert "sent 1 trace(s), 2 span(s); 0 line(s) omitted" in output
+    assert f"warning: {chosen}: the collector rejected 2 span(s)" in output
+    assert len(collector.received) == 1
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (("--trial", "trl_missing"), "trial 'trl_missing' is not in this run"),
+        (("run_" + "9" * 26,), "run_" + "9" * 26),
+        ((), "this run has no traces to export"),
+    ],
+)
+def test_export_exits_2_before_sending_anything(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    collector: _Collector,
+    args: tuple[str, ...],
+    message: str,
+) -> None:
+    _quiet(monkeypatch)
+    root, _, _, _ = _stored(tmp_path)
+    result = _export(root, *args, "--endpoint", collector.url)
+    output = _output(result)
+    assert result.exit_code == 2, output
+    assert message in output
+    assert collector.received == []
+
+
+def test_an_invalid_project_exits_2(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _quiet(monkeypatch)
+    root = _broken_project(tmp_path)
+    exported = _export(root, "--endpoint", "http://127.0.0.1:9/v1/traces")
+    assert exported.exit_code == 2, _output(exported)
+    trace = tmp_path / "trace.jsonl"
+    trace.write_text(_span("0000000000000001") + "\n", encoding="utf-8")
+    checked = invoke(
+        "traces", "check", str(trace), "--project", str(root), "--no-color", "--lenient-env"
+    )
+    assert checked.exit_code == 2, _output(checked)
+
+
+def test_a_detector_that_cannot_load_exits_2_in_both_commands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, collector: _Collector
+) -> None:
+    _quiet(monkeypatch)
+
+    def unavailable(_project: object) -> object:
+        raise DetectorNotInstalledError("acme")
+
+    monkeypatch.setattr("agenttrust_cli.commands.traces.redactor_for", unavailable)
+    root, store, manifest, records = _stored(tmp_path)
+    _write(store, manifest.run.id, records[0], _span("0000000000000001"))
+    exported = _export(root, "--endpoint", collector.url)
+    assert exported.exit_code == 2
+    assert "redaction detector 'acme' could not be loaded" in _output(exported)
+    trace = tmp_path / "trace.jsonl"
+    trace.write_text(_span("0000000000000001") + "\n", encoding="utf-8")
+    checked = invoke(
+        "traces", "check", str(trace), "--project", str(root), "--no-color", "--lenient-env"
+    )
+    assert checked.exit_code == 2
+    assert "redaction detector 'acme' could not be loaded" in _output(checked)
+    assert collector.received == []
+
+
+def test_a_trace_that_fails_to_read_names_only_the_error_type(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def failing(_envelope: object, _redactor: object) -> object:
+        raise RuntimeError(fake_keys.OPENAI)
+
+    monkeypatch.setattr("agenttrust_cli.commands.traces.trajectory_from_envelope", failing)
+    root = copy_quickstart(tmp_path)
+    trace = tmp_path / "trace.jsonl"
+    trace.write_text(_span("0000000000000001") + "\n", encoding="utf-8")
+    result = invoke(
+        "traces", "check", str(trace), "--project", str(root), "--no-color", "--lenient-env"
+    )
+    output = _output(result)
+    assert result.exit_code == 2, output
+    assert "could not read a trace (RuntimeError)" in output
+    assert fake_keys.OPENAI not in output

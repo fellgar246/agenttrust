@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import fake_keys
@@ -10,8 +11,9 @@ import pytest
 from agenttrust_core.errors import SecretFoundError
 from agenttrust_core.models.execution import CANARY_PREFIX
 from agenttrust_core.models.ids import new_id
-from agenttrust_core.redaction.detectors import find_secrets
-from agenttrust_core.redaction.scan import require_no_secrets, scan_path
+from agenttrust_core.redaction.detectors import BoundDetector, find_secrets
+from agenttrust_core.redaction.layered import RedactionRules
+from agenttrust_core.redaction.scan import find_in_text, require_no_secrets, scan_path
 
 _CANARY = CANARY_PREFIX + "0123456789abcdef0123"
 
@@ -68,3 +70,16 @@ def test_a_clean_path_is_allowed(tmp_path: Path) -> None:
 def test_a_finding_needs_a_location() -> None:
     with pytest.raises(ValueError, match="needs a location"):
         SecretFoundError(())
+
+
+def test_project_rules_name_their_hits_and_a_built_in_hit_wins_an_overlap() -> None:
+    text = f"{fake_keys.OPENAI} TKT-1234 mail a@example.com card 5555555555554444 tail"
+    rules = RedactionRules(
+        entropy=False,
+        patterns=(("ticket", re.compile(r"TKT-\d{4}")),),
+        pii=frozenset({"email", "credit_card"}),
+        detectors=(BoundDetector("acme", lambda found: [(0, 5), (len(found) - 4, len(found))]),),
+    )
+    built_in = find_secrets(fake_keys.OPENAI)[0][2]
+    kinds = [kind for _start, _end, kind in find_in_text(text, rules)]
+    assert kinds == [built_in, "ticket", "email", "credit_card", "acme"]

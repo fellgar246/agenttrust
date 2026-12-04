@@ -24,7 +24,10 @@ from agenttrust_cli.projects import open_project, print_issues
 from agenttrust_core.config import ResolveMode, ValidateReport, find_project_root
 from agenttrust_core.errors import ProjectNotFoundError
 from agenttrust_core.redaction import redactor_for
-from agenttrust_core.redaction.detectors import DetectorNotInstalledError
+from agenttrust_core.redaction.detectors import (
+    DetectorNotInstalledError,
+    DetectorWithoutFindError,
+)
 from agenttrust_core.redaction.layered import RedactionRules
 from agenttrust_core.redaction.scan import scan_path
 
@@ -90,7 +93,5 @@ def _rules(project: Path | None, errors: Console) -> RedactionRules | None:
         raise typer.Exit(EXIT_ENVIRONMENT)
     try:
         return redactor_for(result.project).rules
-    except (DetectorNotInstalledError, TypeError) as error:
-        raise fail(
-            errors, text("traces.detector", name=getattr(error, "name", "detector"))
-        ) from None
+    except (DetectorNotInstalledError, DetectorWithoutFindError) as error:
+        raise fail(errors, text("traces.detector", name=error.name)) from None

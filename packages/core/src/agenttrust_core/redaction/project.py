@@ -33,7 +33,7 @@ def redactor_for(project: LoadedProject, *, extra: _ExtraRedactor | None = None)
 
     Raises:
         DetectorNotInstalledError: a listed detector has no entry point.
-        TypeError: a detector has no ``find`` method.
+        DetectorWithoutFindError: a detector has no ``find`` method.
     """
     config = project.manifest.redaction
     redactor = LayeredRedactor(Redactor(project.secrets.values()), extra=extra)

@@ -32,6 +32,7 @@ __all__ = [
     "RESERVED_MARKER_TYPES",
     "BoundDetector",
     "DetectorNotInstalledError",
+    "DetectorWithoutFindError",
     "RedactionDetector",
     "find_secrets",
     "installed_detectors",
@@ -310,6 +311,14 @@ class DetectorNotInstalledError(Exception):
         super().__init__(name)
 
 
+class DetectorWithoutFindError(TypeError):
+    """The object loaded for ``name`` has no callable ``find``."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        super().__init__(f"detector '{name}' has no find method")
+
+
 def installed_detectors() -> tuple[str, ...]:
     """Names of the redaction detectors installed in this environment."""
     names = {entry.name for entry in entry_points(group=REDACTION_DETECTORS_ENTRY_POINT_GROUP)}
@@ -321,7 +330,7 @@ def load_detectors(names: Sequence[str]) -> tuple[BoundDetector, ...]:
 
     Raises:
         DetectorNotInstalledError: a name has no entry point.
-        TypeError: the loaded object has no ``find`` method.
+        DetectorWithoutFindError: the loaded object has no ``find`` method.
     """
     loaded: list[BoundDetector] = []
     for name in names:
@@ -333,7 +342,7 @@ def load_detectors(names: Sequence[str]) -> tuple[BoundDetector, ...]:
             obj = obj()
         find = getattr(obj, "find", None)
         if not callable(find):
-            raise TypeError(f"detector '{name}' has no find method")
+            raise DetectorWithoutFindError(name)
         loaded.append(BoundDetector(name, find))
     return tuple(loaded)
 

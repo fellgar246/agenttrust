@@ -23,15 +23,16 @@ The endpoint is chosen in this order:
 2. `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, used as given
 3. `OTEL_EXPORTER_OTLP_ENDPOINT` with `/v1/traces` appended
 
-With none of those set, the command exits 2. `agenttrust run` does not export on
-its own.
+With none of those set, or with a URL that is not `http` or `https`, the command
+exits 2. `agenttrust run` does not export on its own.
 
 Headers come only from `OTEL_EXPORTER_OTLP_HEADERS` (`key=value,key2=value2`,
 percent-encoded). Their values are treated as secrets: they are not written to the
 terminal or the log.
 
-Before the first request, every span is scanned with this project's redaction. A
-possible secret is reported as the trial, the span and the kind. The value is not
+Before the first request, every span is scanned with this project's redaction,
+including the exact values of the secrets it loads now, so a trace stored before a
+redaction change is still caught. A possible secret is reported as the trial, the span and the kind. The value is not
 printed, and nothing from the run is sent.
 
 A collector `partialSuccess` is a warning. The collector's own message is not

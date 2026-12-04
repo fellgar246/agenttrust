@@ -25,12 +25,16 @@ from agenttrust_core.providers.base import TraceEnvelope
 from agenttrust_core.providers.imported import trajectory_from_envelope
 from agenttrust_core.providers.local.trace_source import JsonlTraceSource
 from agenttrust_core.redaction import redactor_for
-from agenttrust_core.redaction.detectors import DetectorNotInstalledError
+from agenttrust_core.redaction.detectors import (
+    DetectorNotInstalledError,
+    DetectorWithoutFindError,
+)
 from agenttrust_core.store import open_local_store
 from agenttrust_core.tracing import (
     ExportBlockedError,
     ExportFailedError,
     ExportResult,
+    UnsupportedEndpointError,
     otlp_endpoint,
     otlp_headers,
     send_run,
@@ -103,11 +107,9 @@ def export_traces(
     )
     _hide_headers(headers)
     try:
-        rules = redactor_for(loaded).rules
-    except (DetectorNotInstalledError, TypeError) as error:
-        raise fail(
-            errors, text("traces.detector", name=getattr(error, "name", "detector"))
-        ) from None
+        layered = redactor_for(loaded)
+    except (DetectorNotInstalledError, DetectorWithoutFindError) as error:
+        raise fail(errors, text("traces.detector", name=error.name)) from None
     store = open_local_store(root)
     try:
         run_id = resolve_run_ref(store, run_ref)
@@ -128,9 +130,14 @@ def export_traces(
             agent_version=manifest.agent_version.id,
             endpoint=url,
             headers=headers,
-            rules=rules,
+            rules=layered.rules,
+            known=layered.values,
             timeout=timeout,
         )
+    except UnsupportedEndpointError as unsupported:
+        raise fail(
+            errors, text("traces.export.bad_endpoint", scheme=unsupported.scheme or "none")
+        ) from None
     except ExportBlockedError as blocked:
         raise fail(
             errors,
@@ -175,10 +182,8 @@ def check_traces(
     )
     try:
         layered = redactor_for(loaded)
-    except (DetectorNotInstalledError, TypeError) as error:
-        raise fail(
-            errors, text("traces.detector", name=getattr(error, "name", "detector"))
-        ) from None
+    except (DetectorNotInstalledError, DetectorWithoutFindError) as error:
+        raise fail(errors, text("traces.detector", name=error.name)) from None
     envelopes = _read_traces(path)
     if not envelopes:
         raise fail(errors, text("traces.check.none"))

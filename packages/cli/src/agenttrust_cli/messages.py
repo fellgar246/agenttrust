@@ -356,6 +356,9 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
             "no OTLP endpoint: pass --endpoint, or set OTEL_EXPORTER_OTLP_TRACES_ENDPOINT, "
             "or OTEL_EXPORTER_OTLP_ENDPOINT"
         ),
+        "traces.export.bad_endpoint": (
+            "the OTLP endpoint must be an http or https URL, not '{scheme}'"
+        ),
         "traces.export.trial_missing": "trial '{trial}' is not in this run",
         "traces.export.none": "this run has no traces to export",
         "traces.export.blocked": "{trial} span {span}: possible secret ({kind})",

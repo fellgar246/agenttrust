@@ -6,6 +6,7 @@ import json
 
 import fake_keys
 
+from agenttrust_core.models.config import RedactionConfig, RedactionPattern
 from agenttrust_core.models.execution import CANARY_PREFIX
 from agenttrust_core.redaction import (
     REDACTED_ENTROPY,
@@ -98,3 +99,17 @@ def test_bytes_that_are_not_utf8_get_exact_values_and_the_extra_layer() -> None:
     assert extra.redact_bytes(data) == (
         b"\xff " + REDACTED_SECRET.encode() + b" " + REDACTED_SECRET.encode()
     )
+
+
+def test_a_pattern_that_does_not_compile_is_skipped() -> None:
+    redactor = _redactor()
+    redactor.use(
+        RedactionConfig(
+            entropy=False,
+            patterns=(
+                RedactionPattern(name="broken", regex="("),
+                RedactionPattern(name="ticket", regex=r"TKT-\d+"),
+            ),
+        )
+    )
+    assert redactor.redact("TKT-12 (", payload=True) == "[REDACTED:ticket] ("

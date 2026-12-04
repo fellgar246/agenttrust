@@ -11,6 +11,7 @@ from cli_runs import copy_quickstart
 from typer.testing import CliRunner
 
 from agenttrust_cli.main import app
+from agenttrust_core.redaction.detectors import DetectorWithoutFindError
 
 runner = CliRunner()
 
@@ -72,3 +73,25 @@ def test_an_unreadable_file_is_an_environment_error(
     output = result.output + (result.stderr or "")
     assert result.exit_code == 2
     assert "Permission denied" in output
+
+
+def test_an_invalid_project_or_an_unusable_detector_exits_2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    notes = tmp_path / "notes.txt"
+    notes.write_text("hello\n", encoding="utf-8")
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    (broken / "agenttrust.yaml").write_text("version: 1\nproject: [\n", encoding="utf-8")
+    invalid = runner.invoke(app, ["scan", str(notes), "--project", str(broken), "--no-color"])
+    assert invalid.exit_code == 2, invalid.output
+
+    def unusable(_project: object) -> object:
+        raise DetectorWithoutFindError("acme")
+
+    monkeypatch.setattr("agenttrust_cli.commands.scan.redactor_for", unusable)
+    root = copy_quickstart(tmp_path)
+    result = runner.invoke(app, ["scan", str(notes), "--project", str(root), "--no-color"])
+    output = result.output + (result.stderr or "")
+    assert result.exit_code == 2, output
+    assert "redaction detector 'acme' could not be loaded" in output

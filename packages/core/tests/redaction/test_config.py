@@ -13,11 +13,18 @@ from agenttrust_core.config.project import LoadedProject
 from agenttrust_core.models.config import PiiKind, RedactionConfig, RedactionPattern
 from agenttrust_core.models.execution import CANARY_PREFIX
 from agenttrust_core.redaction import REDACTED, REDACTED_ENTROPY, LayeredRedactor, Redactor
-from agenttrust_core.redaction.detectors import REDACTION_DETECTORS_ENTRY_POINT_GROUP
+from agenttrust_core.redaction.detectors import (
+    REDACTION_DETECTORS_ENTRY_POINT_GROUP,
+    DetectorNotInstalledError,
+    DetectorWithoutFindError,
+    installed_detectors,
+    load_detectors,
+)
 from agenttrust_core.redaction.project import redactor_for
 
 _CARD = "4242424242424242"
 _NOT_A_CARD = "4242424242424241"
+_DOUBLED_CARD = "5555555555554444"  # doubling a 5 gives 10: the Luhn sum subtracts 9
 
 
 def _project(make_project: ProjectFactory, config: RedactionConfig) -> LoadedProject:
@@ -61,6 +68,7 @@ def test_credit_card_redacts_a_luhn_valid_number_only(make_project: ProjectFacto
         f"{_CARD[:4]} {_CARD[4:8]} {_CARD[8:12]} {_CARD[12:]}", payload=True
     ) == ("[REDACTED:credit_card]")
     assert redactor.redact(_NOT_A_CARD, payload=True) == _NOT_A_CARD
+    assert redactor.redact(_DOUBLED_CARD, payload=True) == "[REDACTED:credit_card]"
 
 
 def test_email_is_off_unless_the_project_opts_in(make_project: ProjectFactory) -> None:
@@ -153,3 +161,48 @@ def test_a_detector_that_raises_propagates(
     project = _project(make_project, RedactionConfig(detectors=("boom",)))
     with pytest.raises(RuntimeError, match="detector failed"):
         redactor_for(project).redact("payload", payload=True)
+
+
+def _install(monkeypatch: pytest.MonkeyPatch, **detectors: object) -> None:
+    class _Entry:
+        def __init__(self, name: str, loaded: object) -> None:
+            self.name = name
+            self._loaded = loaded
+
+        def load(self) -> object:
+            return self._loaded
+
+    def entries(**kwargs: object) -> tuple[_Entry, ...]:
+        if kwargs.get("group") != REDACTION_DETECTORS_ENTRY_POINT_GROUP:
+            return ()
+        wanted = kwargs.get("name")
+        return tuple(
+            _Entry(name, loaded) for name, loaded in detectors.items() if wanted in (None, name)
+        )
+
+    monkeypatch.setattr("agenttrust_core.redaction.detectors.entry_points", entries)
+
+
+def test_a_detector_class_is_built_and_an_empty_range_is_ignored(
+    make_project: ProjectFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _Word:
+        def find(self, text: str) -> tuple[tuple[int, int], ...]:
+            start = text.find("SECRET")
+            return ((0, 0), (start, start + len("SECRET")))
+
+    _install(monkeypatch, word=_Word)
+    project = _project(make_project, RedactionConfig(entropy=False, detectors=("word",)))
+    assert redactor_for(project).redact("ab SECRET cd", payload=True) == "ab [REDACTED:word] cd"
+
+
+def test_a_missing_or_unusable_detector_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install(monkeypatch, acme=object(), zeta=object())
+    assert installed_detectors() == ("acme", "zeta")
+    with pytest.raises(DetectorNotInstalledError) as missing:
+        load_detectors(("absent",))
+    assert missing.value.name == "absent"
+    with pytest.raises(DetectorWithoutFindError, match="detector 'acme' has no find") as unusable:
+        load_detectors(("acme",))
+    assert isinstance(unusable.value, TypeError)
+    assert unusable.value.name == "acme"

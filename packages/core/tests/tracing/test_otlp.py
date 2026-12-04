@@ -235,3 +235,26 @@ def test_endpoint_and_header_precedence() -> None:
     assert otlp_endpoint(None, without_traces) == "http://base.example/v1/traces"
     assert otlp_endpoint(None, {}) is None
     assert otlp_headers(env) == {"Authorization": "Bearer SENTINEL", "x-team": "red"}
+
+
+def test_a_list_of_one_type_is_an_array_and_any_other_list_is_json() -> None:
+    span = {
+        "traceId": _TRACE,
+        "spanId": _ROOT,
+        "parentSpanId": "",
+        "name": "agent.run",
+        "startTimeUnixNano": "1000",
+        "endTimeUnixNano": "2000",
+        "attributes": {"flags": [True, False], "ratios": [0.5, 1.5], "nested": [[1], [2]]},
+    }
+    body = json.loads(
+        to_otlp(json.dumps(span), agent_name="a", agent_version="v", trial=_trial()).body
+    )
+    (converted, *_) = body["resourceSpans"][0]["scopeSpans"][0]["spans"]
+    assert _attribute(converted, "flags") == {
+        "arrayValue": {"values": [{"boolValue": True}, {"boolValue": False}]}
+    }
+    assert _attribute(converted, "ratios") == {
+        "arrayValue": {"values": [{"doubleValue": 0.5}, {"doubleValue": 1.5}]}
+    }
+    assert _attribute(converted, "nested") == {"stringValue": "[[1],[2]]"}

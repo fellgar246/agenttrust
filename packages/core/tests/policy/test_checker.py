@@ -385,3 +385,10 @@ def test_an_imported_tool_name_is_recognized(attribute: str) -> None:
     assert violation.policy_id == "no-external-email"
     assert violation.action is ViolationAction.WOULD_BLOCK
     assert violation.severity is Severity.CRITICAL
+
+
+def test_check_trace_skips_a_nameless_call_and_a_call_that_passes() -> None:
+    checker = create_checker(quickstart())
+    nameless = Step(kind=StepKind.TOOL, name="tool.call", span_id="span-nameless", args={})
+    allowed = _call("span-ok", "send_email", {"to": "customer@example.com"})
+    assert checker.check_trace(Trajectory(steps=(nameless, allowed))) == ()
