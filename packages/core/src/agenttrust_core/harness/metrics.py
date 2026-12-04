@@ -5,9 +5,11 @@ Keys are standard metric names; a metric with dimensions gets one entry per valu
 is the run total. Every value carries ``n``, the number of trials (or cases) it is based on.
 
 With a run ``seed``, each task metric of the run, of each suite and of each tag also
-carries a case-bootstrap interval. The seed of a metric is derived from the run seed
-and the metric key, so the same run always yields the same interval, and fewer than
-two cases leaves it empty. ``pass_at_k``, ``pass_pow_k`` and ``flaky_rate`` are
+carries an interval over its cases. ``task_success_rate`` is a proportion of trials
+and carries the Wilson interval at the effective sample size of its cases; the other
+task metrics carry a case-bootstrap interval. The seed of a metric is derived from the
+run seed and the metric key, so the same run always yields the same interval, and
+fewer than two cases leaves it empty. ``pass_at_k``, ``pass_pow_k`` and ``flaky_rate`` are
 proportions of cases and carry a Wilson interval; they do not need the seed. A case
 with several tags is counted in full under each of them.
 
@@ -39,6 +41,7 @@ from agenttrust_core.stats import (
     CasePercentile,
     case_bootstrap,
     case_data,
+    clustered_proportion_interval,
     wilson_interval,
 )
 
@@ -190,8 +193,9 @@ def _attach_intervals(
 ) -> None:
     """Fill ``ci_low``/``ci_high`` for the task metrics of one group.
 
-    The rows are the same ones the gate resamples: counted trials, one row per case,
-    cases with no counted trial left out. The seed is ``metric_seed(seed, key)``.
+    The rows are the same ones the gate uses: counted trials, one row per case, cases
+    with no counted trial left out. ``task_success_rate`` takes the Wilson interval at
+    the effective sample size; the others resample cases with ``metric_seed(seed, key)``.
     """
     # Imported lazily: the experiments package imports this module.
     from agenttrust_core.experiments.metrics import case_rows
@@ -207,14 +211,17 @@ def _attach_intervals(
         rows = rows_of[kind]
         if len(rows) < 2:
             continue
-        statistic = CaseMean() if fraction is None else CasePercentile(fraction)
-        interval = case_bootstrap(
-            case_data(rows),
-            statistic,
-            confidence=DEFAULT_CONFIDENCE,
-            resamples=DEFAULT_RESAMPLES,
-            seed=metric_seed(seed, key),
-        )
+        if name is StandardMetric.TASK_SUCCESS_RATE:
+            interval = clustered_proportion_interval(rows, confidence=DEFAULT_CONFIDENCE)
+        else:
+            statistic = CaseMean() if fraction is None else CasePercentile(fraction)
+            interval = case_bootstrap(
+                case_data(rows),
+                statistic,
+                confidence=DEFAULT_CONFIDENCE,
+                resamples=DEFAULT_RESAMPLES,
+                seed=metric_seed(seed, key),
+            )
         metrics[key] = metrics[key].model_copy(
             update={"ci_low": interval.low, "ci_high": interval.high}
         )

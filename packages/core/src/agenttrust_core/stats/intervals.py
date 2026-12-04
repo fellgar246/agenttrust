@@ -19,6 +19,7 @@ __all__ = [
     "normal_quantile",
     "proportion_cases",
     "student_t_quantile",
+    "wilson_bounds",
     "wilson_interval",
 ]
 
@@ -135,13 +136,34 @@ def wilson_interval(successes: int, n: int, confidence: float) -> tuple[float, f
         raise ValueError("wilson interval of no trials")
     if successes < 0 or successes > n:
         raise ValueError("successes must be between 0 and n")
+    return wilson_bounds(successes / n, n, confidence)
+
+
+def wilson_bounds(proportion: float, n: float, confidence: float) -> tuple[float, float]:
+    """Wilson score interval for ``proportion`` observed over ``n`` trials.
+
+    ``n`` need not be whole: an effective sample size, smaller than the number of
+    trials when they are correlated, gives the interval those trials support. The
+    bounds always lie in [0, 1] and contain ``proportion``.
+
+    Raises:
+        ValueError: ``proportion`` is outside [0, 1], ``n`` is not a positive finite
+            number, or ``confidence`` is outside (0, 1).
+    """
+    if not _unit_interval(proportion):
+        raise ValueError("proportion must be between 0 and 1")
+    size = _finite_real("n", n)
+    if size <= 0.0:
+        raise ValueError("wilson interval of no trials")
+    proportion = float(proportion)
     z = normal_quantile(1.0 - (1.0 - _open_unit_interval("confidence", confidence)) / 2.0)
-    proportion = successes / n
     z_squared = z * z
-    denominator = 1.0 + z_squared / n
-    center = (proportion + z_squared / (2.0 * n)) / denominator
+    denominator = 1.0 + z_squared / size
+    center = (proportion + z_squared / (2.0 * size)) / denominator
     margin = (
-        z * math.sqrt(proportion * (1.0 - proportion) / n + z_squared / (4.0 * n * n)) / denominator
+        z
+        * math.sqrt(proportion * (1.0 - proportion) / size + z_squared / (4.0 * size * size))
+        / denominator
     )
     # The score interval contains the observed proportion. The last step only
     # corrects a rounding error that can leave an endpoint an ulp short of it.

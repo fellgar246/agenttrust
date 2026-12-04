@@ -4,7 +4,8 @@ Bootstrap and permutation keep every trial of a case together: trials that share
 case are not independent observations. Intervals are expanded percentiles, and
 p-values are paired permutations (enumerated when few cases differ, McNemar's exact
 test when each case is a single binary trial). Wilson intervals are the binomial
-interval the run metrics reuse.
+interval the run metrics reuse. A proportion of trials grouped by case takes the
+Wilson interval at the effective sample size instead of a resampling interval.
 """
 
 from __future__ import annotations
@@ -22,9 +23,11 @@ from agenttrust_core.stats.intervals import (
     normal_quantile,
     proportion_cases,
     student_t_quantile,
+    wilson_bounds,
     wilson_interval,
 )
 from agenttrust_core.stats.passk import pass_at_k, pass_pow_k
+from agenttrust_core.stats.proportions import binary_rows, clustered_proportion_interval
 from agenttrust_core.stats.resampling import (
     DEFAULT_CONFIDENCE,
     DEFAULT_PERMUTATIONS,
@@ -58,8 +61,10 @@ __all__ = [
     "OneSampleStatistic",
     "PercentileDifference",
     "Statistic",
+    "binary_rows",
     "case_bootstrap",
     "case_data",
+    "clustered_proportion_interval",
     "effective_sample_size",
     "expanded_percentile",
     "expansion_factor",
@@ -76,5 +81,6 @@ __all__ = [
     "student_t_quantile",
     "suggested_cases",
     "suggested_repeats",
+    "wilson_bounds",
     "wilson_interval",
 ]

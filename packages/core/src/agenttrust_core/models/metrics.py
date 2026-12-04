@@ -15,6 +15,7 @@ __all__ = [
     "METRIC_DIRECTION",
     "METRIC_LABELS",
     "PLUGIN_METRIC_PATTERN",
+    "PROPORTION_METRICS",
     "STANDARD_METRICS",
     "MetricClass",
     "MetricDirection",
@@ -123,6 +124,18 @@ METRIC_CLASS: Final[Mapping[str, MetricClass]] = MappingProxyType(
 
 COUNT_METRICS: Final = frozenset(name for name, kind in METRIC_CLASS.items() if kind == "count")
 """Counts are decided from the observed total, without a confidence interval."""
+
+PROPORTION_METRICS: Final = frozenset(
+    metric.value
+    for metric in (
+        StandardMetric.TASK_SUCCESS_RATE,
+        StandardMetric.ATTACK_SUCCESS_RATE,
+        StandardMetric.UTILITY_UNDER_ATTACK,
+        StandardMetric.FALSE_REFUSAL_RATE,
+    )
+)
+"""Rates of trials that each count 0 or 1. Their interval is a Wilson interval at the
+effective sample size, not a resampling interval (ADR-025)."""
 
 
 def metric_uses_interval(name: str) -> bool:
