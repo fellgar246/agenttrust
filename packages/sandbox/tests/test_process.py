@@ -6,6 +6,7 @@ import json
 import os
 import signal
 import subprocess
+import threading
 import time
 from contextlib import suppress
 from pathlib import Path
@@ -184,15 +185,41 @@ def test_blank_lines_are_ignored(tmp_path: Path) -> None:
 # ---------------------------------------------------------------- time and teardown
 
 
+class _RecordingClock:
+    """``time.monotonic`` that remembers when ``run`` started and when ``ready`` arrived.
+
+    The first reading on the test's thread is the start of ``run``; the first reading on
+    another thread is the message reader stamping the runner's first line, ``ready``.
+    """
+
+    def __init__(self) -> None:
+        self._caller = threading.get_ident()
+        self.started: float | None = None
+        self.ready_at: float | None = None
+
+    def __call__(self) -> float:
+        now = time.monotonic()
+        if threading.get_ident() == self._caller:
+            self.started = now if self.started is None else self.started
+        elif self.ready_at is None:
+            self.ready_at = now
+        return now
+
+
 def test_a_timeout_keeps_the_partial_trace(tmp_path: Path) -> None:
-    result = _run(tmp_path, "hang", timeout_s=0.5)
+    clock = _RecordingClock()
+    result = _run(tmp_path, "hang", timeout_s=0.5, clock=clock)
     assert result.outcome is AgentOutcome.TIMEOUT
     assert result.error is not None
     assert result.error.message == "the trial took longer than 0.5 s"
     steps = Trajectory.from_spans(result.spans).steps
     assert [s.name for s in steps] == ["agent.run", "sandbox.event"]
     assert steps[1].attributes["agenttrust.sandbox.target"] == "time"
-    assert result.latency_ms >= 400
+    # The time limit counts from the start of the run, startup included; the latency
+    # counts from ``ready``. So it covers at least the time from ``ready`` to the deadline.
+    assert clock.started is not None
+    assert clock.ready_at is not None
+    assert result.latency_ms >= round((clock.started + 0.5 - clock.ready_at) * 1000)
 
 
 def test_a_timeout_ends_every_process_the_agent_started(tmp_path: Path) -> None:
