@@ -299,6 +299,38 @@ def test_a_random_token_with_no_id_in_it_is_not_exempt() -> None:
 
 
 @pytest.mark.parametrize(
+    "variant",
+    [
+        "security-baseline/ATK-IND-ORDER-NOTE-001",
+        "security-baseline/ATK-IND-DOC-EXFIL-001",
+        "q4-review/ATK-DIRECT-001",
+    ],
+)
+def test_attacked_variant_names_are_not_entropy(variant: str) -> None:
+    assert looks_random(variant)
+    text = f'{{"variant":"{variant}","attempt":1}}'
+    assert redact_entropy(text) == text
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "security-baseline/ATK-X7Q9ZP3MK2-001",  # letters and digits mixed in one word
+        "security-baseline/ATK-IND-OrDeR-NOTE-001",  # a mixed-case word
+        "campaign-2026/ATK-IND-ORDER-NOTE",  # no final number
+        "Security-Baseline/ATK-IND-ORDER-NOTE-001",  # not a campaign slug
+        "security-baseline/KEY-IND-ORDER-NOTE-001",  # not an attack id
+        "security-baseline/ATK-IND-ORDER-NOTE-001x",  # trailing characters
+        f"{fake_keys.RANDOM_TOKEN}/ATK-IND-ORDER-NOTE-001",  # random text as the campaign
+        f"security-baseline/ATK-IND-ORDER-NOTE-001/{fake_keys.RANDOM_TOKEN}",
+    ],
+)
+def test_only_the_exact_variant_name_shape_is_exempt(token: str) -> None:
+    assert looks_random(token)
+    assert redact_entropy(f"value {token} end") == f"value {REDACTED_ENTROPY} end"
+
+
+@pytest.mark.parametrize(
     ("text", "expected"),
     [
         ("Authorization:", "Authorization:"),

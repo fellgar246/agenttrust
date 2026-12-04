@@ -125,6 +125,9 @@ _HEX: Final = re.compile(r"[0-9a-fA-F]+")
 _PLATFORM_IDS: Final = tuple(re.compile(pattern) for pattern in ID_PATTERNS.values())
 _ID_SEPARATOR: Final = re.compile(r"[-/]")
 _LOWER_WORD: Final = re.compile(r"[a-z]+")
+# A campaign slug, ``/`` and an attack id whose words are uppercase letters and whose last
+# part is a number, such as ``security-baseline/ATK-IND-ORDER-NOTE-001``.
+_VARIANT_NAME: Final = re.compile(r"[a-z0-9][a-z0-9-]{0,62}/ATK(?:-[A-Z]+)+-[0-9]+")
 
 
 def looks_random(value: str) -> bool:
@@ -165,6 +168,7 @@ def _entropy_exempt(token: str) -> bool:
         or _CANARY.fullmatch(token) is not None
         or _platform_id(token)
         or _joined_ids(token)
+        or _variant_name(token)
     )
 
 
@@ -190,6 +194,17 @@ def _joined_ids(token: str) -> bool:
         or _platform_id(part)
         for part in parts
     )
+
+
+def _variant_name(token: str) -> bool:
+    """The attacked variant of a trial: ``<campaign>/<attack id>``.
+
+    The lowercase campaign slug and the uppercase attack id give the name three
+    character classes, and a cassette records it on every call of an attacked trial.
+    Only uppercase words and a final number are accepted after ``ATK``, so a random
+    mixed-case or alphanumeric run in that place is still a candidate secret.
+    """
+    return _VARIANT_NAME.fullmatch(token) is not None
 
 
 # ---------------------------------------------------------------- spans
