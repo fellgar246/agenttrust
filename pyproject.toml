@@ -3,7 +3,7 @@
 
 [project]
 name = "agenttrust-workspace"
-version = "0.0.0"
+version = "0.2.0"
 description = "AgentTrust monorepo root (not published)."
 requires-python = ">=3.12"
 license = "Apache-2.0"

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import subprocess
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from agenttrust_sandbox import images
+from agenttrust_sandbox import __version__, images
 from agenttrust_sandbox.container import RUNNER_IMAGE
 from agenttrust_sandbox.images import (
     BASE_IMAGE,
@@ -23,6 +24,12 @@ from agenttrust_sandbox.images.__main__ import main
 
 REPO = Path(__file__).resolve().parents[3]
 PRESENT = (("agenttrust-core", "packages/core"), ("agenttrust-cli", "packages/cli"))
+
+
+def test_the_runner_image_is_tagged_with_the_installed_version() -> None:
+    # _version.py is written by hand; it must match the version in pyproject.toml.
+    assert __version__ == version("agenttrust-sandbox")
+    assert f"agenttrust-runner:{__version__}" == RUNNER_IMAGE
 
 
 class Recorder:

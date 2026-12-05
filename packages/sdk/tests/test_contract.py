@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from importlib.metadata import version
 from typing import Any
 
 import pytest
@@ -34,7 +35,8 @@ def test_public_api() -> None:
         "step",
         "tool",
     }
-    assert agenttrust.__version__ == "0.0.0"
+    # _version.py is written by hand; it must match the version in pyproject.toml.
+    assert agenttrust.__version__ == version("agenttrust")
 
 
 @pytest.mark.parametrize("role", sorted(ROLES))

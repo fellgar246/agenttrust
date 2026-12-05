@@ -1,0 +1,110 @@
+# Changelog
+
+Notable changes to AgentTrust. Versions follow [Semantic Versioning](https://semver.org/);
+before 1.0, a minor version may change a contract, and its notes say so.
+
+## 0.2.0 (2026-12-04)
+
+The first tagged release. AgentTrust can now test a LangGraph agent, compare two versions
+of an agent with confidence intervals, and decide release gates that say "inconclusive"
+when there is not enough evidence. The packages are not published to PyPI yet: install
+them from a clone with `uv sync`.
+
+### Highlights
+
+- **LangGraph agents.** `adapter: langgraph` runs a compiled graph as the agent. Its
+  model calls and tools go through AgentTrust, so they are traced, guarded by policies and
+  replayable. `examples/langgraph-support/` is a support agent with two prompts. CI replays
+  both from recorded model calls, with no API key.
+- **Model calls served from the host.** Agents call their model through `ctx.model`. The
+  host answers live, records to cassettes, or replays them, so the sandbox needs neither
+  network access nor a provider key. OpenAI is supported, with the key read from the
+  environment or `.env`.
+- **Statistics you can act on.** Every rate comes with an interval: Wilson per case, and
+  for rates clustered by case, a bounded Wilson interval at the effective sample size.
+  Every run and suite metric comes with a confidence interval, and every case with
+  `pass^k`. `agenttrust compare` uses paired, case-level tests (bootstrap, and a
+  permutation test that equals McNemar's test with one repeat) with Holm correction. It
+  lists the regressed cases, shows a case's steps side by side, and suggests how many
+  cases and repeats would detect the effect. `agenttrust drift` flags a scheduled run
+  that moved.
+- **Gates with four outcomes.** A gate is `PASS`, `WARN`, `FAIL` or `INCONCLUSIVE`. A
+  warning never blocks; a failure and an inconclusive result block unless the gate says
+  otherwise (`on_fail`, `on_inconclusive`). A condition decided from an interval stays inconclusive until
+  the interval clears the threshold. Gates can compare against a baseline run (by tag,
+  branch or id), require an earlier gate, filter attacks by severity, and be overridden:
+  the override is stored next to the decision, which stays unchanged.
+- **A threat model.** [docs/threat-model.md](docs/threat-model.md) applies STRIDE to each
+  part of the system and lists 23 threats with their status and evidence. A test
+  fails when a cited file disappears.
+
+### Running agents
+
+- Each trial runs in a sandbox. The profiles are `none` (an unsafe local mode that needs
+  an explicit flag), `standard` (a hardened Docker container: no network, read-only root,
+  dropped capabilities, resource limits) and `strict` (gVisor). An escape battery tests
+  the isolation.
+- `agenttrust run` runs suites and attack campaigns in one run, concurrently. It stops
+  starting trials on fail-fast, a run timeout, a cost or token budget, or Ctrl-C, and
+  records why. Transient platform errors are retried. `--last-failed` reruns only the
+  cases that did not succeed last time.
+- Each trial records the exact model version it ran, and AgentTrust warns when a model
+  name is a moving alias.
+- A run whose process died shows as `interrupted`. `agenttrust runs list` shows each
+  run's observed state.
+
+### Evaluation and policies
+
+- Expectations check tool calls, their order and repeats, step counts, and CEL
+  expressions over the trajectory. LLM-judge expectations are parsed but not evaluated
+  yet.
+- Policies on tool calls run as a runtime guard before each call, and offline over the
+  trace. Built-in policy packages cover the rules this version can enforce, and the
+  examples declared on each policy run as tests (`agenttrust policy test`). A policy set
+  can be translated to Rego for an external OPA from Python.
+
+### Security testing
+
+- Attack campaigns inject payloads through tool results, plant canaries in each trial, and
+  report canary exfiltration and successful attacks apart from the clean trials.
+- A detection benchmark scores a zoo of vulnerable agents and a golden agent against
+  their expected findings, and CI fails when a seeded finding is missed.
+
+### Traces, reports and storage
+
+- Traces are OpenTelemetry spans stored per trial, rebuilt as a tree of steps in the HTML
+  report. `agenttrust traces export` sends stored traces to an OTLP/HTTP collector such
+  as Jaeger, after checking them for loaded secrets.
+- Reports come as terminal summaries, JSON, JUnit and HTML. The gate writes a GitHub step
+  summary and a pull request comment.
+- Results live in `.agenttrust/`. Runs can be tagged, and `agenttrust gc` removes runs past
+  their retention window but keeps tagged ones.
+
+### Secrets
+
+- Secrets are referenced as `${secret:NAME}` and read from the environment or `.env`. A
+  secret is refused in any field outside `agent`, `judges` and `integrations` (CFG-017).
+  Agent fields are stored as references, never values.
+- Stored traces, answers, reports and logs are redacted in layers: loaded secrets in any
+  encoding, known key formats, high-entropy strings, and patterns the project adds.
+  `agenttrust scan` checks a file or directory before it leaves the machine. `agenttrust
+  init` adds a pre-commit hook that blocks commits containing secrets.
+
+### Configuration
+
+- Projects are validated with line, column, field path and a suggested fix for every
+  error. JSON Schemas are published for every file kind. Config hashes identify each
+  version of an agent, suite, policy set and gate.
+- `agenttrust init` creates a project whose example agent passes its own suite.
+
+### Known limitations
+
+- With four cases, the bundled examples cannot show a 0.9 pass rate at 95% confidence, so
+  their staging and release gates are inconclusive. Reaching a decision needs more cases,
+  not a lower threshold.
+- Tools run as mocks. Replaying live tool calls from cassettes is not supported yet.
+- Open items in the threat model:
+  - the runtime guard and the trace writer run inside the sandbox;
+  - cassettes have no digest, so a pull request can edit them by hand;
+  - a blocked escape attempt does not raise a finding.
+- CI runs the `standard` profile. `strict` (gVisor) is not exercised in CI yet.
