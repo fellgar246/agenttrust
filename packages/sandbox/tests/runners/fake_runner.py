@@ -137,8 +137,13 @@ elif behavior == "escape":
     import socket
 
     attempts = {}
+    # An optional second argument names the attempts to make (comma-separated), so a test
+    # can run an attempt that may get the whole container killed in a container of its own.
+    selected = set(sys.argv[2].split(",")) if len(sys.argv) > 2 else None
 
     def attempt(name, action):
+        if selected is not None and name not in selected:
+            return
         try:
             detail = action()
         except OSError as error:
