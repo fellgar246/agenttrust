@@ -224,6 +224,16 @@ def test_variables_come_from_the_environment(unset_variable: Path) -> None:
     assert code == 0
 
 
+def test_a_secret_in_a_plain_field_is_refused(project: Path) -> None:
+    filled = "hidden-token"
+    _edit(project / "agenttrust.yaml", "project: quickstart\n", "project: ${secret:TM_TOKEN}\n")
+    code, output = _validate("--project", str(project), env={"TM_TOKEN": filled})
+    assert code != 0
+    assert "error[CFG-017]" in output
+    assert "variable 'TM_TOKEN' is a secret and cannot be used in 'project'" in output
+    assert filled not in output
+
+
 # ---------------------------------------------------------------- colors
 
 

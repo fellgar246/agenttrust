@@ -22,6 +22,7 @@ and credit you in the release notes unless you prefer otherwise.
 
 ## Scope notes
 
+- [docs/threat-model.md](docs/threat-model.md) lists what AgentTrust protects, from whom, and which items are still open.
 - The **attack library** (`attack-library/`) contains intentionally malicious prompts. Their
   existence is not a vulnerability; a way for them to escape the sandbox or reach real systems is.
 - Payloads, fixtures and examples must use synthetic data only: reserved domains

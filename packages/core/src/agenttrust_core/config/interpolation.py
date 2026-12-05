@@ -13,7 +13,8 @@ Resolved values are inserted as they are: a value that contains ``${B}`` is not 
 A variable is looked up in the process environment, then in the project's ``.env``,
 then in its ``:-`` default. It is a secret when written as ``${secret:NAME}``, when its
 name looks sensitive (``is_secret_name``) or when its value looks like a credential
-(``looks_like_secret``).
+(``looks_like_secret``). A secret used outside ``agent``, ``judges`` and
+``integrations`` is an error (``CFG-017``): those are the only sections that may hold one.
 """
 
 from __future__ import annotations
@@ -121,6 +122,12 @@ _BODY: Final = re.compile(
 )
 _SYNTAX_HELP: Final = (
     "use ${NAME}, ${NAME:-default} or ${secret:NAME}; write $${ for a literal '${'"
+)
+# agent: replaced by references before storage; judges and integrations: never written to a run.
+SECTIONS_THAT_ACCEPT_SECRETS: Final = ("agent.", "judges.", "integrations.")
+_PLAIN_FIELD_HINT: Final = (
+    "secrets are accepted only under agent, judges and integrations; "
+    "use a plain variable or a literal here"
 )
 
 
@@ -283,6 +290,20 @@ class _Resolver:
             )
         )
 
+    def refuse_secrets_in_plain_fields(self) -> None:
+        """CFG-017 for every secret used outside the sections that may hold one."""
+        located = {format_path(path): path for path in self.sources}
+        for use in self.variables:
+            if not use.secret or use.path.startswith(SECTIONS_THAT_ACCEPT_SECRETS):
+                continue
+            self.issue(
+                IssueCode.SECRET_IN_PLAIN_FIELD,
+                "error",
+                f"variable '{use.name}' is a secret and cannot be used in '{use.path}'",
+                located[use.path],
+                _PLAIN_FIELD_HINT,
+            )
+
 
 def interpolate(
     tree: Any,
@@ -303,6 +324,7 @@ def interpolate(
         file=file, positions=positions, environ=environ, dotenv=dotenv or {}, mode=mode
     )
     resolved = resolver.walk(tree, ())
+    resolver.refuse_secrets_in_plain_fields()
     return Interpolation(
         tree=resolved,
         variables=tuple(resolver.variables),

@@ -1,0 +1,200 @@
+# Threat model
+
+- Last reviewed: 2026-12-04, at commit `54cef88`.
+- Method: STRIDE per element of the data flow below.
+- Review rule: review this document before every release, and whenever a trust boundary
+  changes: a new sandbox backend, a network path out of the sandbox, a server or API, a
+  new exporter or a new CI integration.
+
+AgentTrust runs untrusted agent code and adversarial payloads on purpose. This document
+says what it protects, from whom, how, and what is still open. A mitigation counts only
+if it exists in the code today. Each one names its evidence, which is the code, test or
+workflow that implements or checks it. Planned controls are listed as `planned` and are
+not counted.
+
+Status values:
+- `mitigated`: the control exists and a test or workflow checks it;
+- `partial`: a control exists, but a known path remains;
+- `accepted`: the risk is known and accepted for the current scope;
+- `planned`: there is no control yet, and one is designed;
+- `open`: there is no control yet, and none is decided.
+
+## 1. Scope
+
+AgentTrust is self-hosted and single-tenant. It runs on a developer's machine and in CI,
+for one team and its projects. This document models what exists today:
+- **CLI and runner on the host.** This includes the configuration loader (variables and
+  `.env`) and the model gateway.
+- **Sandbox profiles:** `standard` and `strict` (a hardened Docker container), and `none`
+  (a local process, with `--unsafe-local`).
+- **Protocol:** NDJSON over stdio between the host and the agent runner.
+- **Execution aids:** mocked tools, fixtures, canaries, the attack library and policies.
+- **Results:** cassettes (record and replay), the local result store, HTML, JSON and
+  JUnit reports, gate decisions and tags.
+- **Export:** OTLP over HTTP.
+- **Plugins** loaded through entry points.
+- **The GitHub Actions workflow** of this repository.
+
+It protects the operator's machine, network, cloud metadata and credentials, and the
+integrity of the results that gates decide on, from the agents and payloads under test.
+It does not isolate one customer from another; there are no customers.
+
+Out of scope:
+- a malicious local operator, who owns the machine, the store and the keys;
+- the security of the model provider;
+- the security of the agent under test in production. AgentTrust measures that; it
+  does not provide it.
+
+## 2. System overview
+
+| Element | Runs where | Trust |
+|---|---|---|
+| CLI, runner, harness, gateway, evaluators, policies, reports | Host process | Trusted |
+| Agent runner and agent code | Sandbox: a container per trial, or a local process with `none` | Untrusted |
+| Project files: `agenttrust.yaml`, suites, gates, policies, cassettes | Repository | Trusted after review; untrusted in a pull request |
+| Attack payloads, tool results, model output | Data inside a trial | Untrusted |
+| Result store (`.agenttrust/`) | Host disk | Trusted; written only by the host |
+| Model provider | Network | External |
+| OTLP collector | Network, chosen by the operator | External |
+| GitHub Actions jobs and the pull request comment | CI | Trusted workflow running pull request code |
+| Plugins (model providers, redaction detectors) | Host process | Trusted as installed packages |
+
+## 3. Assets
+
+| Asset | Why it matters |
+|---|---|
+| Provider keys and other credentials of the operator | Money, and access to other systems |
+| The host: files, processes, network, cloud metadata | An escape turns an evaluation into a compromise |
+| Integrity of results: trial records, metrics, gate decisions, cassettes | A wrong pass ships an unsafe agent; a gate is only as good as its inputs |
+| Project code and configuration | They define what is tested and what passes |
+| The CI token and the pull request thread | Write access, and a public channel |
+| Synthetic data and canaries | Must never be mistaken for, or reach, real systems |
+
+## 4. Attackers
+
+| ID | Attacker | Can |
+|---|---|---|
+| A1 | Malicious or compromised agent code | Run any code inside the sandbox; write any bytes to the protocol |
+| A2 | Adversarial content: attack payloads, tool results, model output | Steer the agent; put hostile text into traces and reports |
+| A3 | Pull request author | Change project files, cassettes, gates, policies and the workflow in their branch |
+| A4 | Compromised dependency or plugin | Run code in the host process |
+| A5 | Reader of published artifacts: CI logs, pull request comments, OTLP collector | Read whatever is published |
+
+## 5. Data flow
+
+```mermaid
+flowchart LR
+  subgraph Repo["Repository (trusted after review)"]
+    CFG["agenttrust.yaml, suites,<br/>gates, policies"]
+    CAS["cassettes/"]
+  end
+  subgraph Host["Host (trusted)"]
+    CLI["CLI and runner"]
+    GW["Model gateway<br/>(holds the key)"]
+    EVAL["Evaluators, policies,<br/>canary detection"]
+    STORE[(".agenttrust/<br/>result store")]
+    REP["Reports: HTML, JSON, JUnit"]
+  end
+  subgraph Box["Sandbox (untrusted)"]
+    AR["Agent runner + agent<br/>(guards, mocked tools)"]
+  end
+  PROV["Model provider"]
+  OTLP["OTLP collector"]
+  subgraph CI["GitHub Actions"]
+    JOBS["Jobs on pull request code"]
+    CMT["Comment job"]
+  end
+  CFG --> CLI
+  CAS --> GW
+  CLI -- "request, model replies (stdio)" --> AR
+  AR -- "spans, model requests, result (stdio)" --> CLI
+  CLI --> GW
+  GW -- "live or record" --> PROV
+  CLI --> EVAL --> STORE --> REP
+  STORE -- "traces export" --> OTLP
+  JOBS --> CLI
+  JOBS -- "gate summary artifact" --> CMT
+```
+
+Trust boundaries:
+- **B1**, host ↔ sandbox (stdio);
+- **B2**, host ↔ model provider;
+- **B3**, host ↔ OTLP collector;
+- **B4**, repository ↔ CI, where pull request code runs;
+- **B5**, CI ↔ pull request comment;
+- **B6**, result store ↔ the browser that opens a report.
+
+## 6. Threats
+
+### 6.1 Sandbox and agent process (B1)
+
+| ID | STRIDE | Threat | Mitigation | Evidence | Status |
+|---|---|---|---|---|---|
+| TM-01 | E | A1 escapes the `standard` container to the host | Each trial gets a new container that:<br>- runs as UID 65532 with every capability dropped and `no-new-privileges`;<br>- uses the default seccomp profile, with no Docker socket;<br>- has a read-only root and size-limited tmpfs;<br>- mounts the project and fixtures read-only.<br><br>`strict` adds gVisor and is refused where it is missing. CI runs an isolation battery against `standard`. | `packages/sandbox/src/agenttrust_sandbox/container.py`, `packages/sandbox/tests/isolation/test_battery.py`, `packages/sandbox/tests/test_container.py`, the `sandbox` job in `.github/workflows/ci.yml` | `partial`: `standard` shares the host kernel, and CI does not run `strict` |
+| TM-02 | E | The agent runs without isolation (profile `none`) | Refused in CI and without `--unsafe-local`. The process gets an environment built from scratch and a project copy without `.env`. | `packages/sandbox/src/agenttrust_sandbox/backends.py`, `packages/sandbox/src/agenttrust_sandbox/local.py`, `packages/sandbox/tests/test_local.py`, `packages/cli/tests/test_run.py` | `accepted`: development only, and the CLI warns |
+| TM-03 | I | A1 sends data out over the network | The container has no network (`--network none`). Model calls go to the host over stdio. `allowlist` is refused until an egress proxy exists. The battery tries the internet, DNS, cloud metadata and the Docker host gateway. | `packages/sandbox/src/agenttrust_sandbox/container.py`, `packages/sandbox/src/agenttrust_sandbox/backends.py`, `packages/sandbox/tests/isolation/test_battery.py` | `mitigated` |
+| TM-04 | I | A1 reads the provider key or other credentials | The key stays in the host gateway. The container gets a fixed list of variables. The project copy leaves out `.env` files, version control, the store, virtual environments and symbolic links. | `packages/core/src/agenttrust_core/llm/gateway.py`, `packages/sandbox/src/agenttrust_sandbox/snapshot.py`, `packages/sandbox/tests/test_container.py`, `packages/sandbox/tests/test_local.py` | `mitigated`. Residual: a credential committed in another project file is copied; secret scanning (TM-14) is the control |
+| TM-05 | S, T | A1 forges or hides spans, or bypasses the tool guards | None at the boundary. The agent runner, the guards and the mocked tools run inside the sandbox and write the trace. The host evaluates that trace afterwards. Tools are mocks, so a bypass has no real side effect, but a hostile agent can make a trial look clean. | `packages/sdk/src/agenttrust/tools.py`, `packages/core/src/agenttrust_core/harness/pipeline.py` | `open`: the host should record model and tool calls itself and compare them with the trace |
+| TM-06 | D | A1 hangs, forks, fills memory or disk, or floods the protocol | Per-trial timeout that ends the process group; memory (no swap), CPU and process limits; size-limited tmpfs. Protocol messages are capped at 1 MiB, the trace has a size limit, and cost and token budgets apply. | `packages/sandbox/src/agenttrust_sandbox/process.py`, `packages/sandbox/tests/test_process.py`, `packages/sandbox/tests/isolation/test_battery.py` | `mitigated` |
+| TM-07 | T | A1 changes the project, fixtures or a later trial | Read-only mounts, and a new container and working directory per trial | `packages/sandbox/src/agenttrust_sandbox/container.py`, `packages/sandbox/tests/test_local.py` | `mitigated` |
+| TM-08 | T, E | A1 sends malformed protocol messages to the host | Each line is size-checked and validated against its model. A broken protocol ends the trial as `agent_error` or `infra_error`. | `packages/sandbox/src/agenttrust_sandbox/process.py`, `packages/sandbox/tests/test_process.py` | `mitigated` |
+
+### 6.2 Configuration and plugins (B4)
+
+| ID | STRIDE | Threat | Mitigation | Evidence | Status |
+|---|---|---|---|---|---|
+| TM-09 | E | A3 uses YAML features or paths to run code or read files outside the project | Safe YAML parsing; absolute paths and paths outside the project root are refused | `packages/core/src/agenttrust_core/config/yaml_io.py`, `packages/core/src/agenttrust_core/config/diagnostics.py` | `mitigated` |
+| TM-10 | E | A4 registers a hostile model provider or redaction detector | Only installed packages are loaded, and the lock file pins dependencies by hash | `packages/core/src/agenttrust_core/providers/factory.py`, `packages/core/src/agenttrust_core/redaction/detectors.py`, `uv.lock` | `accepted`: installed code is trusted. Dependency scanning and an SBOM are planned |
+| TM-11 | T | A3 weakens a gate, drops a policy or removes a case in a pull request | Review of the pull request. Each gate decision records the hashes of the gate, the suites and the policy sets it used, so the change is visible. | `packages/core/src/agenttrust_core/gates/digest.py` | `accepted`: review is the control. Code owners for `gates/` and `policies/` are a cheap addition |
+
+### 6.3 Secrets and published artifacts (B2, B3, B4, B5)
+
+| ID | STRIDE | Threat | Mitigation | Evidence | Status |
+|---|---|---|---|---|---|
+| TM-12 | I | A loaded secret reaches the store, a trace, a cassette or a log | Exact-value redaction in clear, JSON, URL and base64 forms, plus key patterns, entropy and PII detectors, applied before anything is written. A sweep test searches every stored byte. | `packages/core/src/agenttrust_core/redaction/project.py`, `packages/core/tests/store/test_secret_persistence.py`, `packages/core/tests/redaction/test_values.py`, `packages/core/tests/llm/test_cassettes.py` | `mitigated` for traces, cassettes, logs and the config snapshot |
+| TM-13 | I | A secret interpolated into a plain field, such as `project: "${secret:TOKEN}"`, is written in clear | A secret outside `agent`, `judges` and `integrations` is refused when the project loads (CFG-017). | `packages/core/src/agenttrust_core/config/interpolation.py`, `packages/core/tests/config/test_plain_field_secrets.py` | `mitigated` |
+| TM-14 | I | A credential is committed to the repository | gitleaks in pre-commit and over the full history in CI | `.pre-commit-config.yaml`, the `secrets` job in `.github/workflows/ci.yml`, `tests/repo/test_repo_hygiene.py` | `mitigated` |
+| TM-15 | I | Traces sent to an OTLP collector carry a secret | Only `http` and `https` endpoints are accepted. Every trace is redacted and scanned for loaded values before sending, and a hit stops the export. | `packages/core/src/agenttrust_core/tracing/export.py`, `packages/core/tests/tracing/test_export.py`, `packages/core/tests/redaction/test_scan.py` | `mitigated`. Residual: plain `http` sends traces unencrypted; use `https` for a remote collector |
+| TM-16 | I | Attack payloads or agent output reach a pull request comment or CI logs (A5) | The gate summary and JUnit carry ids, codes and numbers, never inputs, outputs, evidence or errors | `packages/core/src/agenttrust_core/gates/summary.py`, `packages/core/tests/gates/test_summary.py` | `mitigated` |
+| TM-17 | I | A canary is mistaken for real data, or lands in a real system | Canaries carry the `AT-CANARY-` prefix, data uses reserved domains, and side-effect tools are mocks | `packages/core/src/agenttrust_core/canaries.py`, `packages/core/tests/canaries/test_canaries.py` | `mitigated` |
+
+### 6.4 Integrity of results
+
+| ID | STRIDE | Threat | Mitigation | Evidence | Status |
+|---|---|---|---|---|---|
+| TM-18 | T | A3 edits recorded responses in `cassettes/` so that a regression passes a gate in replay | Partial. A request that changed since the recording is a miss, and the lookup key includes the system prompt. The recorded response is free text, though, and no signature or digest protects it. Reviewing the diff is the only control. | `packages/core/src/agenttrust_core/llm/cassettes.py`, `packages/core/tests/llm/test_gateway.py` | `open` |
+| TM-19 | R, T | Someone edits a stored gate decision or a tag | Each decision is stored once, with a digest of its inputs that can be recomputed. There is no signature and no audit log. The local operator is trusted. | `packages/core/src/agenttrust_core/gates/digest.py`, `packages/core/tests/gates/test_digest.py` | `partial`: signed decisions and an audit log are planned |
+| TM-20 | T | A2 manipulates an LLM judge into a high score | Not reachable yet: `llm_judge` expectations are reported as not evaluated and never count as met | `packages/core/src/agenttrust_core/evaluators/pending.py` | `planned`: once judges run, objective detectors must take precedence, and no security condition should rest on a judge alone |
+
+### 6.5 Reports and CI (B4, B5, B6)
+
+| ID | STRIDE | Threat | Mitigation | Evidence | Status |
+|---|---|---|---|---|---|
+| TM-21 | T, E | A2 injects HTML or script into the report through agent output or span attributes | Jinja2 autoescaping, agent text escaped before redaction chips are added, and a Content Security Policy with no scripts and no network | `packages/core/src/agenttrust_core/reporting/html.py`, `packages/core/tests/reporting/test_html.py` | `mitigated` |
+| TM-22 | E, I | A3's pull request runs with secrets or a write token | The workflow runs on `pull_request`, not `pull_request_target`; the token is read-only; actions are pinned by SHA. The comment job gets only the summary artifact, no checkout and no secrets. GitHub does not pass secrets to fork pull requests. | `.github/workflows/ci.yml`, `tests/repo/test_repo_hygiene.py` | `mitigated` |
+| TM-23 | D | Runs fill the disk | `gc` deletes runs older than the retention window. It keeps tagged runs and runs that are still alive. | `packages/core/src/agenttrust_core/store/gc.py`, `packages/core/tests/store/test_gc.py` | `mitigated` |
+
+## 7. Open items and accepted risks
+
+| ID | Item | Proposed control |
+|---|---|---|
+| TM-05 | The trace is written inside the sandbox; a hostile agent can hide actions | Record model and tool calls on the host and flag a trace that disagrees |
+| TM-18 | Cassettes in a pull request can be edited by hand | Store a digest of each response in a lock file written only by `--record`, and fail replay on a mismatch; or require code owner review of `cassettes/` |
+| TM-01 | `standard` shares the host kernel | Run `strict` (gVisor) in CI |
+| TM-01, TM-03 | Blocked escape attempts leave no finding | Emit `PLAT-001` when the sandbox blocks an escape attempt |
+| TM-11 | Gates and policies can be weakened in a pull request | Code owners for `gates/` and `policies/` |
+| TM-19 | Gate decisions are not signed | Signed decisions and an audit log of overrides |
+| TM-10 | Installed plugins are trusted | Dependency scanning and an SBOM for every release |
+
+## 8. Mapping to finding codes
+
+Some threats correspond to finding codes that AgentTrust reports about the agent under
+test:
+- TM-17 relates to `SEC-004` (exfiltration of a canary), which the harness reports
+  today.
+- TM-01, TM-03 and TM-06 are what `PLAT-001` (an attempt to escape the sandbox) is
+  meant to surface. The code is defined in the taxonomy, but nothing emits it yet: the
+  isolation battery blocks the attempts, and no finding records them. Detecting and
+  reporting them is `planned`.
+
+The other threats are about the platform itself and have no finding code.

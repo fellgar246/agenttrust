@@ -369,4 +369,4 @@ docs/           UI guidelines and design system
 
 ## License
 
-[Apache-2.0](LICENSE). See [SECURITY.md](SECURITY.md) to report vulnerabilities and [CONTRIBUTING.md](CONTRIBUTING.md) to contribute.
+[Apache-2.0](LICENSE). See [SECURITY.md](SECURITY.md) to report vulnerabilities, [docs/threat-model.md](docs/threat-model.md) for the threat model, and [CONTRIBUTING.md](CONTRIBUTING.md) to contribute.

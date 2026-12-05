@@ -32,9 +32,10 @@ def _run(
 
 
 def _value(raw: str, environ: dict[str, str] | None = None) -> Any:
-    result = _run(f"v: '{raw}'\n", environ)
+    # Under agent, so a secret reference is resolved here and not refused.
+    result = _run(f"agent:\n  name: '{raw}'\n", environ)
     assert result.issues == (), result.issues
-    return result.tree["v"]
+    return result.tree["agent"]["name"]
 
 
 @pytest.mark.parametrize(
