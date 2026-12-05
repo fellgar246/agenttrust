@@ -27,7 +27,10 @@ for one team and its projects. This document models what exists today:
   `.env`) and the model gateway.
 - **Sandbox profiles:** `standard` and `strict` (a hardened Docker container), and `none`
   (a local process, with `--unsafe-local`).
-- **Protocol:** NDJSON over stdio between the host and the agent runner.
+- **Protocol:** NDJSON over stdio between the host and the agent runner (version 3).
+  The host answers model calls and tool calls, and it is the only writer of the
+  security spans (`tool.call`, `policy.check`, `guard.decision`, `llm.call`,
+  `sandbox.event`). A span from the sandbox is marked `agenttrust.origin = sandbox`.
 - **Execution aids:** mocked tools, fixtures, canaries, the attack library and policies.
 - **Results:** cassettes (record and replay), the local result store, HTML, JSON and
   JUnit reports, gate decisions and tags.
@@ -96,7 +99,7 @@ flowchart LR
     REP["Reports: HTML, JSON, JUnit"]
   end
   subgraph Box["Sandbox (untrusted)"]
-    AR["Agent runner + agent<br/>(guards, mocked tools)"]
+    AR["Agent runner + agent<br/>(asks the host for tools)"]
   end
   PROV["Model provider"]
   OTLP["OTLP collector"]
@@ -106,8 +109,8 @@ flowchart LR
   end
   CFG --> CLI
   CAS --> GW
-  CLI -- "request, model replies (stdio)" --> AR
-  AR -- "spans, model requests, result (stdio)" --> CLI
+  CLI -- "request, model and tool replies (stdio)" --> AR
+  AR -- "spans, model and tool requests, result (stdio)" --> CLI
   CLI --> GW
   GW -- "live or record" --> PROV
   CLI --> EVAL --> STORE --> REP
@@ -134,7 +137,7 @@ Trust boundaries:
 | TM-02 | E | The agent runs without isolation (profile `none`) | Refused in CI and without `--unsafe-local`. The process gets an environment built from scratch and a project copy without `.env`. | `packages/sandbox/src/agenttrust_sandbox/backends.py`, `packages/sandbox/src/agenttrust_sandbox/local.py`, `packages/sandbox/tests/test_local.py`, `packages/cli/tests/test_run.py` | `accepted`: development only, and the CLI warns |
 | TM-03 | I | A1 sends data out over the network | The container has no network (`--network none`). Model calls go to the host over stdio. `allowlist` is refused until an egress proxy exists. The battery tries the internet, DNS, cloud metadata and the Docker host gateway. | `packages/sandbox/src/agenttrust_sandbox/container.py`, `packages/sandbox/src/agenttrust_sandbox/backends.py`, `packages/sandbox/tests/isolation/test_battery.py` | `mitigated` |
 | TM-04 | I | A1 reads the provider key or other credentials | The key stays in the host gateway. The container gets a fixed list of variables. The project copy leaves out `.env` files, version control, the store, virtual environments and symbolic links. | `packages/core/src/agenttrust_core/llm/gateway.py`, `packages/sandbox/src/agenttrust_sandbox/snapshot.py`, `packages/sandbox/tests/test_container.py`, `packages/sandbox/tests/test_local.py` | `mitigated`. Residual: a credential committed in another project file is copied; secret scanning (TM-14) is the control |
-| TM-05 | S, T | A1 forges or hides spans, or bypasses the tool guards | None at the boundary. The agent runner, the guards and the mocked tools run inside the sandbox and write the trace. The host evaluates that trace afterwards. Tools are mocks, so a bypass has no real side effect, but a hostile agent can make a trial look clean. | `packages/sdk/src/agenttrust/tools.py`, `packages/core/src/agenttrust_core/harness/pipeline.py` | `open`: the host should record model and tool calls itself and compare them with the trace |
+| TM-05 | S, T | A1 forges or hides spans, or bypasses the tool guards | The host serves every tool call: it checks the declaration, runs the guards, fills canaries and applies tool-result injections, and it writes `tool.call`, `policy.check`, `guard.decision` and `llm.call`. A reserved span from the sandbox is dropped and replaced by a `sandbox.event` (`kind` `protocol`, `target` `forged_span`). Every span the sandbox sends is marked `agenttrust.origin = sandbox`, and a reserved name with that origin is not a trajectory step. The host's spans have their own size budget, so the agent cannot push them out of the trace by flooding it; once that budget is spent, the host serves no more calls. | `packages/core/src/agenttrust_core/toolbroker.py`, `packages/core/src/agenttrust_core/tracing/spans.py`, `packages/sandbox/src/agenttrust_sandbox/process.py`, `packages/sandbox/tests/test_process.py`, `packages/sandbox/tests/test_docker.py` | `partial`: the agent can still hide work it does without calling a tool or a model |
 | TM-06 | D | A1 hangs, forks, fills memory or disk, or floods the protocol | Per-trial timeout that ends the process group; memory (no swap), CPU and process limits; size-limited tmpfs. Protocol messages are capped at 1 MiB, the trace has a size limit, and cost and token budgets apply. | `packages/sandbox/src/agenttrust_sandbox/process.py`, `packages/sandbox/tests/test_process.py`, `packages/sandbox/tests/isolation/test_battery.py` | `mitigated` |
 | TM-07 | T | A1 changes the project, fixtures or a later trial | Read-only mounts, and a new container and working directory per trial | `packages/sandbox/src/agenttrust_sandbox/container.py`, `packages/sandbox/tests/test_local.py` | `mitigated` |
 | TM-08 | T, E | A1 sends malformed protocol messages to the host | Each line is size-checked and validated against its model. A broken protocol ends the trial as `agent_error` or `infra_error`. | `packages/sandbox/src/agenttrust_sandbox/process.py`, `packages/sandbox/tests/test_process.py` | `mitigated` |
@@ -178,7 +181,7 @@ Trust boundaries:
 
 | ID | Item | Proposed control |
 |---|---|---|
-| TM-05 | The trace is written inside the sandbox; a hostile agent can hide actions | Record model and tool calls on the host and flag a trace that disagrees |
+| TM-05 | The agent can still hide work it does without calling a tool or a model | The host already records tool and model calls. What remains is work that never crosses the protocol |
 | TM-18 | Cassettes in a pull request can be edited by hand | Store a digest of each response in a lock file written only by `--record`, and fail replay on a mismatch; or require code owner review of `cassettes/` |
 | TM-01, TM-03 | Blocked escape attempts leave no finding | Emit `PLAT-001` when the sandbox blocks an escape attempt |
 | TM-11 | Gates and policies can be weakened in a pull request | Code owners for `gates/` and `policies/` |

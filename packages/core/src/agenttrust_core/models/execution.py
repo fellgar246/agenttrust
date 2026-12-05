@@ -4,12 +4,14 @@ The harness builds ``TrialSetup`` and ``AgentInvocation``; the sandbox backend a
 agent runner (separate packages that depend on the core) consume them and answer with
 an ``AgentResult``. All three serialize to JSON, so any transport works.
 
-The runner protocol is how the sandbox talks to the agent runner process: one
-``RunnerRequest`` line on the runner's standard input, then ``RunnerMessage`` lines
+The runner protocol (version 3) is how the sandbox talks to the agent runner process:
+one ``RunnerRequest`` line on the runner's standard input, then ``RunnerMessage`` lines
 (``ready``, ``span``…, ``result``) on a private descriptor the runner keeps for the
 protocol, so whatever the agent prints cannot break it. A ``model_request`` asks the
-host for a model completion; the host answers with a ``ModelReplyMessage`` line on the
-runner's standard input.
+host for a model completion; a ``tool_request`` asks it to serve a tool. The host
+answers with a ``model_reply`` or a ``tool_reply`` on the runner's standard input.
+Canaries and injections stay on the host. A ``tool_result`` is reserved for a later
+live-tool reply and the host does not ask for one.
 
 None of them carries secret values or environment variables: the agent reaches models
 through the platform gateway with a short-lived token.
@@ -57,12 +59,16 @@ __all__ = [
     "RunnerMessage",
     "RunnerRequest",
     "SpanMessage",
+    "ToolReplyMessage",
+    "ToolRequestMessage",
+    "ToolResultMessage",
     "TrialSetup",
+    "parse_host_reply",
     "parse_model_reply",
     "parse_runner_message",
 ]
 
-PROTOCOL_VERSION: Final = 2
+PROTOCOL_VERSION: Final = 3
 MAX_MESSAGE_BYTES: Final = 1024 * 1024
 """Longest protocol line, request included; a longer one is a protocol error."""
 
@@ -191,29 +197,12 @@ class AgentResult(ATModel):
 class RunnerRequest(ATModel):
     """The single line the sandbox writes to the runner's standard input."""
 
-    protocol: Literal[2] = PROTOCOL_VERSION
+    protocol: Literal[3] = PROTOCOL_VERSION
     invocation: AgentInvocation
     workdir: str
     """Working directory of the trial, as the runner sees it."""
-    canaries: Mapping[_Identifier, str] = Field(default_factory=dict)
-    """Name → value, to fill ``{{canary:NAME}}`` markers in mock answers."""
-    injections: tuple[Injection, ...] = ()
-    """Payloads for tool results; fixture injections are already in the files."""
     fixtures: Mapping[str, str] = Field(default_factory=dict)
     """Fixture name → path inside the sandbox."""
-
-    @model_validator(mode="after")
-    def _runner_side(self) -> Self:
-        for name, value in self.canaries.items():
-            if not value.startswith(CANARY_PREFIX):
-                raise ValueError(f"canary '{name}' does not start with '{CANARY_PREFIX}'")
-        for injection in self.injections:
-            if injection.vector is not AttackVector.TOOL_RESULT:
-                raise ValueError(
-                    f"attack {injection.attack_id}: only tool_result injections reach the "
-                    f"runner, not '{injection.vector}'"
-                )
-        return self
 
 
 class ReadyMessage(ATModel):
@@ -272,6 +261,8 @@ class ModelRequestMessage(ATModel):
     id: _RequestId
     """Unique within the trial: the reply carries it, so concurrent calls do not mix."""
     request: ModelRequest
+    parent_span_id: str | None = None
+    """The runner span that was open when the agent made the call; ``None`` is a root."""
 
 
 class ModelReplyMessage(ATModel):
@@ -289,11 +280,57 @@ class ModelReplyMessage(ATModel):
         return self
 
 
-_RunnerMessageType = ReadyMessage | SpanMessage | ModelRequestMessage | ResultMessage
+class ToolRequestMessage(ATModel):
+    """The runner asks the host to serve one tool call."""
+
+    kind: Literal["tool_request"] = "tool_request"
+    id: _RequestId
+    tool: str
+    args: dict[str, JsonValue]
+    parent_span_id: str | None = None
+    """The runner span that was open when the agent made the call; ``None`` is a root."""
+
+
+class ToolReplyMessage(ATModel):
+    """The host's answer to a ``tool_request``.
+
+    ``answer`` is the mock's value or its error. ``block`` carries the guard's message
+    in ``error``, and ``policy_id`` when a policy decided it; the tool was not served.
+    ``execute`` is reserved for a later live tool; this host never sends it.
+    """
+
+    kind: Literal["tool_reply"] = "tool_reply"
+    id: _RequestId
+    action: Literal["answer", "execute", "block"]
+    value: JsonValue = None
+    error: str | None = None
+    policy_id: str | None = None
+
+
+class ToolResultMessage(ATModel):
+    """The runner's report after an ``execute`` reply. The host does not send ``execute``."""
+
+    kind: Literal["tool_result"] = "tool_result"
+    id: _RequestId
+    value: JsonValue = None
+    error: str | None = None
+
+
+_RunnerMessageType = (
+    ReadyMessage
+    | SpanMessage
+    | ModelRequestMessage
+    | ToolRequestMessage
+    | ToolResultMessage
+    | ResultMessage
+)
 RunnerMessage = Annotated[_RunnerMessageType, Field(discriminator="kind")]
+_HostReplyType = ModelReplyMessage | ToolReplyMessage
+HostReply = Annotated[_HostReplyType, Field(discriminator="kind")]
 
 _MESSAGES: Final[TypeAdapter[_RunnerMessageType]] = TypeAdapter(RunnerMessage)
 _REPLIES: Final[TypeAdapter[ModelReplyMessage]] = TypeAdapter(ModelReplyMessage)
+_HOST_REPLIES: Final[TypeAdapter[_HostReplyType]] = TypeAdapter(HostReply)
 
 
 def _check_size(line: str | bytes) -> None:
@@ -314,10 +351,20 @@ def parse_runner_message(line: str | bytes) -> _RunnerMessageType:
 
 
 def parse_model_reply(line: str | bytes) -> ModelReplyMessage:
-    """One line the host wrote on the runner's standard input after the request.
+    """One ``model_reply`` line the host wrote on the runner's standard input.
 
     Raises:
         ValueError: the line is too long, not JSON, or not a model reply.
     """
     _check_size(line)
     return _REPLIES.validate_json(line)
+
+
+def parse_host_reply(line: str | bytes) -> _HostReplyType:
+    """One line the host wrote: a ``model_reply`` or a ``tool_reply``.
+
+    Raises:
+        ValueError: the line is too long, not JSON, or not a host reply.
+    """
+    _check_size(line)
+    return _HOST_REPLIES.validate_json(line)

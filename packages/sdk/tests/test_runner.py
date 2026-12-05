@@ -8,7 +8,6 @@ import json
 import runpy
 import sys
 import threading
-import types
 import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -17,7 +16,7 @@ from typing import Any
 import pytest
 from sdk_helpers import tool_request, write_agent
 
-from agenttrust import ToolBlockedError, runner
+from agenttrust import runner
 from agenttrust._conversions import trial_run
 from agenttrust.context import in_runner_process
 from agenttrust.runner import (
@@ -32,7 +31,6 @@ from agenttrust.runner import (
     read_request,
     run_trial,
 )
-from agenttrust_core.guards import GuardAction, GuardDecision, ToolCallInfo
 from agenttrust_core.models.execution import (
     MAX_MESSAGE_BYTES,
     AgentOutcome,
@@ -304,7 +302,8 @@ def test_read_request() -> None:
         (b"\n", "no request on standard input"),
         (b"x" * (MAX_MESSAGE_BYTES + 5) + b"\n", "longer than"),
         (b"not json\n", "invalid request: request: Invalid JSON"),
-        (b'{"protocol": 1}\n', "invalid request: protocol: Input should be 2"),
+        (b'{"protocol": 1}\n', "invalid request: protocol: Input should be 3"),
+        (b'{"protocol": 2}\n', "invalid request: protocol: Input should be 3"),
     ],
 )
 def test_bad_requests(data: bytes, message: str) -> None:
@@ -317,10 +316,6 @@ def test_bad_requests(data: bytes, message: str) -> None:
     [
         ({"agent": {"adapter": "crewai"}}, "agent adapter 'crewai' is not available"),
         ({"tool_mode": "replay"}, "tool mode 'replay' is not available yet"),
-        (
-            {"policies": [POLICY]},
-            "the trial's guards could not be built",
-        ),
     ],
 )
 def test_requests_the_runner_cannot_serve(changes: dict[str, Any], message: str) -> None:
@@ -328,50 +323,51 @@ def test_requests_the_runner_cannot_serve(changes: dict[str, Any], message: str)
         prepare_trial(tool_request(**changes), ProtocolWriter(io.BytesIO()))
 
 
-class _Block:
-    def before_call(self, call: ToolCallInfo) -> GuardDecision:
-        return GuardDecision(action=GuardAction.BLOCK, policy_id="default")
-
-    def after_call(self, call: ToolCallInfo, result: object, error: str | None) -> GuardDecision:
-        return GuardDecision()  # pragma: no cover - never reached
+def test_a_hosted_trial_refuses_a_tool_mode_that_is_not_mock() -> None:
+    with pytest.raises(RequestError, match="tool mode 'replay' is not available yet"):
+        prepare_trial(tool_request(tool_mode="replay"), ProtocolWriter(io.BytesIO()), io.BytesIO())
 
 
-def test_guards_come_from_the_policy_engine(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_a_protocol_violation_without_a_tracer_is_an_agent_error(
+    agent_code: Callable[[str], str],
 ) -> None:
-    received: list[tuple[object, Path]] = []
+    entrypoint = agent_code(
+        """
+        from agenttrust.errors import ProtocolViolation
 
-    def create_guards(policies: object, root: Path) -> list[_Block]:
-        received.append((policies, root))
-        return [_Block()]
-
-    engine = types.ModuleType("agenttrust_core.policy")
-    engine.create_guards = create_guards  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "agenttrust_core.policy", engine)
-    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
-    request = tool_request(mocks=MOCKS, policies=[POLICY])
-    trial = prepare_trial(request, ProtocolWriter(io.BytesIO()))
-    assert received == [(request.invocation.policies, tmp_path)]
-    with pytest.raises(ToolBlockedError, match="blocked by policy 'default'"):
-        trial.context.tools.call("lookup_order")
+        def run(inp, ctx):
+            raise ProtocolViolation("the host asked the runner to execute tool 'lookup_order'")
+        """
+    )
+    request = _request(entrypoint)
+    result = run_trial(request, trial_run(request))
+    assert result.outcome is AgentOutcome.AGENT_ERROR
+    assert result.error is not None
+    assert result.error.type == "ProtocolError"
+    assert result.error.code == "runner.protocol"
 
 
-@pytest.mark.parametrize(
-    ("attributes", "message"),
-    [
-        ({}, "is not installed"),
-        ({"create_guards": "not callable"}, "could not be built"),
-    ],
-)
-def test_guards_that_cannot_be_built(
-    monkeypatch: pytest.MonkeyPatch, attributes: dict[str, Any], message: str
-) -> None:
-    engine = types.ModuleType("agenttrust_core.policy")
-    for name, value in attributes.items():
-        setattr(engine, name, value)
-    monkeypatch.setitem(sys.modules, "agenttrust_core.policy", engine)
-    with pytest.raises(RequestError, match=message):
-        prepare_trial(tool_request(policies=[POLICY]), ProtocolWriter(io.BytesIO()))
+def test_the_runner_does_not_apply_guards(agent_code: Callable[[str], str]) -> None:
+    """Guards run on the host. Without a host the in-process broker has none."""
+    entrypoint = agent_code(
+        """
+        def run(inp, ctx):
+            return str(ctx.tools.call("lookup_order", {"order_id": "1001"}))
+        """
+    )
+    request = tool_request(
+        mocks={"lookup_order": [{"return": {"id": "1001"}}]},
+        agent={"entrypoint": entrypoint},
+        policies=[POLICY],
+    )
+    result, spans = _run(request)
+    assert result.outcome is AgentOutcome.COMPLETED
+    assert result.output is not None
+    assert "1001" in (result.output.text or "")
+    security = [
+        span["name"] for span in spans if span["name"] in {"policy.check", "guard.decision"}
+    ]
+    assert security == []
 
 
 def test_project_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -452,15 +448,16 @@ def test_main_serves_one_trial(agent_code: Callable[[str], str], process: io.Byt
     assert in_runner_process()
 
 
-def test_main_exits_before_ready_when_policies_cannot_be_loaded(
-    process: io.BytesIO, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_main_does_not_load_policies_before_ready(process: io.BytesIO) -> None:
+    """A policy reference is the host's to load. The runner still starts."""
     request = tool_request(policies=[POLICY])
     with pytest.raises(_ExitCalledError) as exited:
         runner.main(io.BytesIO(request.model_dump_json().encode() + b"\n"))
-    assert exited.value.code == EXIT_BAD_REQUEST
-    assert process.getvalue() == b""
-    assert "could not be built" in capsys.readouterr().err
+    assert exited.value.code == 0
+    messages = [parse_runner_message(line) for line in process.getvalue().splitlines()]
+    assert isinstance(messages[0], ReadyMessage)
+    assert isinstance(messages[-1], ResultMessage)
+    assert messages[-1].outcome is AgentOutcome.AGENT_ERROR
 
 
 def test_main_exits_before_ready_on_a_bad_request(

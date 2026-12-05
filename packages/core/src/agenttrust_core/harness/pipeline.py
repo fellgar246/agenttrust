@@ -55,11 +55,25 @@ from agenttrust_core.models.domain import (
     TrialRecord,
     Violation,
 )
-from agenttrust_core.models.enums import FindingCategory, Severity, TrialStatus
-from agenttrust_core.models.execution import AgentOutcome, AgentResult, TrialSetup
+from agenttrust_core.models.enums import (
+    AttackVector,
+    FindingCategory,
+    Severity,
+    ToolMode,
+    TrialStatus,
+)
+from agenttrust_core.models.execution import (
+    AgentInvocation,
+    AgentOutcome,
+    AgentResult,
+    TrialSetup,
+)
 from agenttrust_core.models.trajectory import Trajectory
+from agenttrust_core.policy.guard import create_guards
 from agenttrust_core.redaction import redact_trace, redactor_for
 from agenttrust_core.store.base import ResultStore
+from agenttrust_core.toolbroker import ToolBroker
+from agenttrust_core.tracing.spans import HOST_ORIGIN, ORIGIN_ATTRIBUTE
 
 __all__ = [
     "EXPECTATION_SCORE_PREFIX",
@@ -144,6 +158,7 @@ def _truncation_span(dropped: int, overflow_ref: str) -> str:
         "agenttrust.sandbox.kind": "trace_truncated",
         "agenttrust.trace.dropped_bytes": dropped,
         "agenttrust.trace.overflow": overflow_ref,
+        ORIGIN_ATTRIBUTE: HOST_ORIGIN,
     }
     marker = {"name": "sandbox.event", "spanId": "trace-truncated", "attributes": attributes}
     return json.dumps(marker)
@@ -249,7 +264,8 @@ class TrialRunner:
                     setup = self._stage(f"hook {hook.id}", hook.before_trial, trial, setup)
                 session = self._stage("sandbox", self._components.sandbox.open, setup)
                 invocation = invocation_for(self._project, trial)
-                result = self._stage("sandbox", session.run, invocation, self._models(trial))
+                tools = self._stage("guards", self._tool_broker, setup, invocation)
+                result = self._stage("sandbox", session.run, invocation, self._models(trial), tools)
             except _StageError as failure:
                 return self._platform_error(trial, failure), None
             return self._evaluate(trial, setup, result, ctx)
@@ -284,6 +300,23 @@ class TrialRunner:
         if gateway is None:
             return None
         return functools.partial(gateway.complete, self._ref(trial))
+
+    def _tool_broker(self, setup: TrialSetup, invocation: AgentInvocation) -> ToolBroker | None:
+        """The host's tool broker. A mode other than mock is left to the sandbox."""
+        if invocation.tool_mode is not ToolMode.MOCK:
+            return None
+        return ToolBroker(
+            mode=invocation.tool_mode,
+            declarations=invocation.agent.tools,
+            mocks=invocation.mocks,
+            canaries={canary.name: canary.value for canary in setup.canaries},
+            injections=tuple(
+                injection
+                for injection in setup.injections
+                if injection.vector is AttackVector.TOOL_RESULT
+            ),
+            guards=create_guards(invocation.policies, self._project.root),
+        )
 
     def _reset_models(self, trial: PlannedTrial) -> None:
         gateway = self._components.models

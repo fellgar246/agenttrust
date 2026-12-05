@@ -3,7 +3,8 @@
 Inside AgentTrust the request goes through the runner to the platform, which answers
 from the provider or from a recorded cassette; the agent never holds a provider key.
 The model is the one ``agent.model`` declares; a call can override its parameters.
-Each call is an ``llm.call`` span, and its tokens and cost count for the trial.
+The host records each call as an ``llm.call`` span. A local client records one when
+it was given a tracer. Tokens and cost count for the trial either way.
 
 Outside AgentTrust, ``AgentContext.local(model=...)`` takes a function that answers a
 ``ModelRequest``, for the author's own tests. Without one, ``ctx.model`` explains how to

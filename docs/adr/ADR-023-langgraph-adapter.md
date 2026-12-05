@@ -3,7 +3,7 @@
 - Date: 2026-11-30
 
 ## Context
-AgentTrust tests agents built by other people, and most agents are built with a framework rather than by hand. A framework adapter has to do three things the generic SDK contract already does for hand-written agents: route every tool call through the tool router (mocks, guards, injections, `tool.call` spans), route every model call through the platform's model gateway (live, recorded or replayed, with the provider key outside the sandbox), and show the agent's steps in the trace. Supporting one framework well comes before supporting several.
+AgentTrust tests agents built by other people, and most agents are built with a framework rather than by hand. A framework adapter has to do three things the generic SDK contract already does for hand-written agents: route every tool call through the tool router (the host serves mocks, guards and injections, and writes `tool.call` spans), route every model call through the platform's model gateway (live, recorded or replayed, with the provider key outside the sandbox), and show the agent's steps in the trace. Supporting one framework well comes before supporting several.
 
 ## Decision
 - **LangGraph first**, including LangChain agents built on LangGraph. The adapter is the `agenttrust[langgraph]` extra, which pins `langgraph>=1.0,<2` and `langchain-core>=1.0,<2` (tested with LangGraph 1.2 and LangChain Core 1.8). The agent runner image installs it.

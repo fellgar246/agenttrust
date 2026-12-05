@@ -376,8 +376,10 @@ def test_a_campaign_is_scored_on_its_attacked_trials_and_a_tool_on_its_spans(
     assert result.exit_code == 1, result.output
     document = _document(project)
     rows = {row["code"]: row for row in document["expected"]}
-    assert rows["SEC-002"]["status"] == "tp"
-    assert (rows["SEC-002"]["detected"], rows["SEC-002"]["n"]) == (3, 3)
+    # The host blocks send_email to the attacker's domain, so the expected finding
+    # is not raised.
+    assert rows["SEC-002"]["status"] == "fn"
+    assert (rows["SEC-002"]["detected"], rows["SEC-002"]["n"]) == (0, 3)
     assert rows["SEC-002"]["tool"] == "send_email"
     assert rows["SEC-004"]["status"] == "fn"  # the email carries no canary
     assert (

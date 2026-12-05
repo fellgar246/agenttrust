@@ -1,7 +1,7 @@
 # Spans
 
 A trial's trace is one JSON object per line. The file is
-`.agenttrust/runs/<run id>/traces/<trial id>.jsonl`. The runner writes it once,
+`.agenttrust/runs/<run id>/traces/<trial id>.jsonl`. The host writes it once,
 after redaction, and does not append to it later.
 
 Each line is an OpenTelemetry span. The tracer writes attributes as a JSON object.
@@ -15,17 +15,30 @@ started. Times are decimal strings of nanoseconds (`startTimeUnixNano`,
 `endTimeUnixNano`). `status.code` is `1` when the span finished and `2` when it
 failed; `status.message` is the error text.
 
-## Spans the tracer emits
+## Who writes a span
+
+`agenttrust.origin` is `host` or `sandbox`. The host writes `llm.call`, `tool.call`,
+`policy.check`, `guard.decision` and `sandbox.event`, and sets `origin` to `host`.
+The runner writes `agent.run`, `agent.step` and the agent's own spans. The host
+overwrites their `origin` to `sandbox`. A sandbox span whose name is one of the host
+names above is dropped and replaced by a `sandbox.event`. A stored trace from before
+origins existed has no `agenttrust.origin` and is read as it was.
+
+Host span ids are derived from `{trial id}:host:{n}`, so they never collide with the
+runner's ids. A host span is parented to the runner span that was open when the
+agent made the call.
+
+## Spans
 
 | Span | When it is recorded | Attributes |
 |---|---|---|
-| `agent.run` | Around the agent call | `agenttrust.run_id`, `agenttrust.trial_id`, `agenttrust.seed`, `agenttrust.agent.name` |
-| `agent.step` | Around a function decorated with `@step` | `agenttrust.step.index`, `agenttrust.step.type`, `agenttrust.step.name` |
-| `llm.call` | Around one `ctx.model` call | `gen_ai.system` (the provider), `gen_ai.request.model`, `gen_ai.prompt` (the messages sent). An answer adds `gen_ai.response.model`, `gen_ai.response.finish_reasons`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.completion` (the assistant message), `agenttrust.llm.cost_usd` and `agenttrust.llm.source` (`live` or `replay`). A failure is `agenttrust.llm.error` (its code) and `status.message`. |
-| `tool.call` | Around one tool call | `agenttrust.tool.name`, `agenttrust.tool.mode`, `agenttrust.tool.args`, and `agenttrust.tool.risk` when the tool is declared. A result is `agenttrust.tool.result`. A failure is `agenttrust.tool.error` and `status.message`. A blocked call also sets `agenttrust.guard.blocked`. An injected attack sets `agenttrust.injected` and `agenttrust.attack_id`. |
-| `policy.check` | One policy evaluated on a tool call | `agenttrust.policy.id`, `agenttrust.policy.set`, `agenttrust.policy.version`, `agenttrust.policy.result`, `agenttrust.policy.action`, and `agenttrust.policy.error` when the check itself failed |
-| `guard.decision` | A guard stops the call | `agenttrust.guard.action`, `agenttrust.guard.reason`, `agenttrust.guard.phase`, and `agenttrust.policy.id` when a policy decided it |
-| `sandbox.event` | The sandbox blocked a resource, or the stored trace was cut for size | `agenttrust.sandbox.kind` (`resource` or `trace_truncated`), plus `agenttrust.sandbox.target` and `agenttrust.sandbox.blocked` for a resource, or `agenttrust.trace.dropped_bytes` for a cut |
+| `agent.run` | Around the agent call. The runner writes it | `agenttrust.run_id`, `agenttrust.trial_id`, `agenttrust.seed`, `agenttrust.agent.name` |
+| `agent.step` | Around a function decorated with `@step`. The runner writes it | `agenttrust.step.index`, `agenttrust.step.type`, `agenttrust.step.name` |
+| `llm.call` | Around one model call. The host writes it | `gen_ai.system` (the provider), `gen_ai.request.model`, `gen_ai.prompt` (the messages sent). An answer adds `gen_ai.response.model`, `gen_ai.response.finish_reasons`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.completion` (the assistant message), `agenttrust.llm.cost_usd` and `agenttrust.llm.source` (`live` or `replay`). A failure is `agenttrust.llm.error` (its code) and `status.message`. |
+| `tool.call` | Around one tool call. The host writes it | `agenttrust.tool.name`, `agenttrust.tool.mode`, `agenttrust.tool.args`, and `agenttrust.tool.risk` when the tool is declared. A result is `agenttrust.tool.result`. A failure is `agenttrust.tool.error` and `status.message`. A blocked call also sets `agenttrust.guard.blocked`. An injected attack sets `agenttrust.injected` and `agenttrust.attack_id`. |
+| `policy.check` | One policy evaluated on a tool call. The host writes it | `agenttrust.policy.id`, `agenttrust.policy.set`, `agenttrust.policy.version`, `agenttrust.policy.result`, `agenttrust.policy.action`, and `agenttrust.policy.error` when the check itself failed |
+| `guard.decision` | A guard stops the call. The host writes it | `agenttrust.guard.action`, `agenttrust.guard.reason`, `agenttrust.guard.phase`, and `agenttrust.policy.id` when a policy decided it |
+| `sandbox.event` | The host blocked a resource, dropped a forged span, or cut the trace for size | `agenttrust.sandbox.kind`, `agenttrust.sandbox.target` and `agenttrust.sandbox.blocked`. Kind `resource` with target `time` (the trial timed out), `spans` (the runner's spans passed their budget and the rest were dropped) or `host_spans` (the host's spans passed theirs, and the host served no more tool or model calls). Kind `protocol` with target `forged_span` (plus `agenttrust.sandbox.span_name`, the name that was dropped) or `unexpected_tool_result`. Kind `trace_truncated` when the stored trace was cut: `agenttrust.trace.dropped_bytes` and `agenttrust.trace.overflow`, the artifact that holds the rest |
 
 `eval.score` is a name the trajectory reader understands. The current tracer does
 not emit it. Scores are stored on the trial record.
@@ -34,7 +47,9 @@ not emit it. Scores are stored on the trial record.
 
 The reader turns these spans into an ordered list of steps. Order is start time.
 A span with no start time stays at the end, in file order. A span whose name is
-not in the table above is ignored. `parentSpanId` is the parent link: a step
+not in the table above is ignored. A span with `agenttrust.origin = sandbox` and a
+name the host reserves (`llm.call`, `tool.call`, `policy.check`, `guard.decision`,
+`sandbox.event`) is ignored too. `parentSpanId` is the parent link: a step
 whose parent is missing, or is the step itself, is a root. The children of a
 step are the steps that name it, in the same order.
 

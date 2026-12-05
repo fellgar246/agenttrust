@@ -86,8 +86,8 @@ def create_guards(refs: Sequence[PolicySetRef], project_root: Path) -> tuple[Pol
 
     Raises:
         PolicyLoadError: a policy file is missing, does not validate, or is not the
-            version the run planned. The runner turns that into a failure before the
-            trial is ready.
+            version the run planned. The harness turns that into a failure before the
+            agent runs.
     """
     if not refs:
         return ()

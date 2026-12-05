@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from agenttrust._json_values import NotJsonError, json_value
@@ -14,7 +14,7 @@ from agenttrust.tracing import Tracer
 from agenttrust_core.guards import ToolGuard
 from agenttrust_core.models.config import CaseInput
 from agenttrust_core.models.domain import TrialOutput
-from agenttrust_core.models.execution import RunnerRequest
+from agenttrust_core.models.execution import Injection, RunnerRequest
 
 __all__ = [
     "InvalidAgentOutputError",
@@ -59,26 +59,34 @@ def trial_run(
     tracer: Tracer | None = None,
     guards: Sequence[ToolGuard] = (),
     model: ModelTransport | None = None,
+    tools: ToolRouter | None = None,
+    canaries: Mapping[str, str] | None = None,
+    injections: Sequence[Injection] = (),
+    trace_model: bool = True,
 ) -> TrialRun:
     """The trial ``request`` asks for, ready to activate, with its tool router.
 
-    ``model`` carries the agent's model calls to the platform.
+    ``model`` carries the agent's model calls to the platform. ``tools`` is the
+    router; without one, an in-process broker serves the mocks. ``trace_model`` is
+    false when the host records ``llm.call`` itself.
 
     Raises:
         UnsupportedToolModeError: the trial's tool mode is not available yet.
     """
-    router = ToolRouter.for_request(request, tracer=tracer, guards=guards)
+    router = tools or ToolRouter.for_request(
+        request, tracer=tracer, guards=guards, canaries=canaries, injections=injections
+    )
     configured = request.invocation.agent.model
     client = ModelClient(
         model,
         provider=configured.provider,
         model=configured.name,
         params=configured.params,
-        tracer=tracer,
+        tracer=tracer if trace_model else None,
     )
     return TrialRun(
         context=trial_context(request, router, client),
-        canaries=dict(request.canaries),
+        canaries=dict(canaries or {}),
         tracer=tracer,
         tools=router,
         model=client,

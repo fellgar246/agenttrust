@@ -1,6 +1,6 @@
-"""Runtime guards: checks the agent's tool router asks before and after each tool call.
+"""Runtime guards: checks the host's tool broker asks before and after each tool call.
 
-The SDK's tool router calls every guard of the trial; the policy engine provides them
+The host's tool broker calls every guard of the trial; the policy engine provides them
 (``agenttrust_core.policy.create_guards``). The contract lives in the core because the
 core must not import the SDK, and both sides need it.
 

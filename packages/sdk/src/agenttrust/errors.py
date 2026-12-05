@@ -6,7 +6,7 @@ one ends the trial as an agent error.
 
 from __future__ import annotations
 
-__all__ = ["ToolArgumentsError", "ToolBlockedError", "ToolError"]
+__all__ = ["ProtocolViolation", "ToolArgumentsError", "ToolBlockedError", "ToolError"]
 
 
 class ToolError(Exception):
@@ -28,3 +28,15 @@ class ToolBlockedError(ToolError):
 
 class ToolArgumentsError(ToolError):
     """The call's arguments cannot be sent as JSON."""
+
+
+class ProtocolViolation(BaseException):
+    """The host sent a reply this runner cannot carry out.
+
+    It is a ``BaseException``, so an agent's ``except Exception`` does not swallow it
+    and the trial ends as a protocol error.
+    """
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message

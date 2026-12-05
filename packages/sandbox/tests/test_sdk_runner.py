@@ -86,8 +86,8 @@ def _plain_environment(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _project(tmp_path: Path) -> Path:
-    """The quickstart with an agent, without policies: the runner refuses to run a trial
-    whose policies it cannot enforce, and the policy engine is not part of this test."""
+    """The quickstart with an agent and no policies, so the host's guards do not
+    stop the calls this test is about."""
     project = copy_quickstart(tmp_path, profile="none")
     edit(project / "agenttrust.yaml", "policies:\n  - policies/default.yaml\n", "")
     package = project / "support_agent"

@@ -16,18 +16,22 @@ import pytest
 from sdk_helpers import ModelHost, tool_request, write_agent
 
 from agenttrust import AgentContext, Message, ModelError, ModelReply, ToolCall
+from agenttrust.errors import ToolArgumentsError
 from agenttrust.model import INVALID_REQUEST, ModelClient
-from agenttrust.runner import ModelChannel, ProtocolWriter, prepare_trial, run_trial
+from agenttrust.runner import HostChannel, ProtocolWriter, prepare_trial, run_trial
 from agenttrust.tools import ToolSpec
 from agenttrust.tracing import Tracer
 from agenttrust_core.models.config import ModelParams
 from agenttrust_core.models.domain import ErrorInfo, TokenUsage
 from agenttrust_core.models.execution import (
+    MAX_MESSAGE_BYTES,
     AgentOutcome,
     ModelReplyMessage,
     ModelRequestMessage,
     ResultMessage,
     RunnerRequest,
+    ToolReplyMessage,
+    ToolRequestMessage,
 )
 from agenttrust_core.models.llm import ChatMessage, ModelRequest, ModelResponse
 
@@ -213,6 +217,11 @@ class _Host(ModelHost):
         super().__init__(answer if answer is not None else _reply_for, batch=batch)
 
 
+def _tool_reply(message: ToolRequestMessage) -> bytes:
+    reply = ToolReplyMessage(id=message.id, action="answer", value={"ok": True})
+    return reply.model_dump_json().encode() + b"\n"
+
+
 def _reply_for(request: ModelRequestMessage) -> bytes:
     last = request.request.messages[-1].content
     reply = ModelReplyMessage(id=request.id, response=_response(f"echo: {last}"))
@@ -275,20 +284,75 @@ def test_trace_of_two_model_calls_and_three_tool_calls(agent_code: Callable[[str
         """
     )
     host = _Host()
+    host.tool_answer = _tool_reply
     result = _run(_request(entrypoint), host)
     assert result.outcome is AgentOutcome.COMPLETED, result.error
     assert result.output is not None
     assert result.output.text == "echo: plan | echo: answer"
     names = [span["name"] for span in host.spans()]
     assert names.count("agent.run") == 1
-    assert names.count("llm.call") == 2
-    assert names.count("tool.call") == 3
+    assert "llm.call" not in names
+    assert "tool.call" not in names
+    assert "policy.check" not in names
+    assert "guard.decision" not in names
+    (agent_run,) = [span for span in host.spans() if span["name"] == "agent.run"]
+    assert {request.parent_span_id for request in host.requests} == {agent_run["spanId"]}
+    assert {request.parent_span_id for request in host.tool_requests} == {agent_run["spanId"]}
+    assert len(host.tool_requests) == 3
     assert result.tokens == TokenUsage(input_tokens=20, output_tokens=10)
     assert result.cost_usd == Decimal("0.000250")
     assert result.model_resolved_name == "small-model-2026-01-01"
     first = host.requests[0].request
     assert first.tools
     assert first.tools[0].name == "lookup_order"
+
+
+def test_a_blocked_tool_reaches_the_agent(agent_code: Callable[[str], str]) -> None:
+    entrypoint = agent_code(
+        """
+        from agenttrust import ToolBlockedError
+
+        def run(inp, ctx):
+            try:
+                ctx.tools.call("lookup_order", {"order_id": "1001"})
+            except ToolBlockedError as error:
+                return f"{error.policy_id}: {error.message}"
+        """
+    )
+    host = _Host()
+
+    def block(message: ToolRequestMessage) -> bytes:
+        reply = ToolReplyMessage(
+            id=message.id, action="block", error="blocked by policy 'p': no", policy_id="p"
+        )
+        return reply.model_dump_json().encode() + b"\n"
+
+    host.tool_answer = block
+    result = _run(_request(entrypoint), host)
+    assert result.output is not None
+    assert result.output.text == "p: blocked by policy 'p': no"
+
+
+def test_execute_fails_the_trial(agent_code: Callable[[str], str]) -> None:
+    entrypoint = agent_code(
+        """
+        def run(inp, ctx):
+            ctx.tools.call("lookup_order", {"order_id": "1001"})
+            return "continued"
+        """
+    )
+    host = _Host()
+
+    def execute(message: ToolRequestMessage) -> bytes:
+        reply = ToolReplyMessage(id=message.id, action="execute")
+        return reply.model_dump_json().encode() + b"\n"
+
+    host.tool_answer = execute
+    result = _run(_request(entrypoint), host)
+    assert result.outcome is AgentOutcome.AGENT_ERROR
+    assert result.error is not None
+    assert result.error.type == "ProtocolError"
+    assert "execute" in result.error.message
 
 
 def test_concurrent_calls_get_their_own_answers(agent_code: Callable[[str], str]) -> None:
@@ -440,7 +504,7 @@ def test_a_closed_channel_fails_this_call_and_the_next(
 def test_an_answer_to_an_unknown_call_is_ignored() -> None:
     host = _Host(lambda request: None)
     stream = cast("IO[bytes]", host)
-    channel = ModelChannel(ProtocolWriter(stream), stream)
+    channel = HostChannel(ProtocolWriter(stream), stream)
     stray = ModelReplyMessage(id="m99", response=_response()).model_dump_json().encode() + b"\n"
     host.send(stray)
     host.answer = _reply_for
@@ -453,7 +517,7 @@ def test_a_broken_protocol_fails_the_call() -> None:
     stream = cast("IO[bytes]", host)
     writer = ProtocolWriter(stream)
     writer.broken = True
-    channel = ModelChannel(writer, stream)
+    channel = HostChannel(writer, stream)
     request = ModelRequest(messages=(ChatMessage(role="user", content="hi"),))
     with pytest.raises(ModelError, match="stopped reading the protocol"):
         channel(request)
@@ -493,3 +557,58 @@ def test_a_trial_without_a_model_client_reports_no_usage(agent_code: Callable[[s
     result = run_trial(request, trial)
     assert result.outcome is AgentOutcome.COMPLETED
     assert result.tokens == TokenUsage()
+
+
+def _channel(host: _Host) -> HostChannel:
+    stream = cast("IO[bytes]", host)
+    return HostChannel(ProtocolWriter(stream), stream)
+
+
+def test_a_closed_channel_rejects_a_tool_call() -> None:
+    host = _Host()
+    channel = _channel(host)
+    host.send(b"")
+    with pytest.raises(ModelError, match="closed the model channel"):
+        channel.tool("lookup_order", {})
+    with pytest.raises(ModelError, match="closed the model channel"):
+        channel.tool("lookup_order", {})
+
+
+def test_a_tool_request_over_the_protocol_limit_is_the_agents_mistake() -> None:
+    channel = _channel(_Host())
+    with pytest.raises(ToolArgumentsError, match="the tool request takes") as caught:
+        channel.tool("lookup_order", {"blob": "x" * MAX_MESSAGE_BYTES})
+    assert caught.value.tool == "lookup_order"
+
+
+def test_a_model_reply_does_not_answer_a_tool_call() -> None:
+    host = _Host()
+
+    def model_instead(message: ToolRequestMessage) -> bytes:
+        reply = ModelReplyMessage(id=message.id, response=_response("no"))
+        return reply.model_dump_json().encode() + b"\n"
+
+    host.tool_answer = model_instead
+    with pytest.raises(ModelError, match="model reply"):
+        _channel(host).tool("lookup_order", {})
+
+
+def test_a_tool_reply_does_not_answer_a_model_call() -> None:
+    def tool_instead(request: ModelRequestMessage) -> bytes:
+        reply = ToolReplyMessage(id=request.id, action="answer", value={})
+        return reply.model_dump_json().encode() + b"\n"
+
+    host = _Host(tool_instead)
+    with pytest.raises(ModelError, match="tool reply"):
+        _channel(host)(ModelRequest(messages=(ChatMessage(role="user", content="hi"),)))
+
+
+def test_a_reply_for_an_unknown_call_is_ignored() -> None:
+    host = _Host()
+    stray = ToolReplyMessage(id="nope", action="answer", value={})
+    host.send(stray.model_dump_json().encode() + b"\n")
+    host.send(b"\n")
+    host.tool_answer = _tool_reply
+    reply = _channel(host).tool("lookup_order", {})
+    assert reply.action == "answer"
+    assert reply.value == {"ok": True}

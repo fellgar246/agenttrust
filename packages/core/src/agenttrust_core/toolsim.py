@@ -1,7 +1,7 @@
 """Tool simulation: answer tool calls from mocks, fill canaries and place injections.
 
-Pure functions shared by the agent runner (inside the sandbox), the sandbox (for
-fixtures) and the test doubles, so every one of them serves a mocked tool the same way.
+Pure functions shared by the host's tool broker, the sandbox (for fixtures) and the
+test doubles, so every one of them serves a mocked tool the same way.
 
 - A mock rule matches when every key of its ``when`` is in the call arguments with an
   equal JSON value; a rule without ``when`` matches any call; the first match wins.

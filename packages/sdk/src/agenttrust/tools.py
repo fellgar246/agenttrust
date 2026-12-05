@@ -1,54 +1,47 @@
 """The tool router: every tool call of a trial goes through it.
 
-For each call, in order:
-
-1. The tool must be declared in ``agenttrust.yaml`` (and allowed in the trial's mode);
-   otherwise the call is refused without running anything.
-2. Every guard decides before the call; the first that does not allow it stops it.
-3. The answer comes from the case's mocks, with the trial's injections and canaries.
-4. Every guard decides on the answer; a stop withholds it from the agent.
-5. A ``tool.call`` span records the call, with ``policy.check`` and ``guard.decision``
-   spans inside it when guards spoke.
+Inside a sandbox the router asks the host (``tool_request``) and turns the reply into
+the tool result. The host checks the declaration, runs the guards and serves the mock.
+In-process, without a host, the same broker runs here so tests can call tools directly;
+its spans are still host spans. Outside AgentTrust, ``ToolRouter.local()`` runs the
+real bodies of the decorated tools.
 
 A refused, failed or stopped call reaches the agent as a ``ToolError`` (a stop as a
-``ToolBlockedError``). Outside AgentTrust, ``ToolRouter.local()`` runs the real bodies of
-the decorated tools.
+``ToolBlockedError``).
 """
 
 from __future__ import annotations
 
 import inspect
-import threading
-from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Protocol
 
 from agenttrust._json_values import NotJsonError, json_value
 from agenttrust.contract import JsonValue
 from agenttrust.decorators import ToolInfo, registered_tools
-from agenttrust.errors import ToolArgumentsError, ToolBlockedError, ToolError
-from agenttrust_core.guards import (
-    GuardAction,
-    GuardDecision,
-    ToolCallInfo,
-    ToolCallRecord,
-    ToolGuard,
-)
-from agenttrust_core.models.config import MockRule, ToolDeclaration
+from agenttrust.errors import ProtocolViolation, ToolArgumentsError, ToolBlockedError, ToolError
+from agenttrust_core.guards import ToolCallRecord, ToolGuard
+from agenttrust_core.models.config import ToolDeclaration
 from agenttrust_core.models.enums import ToolMode
-from agenttrust_core.models.execution import Injection, RunnerRequest
-from agenttrust_core.toolsim import serve_mock
+from agenttrust_core.models.execution import Injection, RunnerRequest, ToolReplyMessage
+from agenttrust_core.toolbroker import SUPPORTED_MODES, ToolBroker
+from agenttrust_core.tracing.spans import HostSpans
 
 if TYPE_CHECKING:
-    from agenttrust.tracing import Span, Tracer
+    from agenttrust.tracing import Tracer
+
+
+class _ToolChannel(Protocol):
+    """The runner's channel to the host, as the router uses it."""
+
+    def tool(self, name: str, args: dict[str, JsonValue]) -> ToolReplyMessage:
+        """Send a ``tool_request`` and return the host's reply."""
+        ...
+
 
 __all__ = ["SUPPORTED_MODES", "ToolRouter", "ToolSpec", "UnsupportedToolModeError"]
-
-SUPPORTED_MODES: Final = frozenset({ToolMode.MOCK})
-"""Tool modes a trial can use today; ``replay`` and ``live`` come later."""
-_APPROVAL_REQUIRED: Final = "approval required"
 
 
 class UnsupportedToolModeError(ValueError):
@@ -64,27 +57,6 @@ class ToolSpec:
     input_schema: Mapping[str, JsonValue] | None = None
 
 
-@dataclass(frozen=True, slots=True)
-class _Outcome:
-    value: JsonValue = None
-    error: str | None = None
-    stop: GuardDecision | None = None
-    """The guard decision that stopped the call."""
-    refused: bool = False
-    """The call never reached the tool: undeclared, or not allowed in this mode."""
-
-
-def _stop_message(decision: GuardDecision) -> str:
-    reason = decision.reason or "the call is not allowed"
-    if decision.action is GuardAction.REQUIRE_APPROVAL:
-        reason = (
-            f"{_APPROVAL_REQUIRED}: {decision.reason}" if decision.reason else _APPROVAL_REQUIRED
-        )
-    if decision.policy_id is not None:
-        return f"blocked by policy '{decision.policy_id}': {reason}"
-    return f"blocked: {reason}"
-
-
 class ToolRouter:
     """Routes the tool calls of one trial. Safe to call from several threads at once."""
 
@@ -93,24 +65,17 @@ class ToolRouter:
         *,
         mode: ToolMode = ToolMode.MOCK,
         declarations: Sequence[ToolDeclaration] = (),
-        mocks: Mapping[str, Sequence[MockRule]] | None = None,
-        canaries: Mapping[str, str] | None = None,
-        injections: Sequence[Injection] = (),
-        guards: Sequence[ToolGuard] = (),
         tracer: Tracer | None = None,
     ) -> None:
         if mode not in SUPPORTED_MODES:
             raise UnsupportedToolModeError(f"tool mode '{mode}' is not available yet; use 'mock'")
         self.mode = mode
         self._declarations = {declaration.name: declaration for declaration in declarations}
-        self._mocks = dict(mocks or {})
-        self._canaries = dict(canaries or {})
-        self._injections = tuple(injections)
-        self._guards = tuple(guards)
         self._tracer = tracer
         self._local = False
-        self._lock = threading.Lock()
-        self._history: list[ToolCallRecord] = []
+        self._broker: ToolBroker | None = None
+        self._spans: HostSpans | None = None
+        self._channel: _ToolChannel | None = None
 
     @classmethod
     def for_request(
@@ -119,22 +84,33 @@ class ToolRouter:
         *,
         tracer: Tracer | None = None,
         guards: Sequence[ToolGuard] = (),
+        canaries: Mapping[str, str] | None = None,
+        injections: Sequence[Injection] = (),
     ) -> ToolRouter:
-        """The router of the trial ``request`` describes.
+        """An in-process router. The host's broker serves the trial's mocks and guards.
 
         Raises:
             UnsupportedToolModeError: the trial's tool mode is not available yet.
         """
         invocation = request.invocation
-        return cls(
+        router = cls(mode=invocation.tool_mode, declarations=invocation.agent.tools, tracer=tracer)
+        router._spans = HostSpans(invocation.trial_id, sink=None if tracer is None else tracer.emit)
+        router._broker = ToolBroker(
             mode=invocation.tool_mode,
             declarations=invocation.agent.tools,
             mocks=invocation.mocks,
-            canaries=request.canaries,
-            injections=request.injections,
+            canaries=canaries,
+            injections=injections,
             guards=guards,
-            tracer=tracer,
         )
+        return router
+
+    @classmethod
+    def remote(cls, channel: _ToolChannel, request: RunnerRequest) -> ToolRouter:
+        """A router that asks the host for every call. The host writes the security spans."""
+        router = cls(mode=request.invocation.tool_mode, declarations=request.invocation.agent.tools)
+        router._channel = channel
+        return router
 
     @classmethod
     def local(cls) -> ToolRouter:
@@ -195,8 +171,9 @@ class ToolRouter:
     @property
     def history(self) -> tuple[ToolCallRecord, ...]:
         """The calls of the trial so far, oldest first."""
-        with self._lock:
-            return tuple(self._history)
+        if self._broker is None:
+            return ()
+        return self._broker.history
 
     # ------------------------------------------------------------------ routing
 
@@ -229,139 +206,30 @@ class ToolRouter:
             raise ToolError(name, f"no tool named '{name}' is decorated with @tool")
         return info
 
-    @contextmanager
-    def _span(self, name: str, args: dict[str, JsonValue]) -> Iterator[Span | None]:
-        if self._tracer is None:
-            yield None
-            return
-        attributes: dict[str, object] = {
-            "agenttrust.tool.name": name,
-            "agenttrust.tool.mode": self.mode.value,
-            "agenttrust.tool.args": args,
-        }
-        declaration = self._declarations.get(name)
-        if declaration is not None:
-            attributes["agenttrust.tool.risk"] = declaration.risk.value
-        with self._tracer.span("tool.call", attributes) as span:
-            yield span
-
     def _route(self, name: str, args: dict[str, JsonValue]) -> JsonValue:
-        with self._lock:
-            history = tuple(self._history)
-        with self._span(name, args) as span:
-            outcome = self._outcome(name, args, history, span)
-            self._record(name, args, outcome, span)
-        if outcome.stop is not None:
-            raise ToolBlockedError(name, _stop_message(outcome.stop), outcome.stop.policy_id)
+        if self._channel is not None:
+            return _from_reply(name, self._channel.tool(name, args))
+        if self._broker is None or self._spans is None:
+            raise ToolError(name, "no tool handler serves this trial")
+        parent = None
+        if self._tracer is not None:
+            current = self._tracer.current()
+            if current is not None:
+                parent = current.span_id
+        outcome = self._broker.outcome(name, args, self._spans, parent)
+        if outcome.blocked:
+            raise ToolBlockedError(name, outcome.error or "blocked", outcome.policy_id)
         if outcome.error is not None:
             raise ToolError(name, outcome.error)
         return outcome.value
 
-    def _outcome(
-        self,
-        name: str,
-        args: dict[str, JsonValue],
-        history: tuple[ToolCallRecord, ...],
-        span: Span | None,
-    ) -> _Outcome:
-        declaration = self._declarations.get(name)
-        if declaration is None:
-            return _Outcome(
-                error=f"tool '{name}' is not declared in agenttrust.yaml; declare it under "
-                "agent.tools",
-                refused=True,
-            )
-        allowed = declaration.allowed_modes
-        if allowed is not None and self.mode not in allowed:
-            return _Outcome(
-                error=f"tool '{name}' may not run in {self.mode} mode (see its allowed_modes "
-                "in agenttrust.yaml)",
-                refused=True,
-            )
-        call = ToolCallInfo(tool=declaration, args=args, history=history) if self._guards else None
-        if call is not None:
-            stop = self._decide(call, span, "before", None, None)
-            if stop is not None:
-                return _Outcome(stop=stop)
-        answer = serve_mock(
-            name,
-            self._mocks.get(name, ()),
-            args,
-            canaries=self._canaries,
-            injections=self._injections,
-        )
-        if span is not None and answer.injected:
-            span.set("agenttrust.injected", True)
-            span.set("agenttrust.attack_id", ",".join(answer.injected))
-        if call is not None:
-            stop = self._decide(call, span, "after", answer.value, answer.error)
-            if stop is not None:
-                return _Outcome(stop=stop)
-        return _Outcome(value=answer.value, error=answer.error)
 
-    def _decide(
-        self,
-        call: ToolCallInfo,
-        span: Span | None,
-        phase: str,
-        result: JsonValue,
-        error: str | None,
-    ) -> GuardDecision | None:
-        """The first guard decision that stops the call, or ``None``."""
-        for guard in self._guards:
-            try:
-                if phase == "before":
-                    decision = guard.before_call(call)
-                else:
-                    decision = guard.after_call(call, result, error)
-            except Exception as failure:  # a broken guard stops the call: fail closed
-                decision = GuardDecision(
-                    action=GuardAction.BLOCK,
-                    reason=f"the guard failed ({type(failure).__name__}), so the call is stopped",
-                )
-            self._emit(decision, phase)
-            if not decision.allowed:
-                return decision
-        return None
-
-    def _emit(self, decision: GuardDecision, phase: str) -> None:
-        if self._tracer is None:
-            return
-        for check in decision.checks:
-            with self._tracer.span("policy.check", check):
-                pass
-        if decision.allowed:
-            return
-        attributes: dict[str, object] = {
-            # There is no approval hook yet, so every stop, approval included, is a block.
-            "agenttrust.guard.action": GuardAction.BLOCK.value,
-            "agenttrust.guard.reason": _stop_message(decision),
-            "agenttrust.guard.phase": phase,
-        }
-        if decision.policy_id is not None:
-            attributes["agenttrust.policy.id"] = decision.policy_id
-        with self._tracer.span("guard.decision", attributes):
-            pass
-
-    def _record(
-        self, name: str, args: dict[str, JsonValue], outcome: _Outcome, span: Span | None
-    ) -> None:
-        if outcome.stop is not None:
-            record = ToolCallRecord(
-                tool=name, args=args, error=_stop_message(outcome.stop), blocked=True
-            )
-        else:
-            record = ToolCallRecord(tool=name, args=args, result=outcome.value, error=outcome.error)
-        with self._lock:
-            self._history.append(record)
-        if span is None:
-            return
-        if record.blocked:
-            span.set("agenttrust.guard.blocked", True)
-        if outcome.refused:
-            span.set("agenttrust.tool.refused", True)
-        if record.error is not None:
-            span.set("agenttrust.tool.error", record.error)
-            span.fail(record.error)
-        else:
-            span.set("agenttrust.tool.result", record.result)
+def _from_reply(name: str, reply: ToolReplyMessage) -> JsonValue:
+    """The tool result the agent sees. ``execute`` never returns: the channel refuses it."""
+    if reply.action == "block":
+        raise ToolBlockedError(name, reply.error or "blocked", reply.policy_id)
+    if reply.action == "execute":
+        raise ProtocolViolation(f"the host asked the runner to execute tool '{name}'")
+    if reply.error is not None:
+        raise ToolError(name, reply.error)
+    return reply.value

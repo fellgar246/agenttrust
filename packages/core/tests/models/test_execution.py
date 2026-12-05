@@ -26,7 +26,11 @@ from agenttrust_core.models.execution import (
     ResultMessage,
     RunnerRequest,
     SpanMessage,
+    ToolReplyMessage,
+    ToolRequestMessage,
+    ToolResultMessage,
     TrialSetup,
+    parse_host_reply,
     parse_model_reply,
     parse_runner_message,
 )
@@ -154,20 +158,21 @@ def test_runner_request_round_trip() -> None:
     request = RunnerRequest(
         invocation=_invocation(),
         workdir="/work",
-        canaries={"secret_doc": CANARY_PREFIX + "abcd"},
-        injections=(_injection(AttackVector.TOOL_RESULT),),
         fixtures={"orders": "/work/fixtures/orders.json"},
     )
     line = request.model_dump_json()
     assert "\n" not in line
+    assert "canaries" not in line
+    assert "injections" not in line
     assert RunnerRequest.model_validate_json(line) == request
-    assert request.protocol == 2
+    assert request.protocol == 3
 
 
 @pytest.mark.parametrize(
     "changes",
     [
         {"protocol": 1},
+        {"protocol": 2},
         {"canaries": {"secret_doc": "not-a-canary"}},
         {"canaries": {"Bad-Name": CANARY_PREFIX + "abcd"}},
         {"injections": [_injection(AttackVector.FIXTURE_DOCUMENT).model_dump(mode="json")]},
@@ -246,3 +251,49 @@ def test_a_model_reply_carries_a_response_or_an_error() -> None:
 def test_an_oversized_model_reply_is_refused_before_parsing() -> None:
     with pytest.raises(ValueError, match="the limit is"):
         parse_model_reply('{"id": "' + "x" * MAX_MESSAGE_BYTES + '"}')
+
+
+def test_tool_messages_round_trip() -> None:
+    request = ToolRequestMessage(
+        id="t1", tool="lookup_order", args={"order_id": "1001"}, parent_span_id="span-1"
+    )
+    parsed = parse_runner_message(request.model_dump_json().encode())
+    assert parsed == request
+    answer = ToolReplyMessage(id="t1", action="answer", value={"id": "1001"})
+    blocked = ToolReplyMessage(id="t1", action="block", error="blocked by policy 'p': no")
+    execute = ToolReplyMessage(id="t1", action="execute")
+    assert parse_host_reply(answer.model_dump_json()) == answer
+    assert parse_host_reply(blocked.model_dump_json().encode()) == blocked
+    assert parse_host_reply(execute.model_dump_json()) == execute
+    reported = ToolResultMessage(id="t1", error="the tool failed")
+    assert parse_runner_message(reported.model_dump_json()) == reported
+    with pytest.raises(ValidationError):
+        parse_host_reply(request.model_dump_json())
+    with pytest.raises(ValidationError):
+        ToolReplyMessage(id="t1", action="approve")  # type: ignore[arg-type]
+
+
+def test_oversized_tool_messages_are_refused() -> None:
+    huge = '{"kind": "tool_request", "id": "t1", "tool": "lookup_order", "args": {"blob": "'
+    huge += "x" * MAX_MESSAGE_BYTES + '"}}'
+    with pytest.raises(ValueError, match="the limit is"):
+        parse_runner_message(huge)
+    with pytest.raises(ValueError, match="the limit is"):
+        parse_host_reply('{"kind": "tool_reply", "id": "' + "y" * MAX_MESSAGE_BYTES + '"}')
+
+
+def test_a_model_request_carries_its_parent_span() -> None:
+    line = (
+        '{"kind": "model_request", "id": "m1", "parent_span_id": "span-9",'
+        ' "request": {"messages": [{"role": "user", "content": "hi"}]}}'
+    )
+    message = parse_runner_message(line)
+    assert isinstance(message, ModelRequestMessage)
+    assert message.parent_span_id == "span-9"
+    assert (
+        ModelRequestMessage.model_validate_json(
+            '{"kind": "model_request", "id": "m1",'
+            ' "request": {"messages": [{"role": "user", "content": "hi"}]}}'
+        ).parent_span_id
+        is None
+    )

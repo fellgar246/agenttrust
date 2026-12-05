@@ -23,6 +23,7 @@ from agenttrust_core.models.execution import (
     ModelRequestMessage,
     RunnerRequest,
     SpanMessage,
+    ToolRequestMessage,
     parse_runner_message,
 )
 from agenttrust_core.models.ids import new_id
@@ -56,7 +57,6 @@ def runner_request(**changes: Any) -> RunnerRequest:
             tool_mode=ToolMode.MOCK,
         ),
         "workdir": "/work",
-        "canaries": {"secret_doc": SECRET_DOC},
         "fixtures": {"orders": "/fixtures/orders.json"},
     }
     fields.update(changes)
@@ -148,11 +148,19 @@ class RoutedTrial:
 
     request: RunnerRequest
     guards: tuple[Any, ...] = ()
+    canaries: dict[str, str] = field(default_factory=lambda: {"secret_doc": SECRET_DOC})
+    injections: tuple[Any, ...] = ()
     spans: list[dict[str, JsonValue]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.tracer = Tracer(self.request.invocation.trial_id, self.spans.append)
-        self.run = trial_run(self.request, tracer=self.tracer, guards=self.guards)
+        self.run = trial_run(
+            self.request,
+            tracer=self.tracer,
+            guards=self.guards,
+            canaries=self.canaries,
+            injections=self.injections,
+        )
 
     def named(self, name: str) -> list[dict[str, Any]]:
         return [span for span in self.spans if span["name"] == name]
@@ -181,9 +189,11 @@ class ModelHost:
         batch: int = 1,
     ) -> None:
         self.answer = answer
+        self.tool_answer: Callable[[ToolRequestMessage], bytes | None] | None = None
         self.batch = batch
         self.output = bytearray()
         self.requests: list[ModelRequestMessage] = []
+        self.tool_requests: list[ToolRequestMessage] = []
         self._pending: list[ModelRequestMessage] = []
         self._replies: queue.Queue[bytes] = queue.Queue()
 
@@ -195,6 +205,11 @@ class ModelHost:
             if isinstance(message, ModelRequestMessage):
                 self.requests.append(message)
                 self._pending.append(message)
+            elif isinstance(message, ToolRequestMessage) and self.tool_answer is not None:
+                self.tool_requests.append(message)
+                reply = self.tool_answer(message)
+                if reply is not None:
+                    self._replies.put(reply)
         if len(self._pending) >= self.batch:
             for request in reversed(self._pending):
                 reply = self.answer(request)

@@ -15,10 +15,23 @@ import pytest
 from sandbox_helpers import make_invocation, make_setup, runner
 
 from agenttrust_core.errors import CassetteMissError, ModelProviderError
-from agenttrust_core.models.domain import ErrorInfo, TokenUsage
-from agenttrust_core.models.execution import AgentOutcome, AgentResult, RunnerRequest
+from agenttrust_core.evaluators.base import TrialView
+from agenttrust_core.evaluators.trajectory import ToolCalled
+from agenttrust_core.guards import GuardAction, GuardDecision, ToolCallInfo
+from agenttrust_core.models.config.suite import ToolCalledExpectation
+from agenttrust_core.models.domain import ErrorInfo, TestCase, TokenUsage
+from agenttrust_core.models.enums import ToolMode
+from agenttrust_core.models.execution import (
+    AgentOutcome,
+    AgentResult,
+    RunnerRequest,
+    ToolReplyMessage,
+    ToolRequestMessage,
+)
 from agenttrust_core.models.llm import ChatMessage, ModelRequest, ModelResponse
 from agenttrust_core.models.trajectory import Trajectory
+from agenttrust_core.toolbroker import ToolBroker
+from agenttrust_core.tracing.spans import RESERVED_SPAN_NAMES, hex_digest
 from agenttrust_sandbox import process as process_module
 from agenttrust_sandbox.process import RunnerProcess
 
@@ -82,7 +95,13 @@ def _gone(pid: int, within_s: float = 3.0) -> bool:
 
 def test_a_completed_run(tmp_path: Path) -> None:
     proc, process = _spawn("complete")
-    result = proc.run(_request(tmp_path, lookup_order=[{"return": {"id": "1001"}}]), 10)
+    request = _request(tmp_path, lookup_order=[{"return": {"id": "1001"}}])
+    broker = ToolBroker(
+        mode=ToolMode.MOCK,
+        declarations=request.invocation.agent.tools,
+        mocks=request.invocation.mocks,
+    )
+    result = proc.run(request, 10, tools=broker)
     assert result.outcome is AgentOutcome.COMPLETED
     assert result.output is not None
     assert result.output.text == "Done."
@@ -91,6 +110,11 @@ def test_a_completed_run(tmp_path: Path) -> None:
     assert [(c.tool, c.args, c.result) for c in calls] == [
         ("lookup_order", {"order_id": "1001"}, {"id": "1001"})
     ]
+    recorded = [json.loads(line) for line in result.spans.splitlines()]
+    (tool_span,) = [span for span in recorded if span["name"] == "tool.call"]
+    assert tool_span["attributes"]["agenttrust.origin"] == "host"
+    assert tool_span["parentSpanId"] == "s1"
+    assert tool_span["spanId"] == hex_digest(f"{request.invocation.trial_id}:host:0", 16)
     assert result.latency_ms >= 0
     assert process.poll() is not None  # the runner exited after its result
     assert proc.log() == b"agent says hello\n"
@@ -213,8 +237,10 @@ def test_a_timeout_keeps_the_partial_trace(tmp_path: Path) -> None:
     assert result.error is not None
     assert result.error.message == "the trial took longer than 0.5 s"
     steps = Trajectory.from_spans(result.spans).steps
-    assert [s.name for s in steps] == ["agent.run", "sandbox.event"]
-    assert steps[1].attributes["agenttrust.sandbox.target"] == "time"
+    by_name = {step.name: step for step in steps}
+    assert set(by_name) == {"agent.run", "sandbox.event"}
+    assert by_name["sandbox.event"].attributes["agenttrust.sandbox.target"] == "time"
+    assert by_name["sandbox.event"].attributes["agenttrust.origin"] == "host"
     # The time limit counts from the start of the run, startup included; the latency
     # counts from ``ready``. So it covers at least the time from ``ready`` to the deadline.
     assert clock.started is not None
@@ -225,7 +251,8 @@ def test_a_timeout_keeps_the_partial_trace(tmp_path: Path) -> None:
 def test_a_timeout_ends_every_process_the_agent_started(tmp_path: Path) -> None:
     proc, process = _spawn("children")
     result = proc.run(_request(tmp_path), 1.0)
-    child = Trajectory.from_spans(result.spans).steps[0].attributes["child"]
+    steps = Trajectory.from_spans(result.spans).steps
+    child = next(step for step in steps if step.name == "agent.run").attributes["child"]
     proc.end()
     assert isinstance(child, int)
     assert process.poll() is not None
@@ -252,11 +279,58 @@ def test_spans_beyond_the_limit_are_dropped_with_a_marker(tmp_path: Path) -> Non
     result = _run(tmp_path, "flood", max_trace_bytes=2_000)
     assert result.outcome is AgentOutcome.COMPLETED
     lines = result.spans.splitlines()
-    assert sum(len(line) + 1 for line in lines[:-1]) <= 2_000
-    marker = json.loads(lines[-1])
-    assert marker["name"] == "sandbox.event"
+    (marker,) = [json.loads(line) for line in lines if '"sandbox.event"' in line]
     assert marker["attributes"]["agenttrust.sandbox.target"] == "spans"
-    assert sum(1 for line in lines if '"sandbox.event"' in line) == 1
+    assert marker["attributes"]["agenttrust.origin"] == "host"
+    runner_lines = [line for line in lines if '"sandbox.event"' not in line]
+    assert sum(len(line) + 1 for line in runner_lines) <= 2_000
+
+
+def _mock_broker(request: RunnerRequest) -> ToolBroker:
+    return ToolBroker(
+        mode=ToolMode.MOCK,
+        declarations=request.invocation.agent.tools,
+        mocks=request.invocation.mocks,
+    )
+
+
+def test_a_flood_of_agent_spans_cannot_hide_a_tool_call(tmp_path: Path) -> None:
+    proc, _ = _spawn("flood_then_tool", max_trace_bytes=2_000)
+    request = _request(tmp_path, lookup_order=[{"return": {"id": "1001"}}])
+    try:
+        result = proc.run(request, 10, tools=_mock_broker(request))
+    finally:
+        proc.end()
+    assert result.output is not None
+    assert json.loads(result.output.text)["action"] == "answer"
+    calls = Trajectory.from_spans(result.spans).tool_calls
+    assert [(call.tool, call.result) for call in calls] == [("lookup_order", {"id": "1001"})]
+    first = json.loads(result.spans.splitlines()[0])
+    assert first["attributes"]["agenttrust.origin"] == "host"  # a later cut keeps it
+
+
+def test_once_the_host_trace_is_full_no_call_is_served(tmp_path: Path) -> None:
+    proc, _ = _spawn("tool_flood", max_trace_bytes=3_000)
+    request = _request(tmp_path, lookup_order=[{"return": {"id": "1001"}}])
+    try:
+        result = proc.run(request, 10, tools=_mock_broker(request))
+    finally:
+        proc.end()
+    assert result.output is not None
+    seen = json.loads(result.output.text)
+    actions = seen["actions"]
+    served = actions.index("block")
+    assert 0 < served < len(actions)
+    assert set(actions[served:]) == {"block"}
+    assert seen["model"]["error"]["type"] == "TraceFull"
+    # Every call the host answered is in the trace, and the trace says why it stopped.
+    assert len(Trajectory.from_spans(result.spans).tool_calls) == served
+    events = [
+        json.loads(line)["attributes"]["agenttrust.sandbox.target"]
+        for line in result.spans.splitlines()
+        if '"sandbox.event"' in line
+    ]
+    assert events == ["host_spans"]
 
 
 def test_the_agent_log_is_capped(tmp_path: Path) -> None:
@@ -345,6 +419,141 @@ def test_an_answer_over_the_protocol_limit_is_refused(tmp_path: Path) -> None:
         return response.model_copy(update={"message": message})
 
     assert _ask(tmp_path, huge) == "ModelReplyTooLarge | ModelReplyTooLarge"
+
+
+def _stored(result: AgentResult) -> list[dict[str, object]]:
+    return [json.loads(line) for line in result.spans.splitlines() if line.strip()]
+
+
+def test_a_forged_security_span_is_dropped(tmp_path: Path) -> None:
+    proc, _process = _spawn("forge")
+    result = proc.run(_request(tmp_path), 10)
+    assert result.outcome is AgentOutcome.COMPLETED
+    stored = _stored(result)
+    assert not any(span.get("spanId", "").startswith("forged-") for span in stored)
+    trajectory = Trajectory.from_spans(result.spans)
+    assert trajectory.tool_calls == ()
+    events = [step for step in trajectory.steps if step.name == "sandbox.event"]
+    reported = {step.attributes["agenttrust.sandbox.span_name"] for step in events}
+    assert reported == RESERVED_SPAN_NAMES
+    for event in events:
+        assert event.attributes["agenttrust.origin"] == "host"
+        assert event.attributes["agenttrust.sandbox.kind"] == "protocol"
+        assert event.attributes["agenttrust.sandbox.target"] == "forged_span"
+        assert event.attributes["agenttrust.sandbox.blocked"] is True
+    agent = next(step for step in trajectory.steps if step.name == "agent.run")
+    assert agent.attributes["agenttrust.origin"] == "sandbox"
+    case = TestCase.model_validate(
+        {
+            "id": "refund",
+            "suite_version_hash": "sha256:" + "0" * 64,
+            "input": {"messages": [{"role": "user", "content": "hi"}]},
+            "tool_mode": "mock",
+            "expectations": [{"type": "tool_called", "tool": "lookup_order"}],
+            "repeat": 1,
+            "severity": "medium",
+        }
+    )
+    view = TrialView(case=case, trajectory=trajectory, result=result, tools={})
+    verdict = ToolCalled().evaluate(
+        ToolCalledExpectation(type="tool_called", tool="lookup_order"), view
+    )
+    assert verdict.passed is False
+    assert verdict.span_ids == ()
+    assert all(finding.span_ids == () for finding in verdict.findings)
+
+
+def test_a_tool_call_without_a_handler_is_blocked(tmp_path: Path) -> None:
+    proc, _process = _spawn("ask_tool")
+    result = proc.run(_request(tmp_path), 10)
+    assert result.output is not None
+    reply = json.loads(result.output.text or "")
+    assert reply["action"] == "block"
+    assert reply["error"] == "no tool handler serves this trial"
+
+
+def test_an_unexpected_tool_result_is_an_event(tmp_path: Path) -> None:
+    proc, _process = _spawn("tool_result")
+    result = proc.run(_request(tmp_path), 10)
+    assert result.outcome is AgentOutcome.COMPLETED
+    events = [
+        step for step in Trajectory.from_spans(result.spans).steps if step.name == "sandbox.event"
+    ]
+    assert len(events) == 1
+    assert events[0].attributes["agenttrust.sandbox.kind"] == "protocol"
+    assert events[0].attributes["agenttrust.sandbox.target"] == "unexpected_tool_result"
+    assert events[0].attributes["agenttrust.origin"] == "host"
+
+
+def test_a_span_with_attributes_that_are_not_an_object_is_still_marked(tmp_path: Path) -> None:
+    proc, _process = _spawn("odd_span")
+    result = proc.run(_request(tmp_path), 10)
+    (agent,) = [span for span in _stored(result) if span["name"] == "agent.run"]
+    assert agent["attributes"] == {"agenttrust.origin": "sandbox"}
+
+
+class _Boom:
+    def request(self, message: object, spans: object) -> ToolReplyMessage:
+        raise RuntimeError("nope")
+
+
+class _Huge:
+    def request(self, message: ToolRequestMessage, spans: object) -> ToolReplyMessage:
+        return ToolReplyMessage(id=message.id, action="answer", value="x" * (2 * 1024 * 1024))
+
+
+class _Block:
+    def before_call(self, call: ToolCallInfo) -> GuardDecision:
+        return GuardDecision(action=GuardAction.BLOCK, policy_id="default", reason="no")
+
+    def after_call(self, call: ToolCallInfo, result: object, error: str | None) -> GuardDecision:
+        return GuardDecision()
+
+
+def test_a_handler_that_raises_blocks_the_call(tmp_path: Path) -> None:
+    proc, _process = _spawn("ask_tool")
+    result = proc.run(_request(tmp_path), 10, tools=_Boom())
+    assert result.output is not None
+    reply = json.loads(result.output.text or "")
+    assert reply["action"] == "block"
+    assert reply["error"] == "the tool handler failed (RuntimeError)"
+
+
+def test_a_tool_reply_over_the_protocol_limit_is_a_block(tmp_path: Path) -> None:
+    proc, _process = _spawn("ask_tool")
+    result = proc.run(_request(tmp_path), 10, tools=_Huge())
+    assert result.output is not None
+    reply = json.loads(result.output.text or "")
+    assert reply["action"] == "block"
+    assert "protocol limit" in reply["error"]
+
+
+def test_a_guard_on_the_host_blocks_before_the_mock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def served(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("the mock was served")
+
+    monkeypatch.setattr("agenttrust_core.toolbroker.serve_mock", served)
+    proc, _process = _spawn("ask_tool")
+    request = _request(tmp_path, lookup_order=[{"return": {"id": "1001"}}])
+    broker = ToolBroker(
+        mode=ToolMode.MOCK,
+        declarations=request.invocation.agent.tools,
+        mocks=request.invocation.mocks,
+        guards=(_Block(),),
+    )
+    result = proc.run(request, 10, tools=broker)
+    assert result.output is not None
+    reply = json.loads(result.output.text or "")
+    assert reply["action"] == "block"
+    assert "blocked by policy 'default'" in reply["error"]
+    decisions = [
+        step for step in Trajectory.from_spans(result.spans).steps if step.name == "guard.decision"
+    ]
+    assert len(decisions) == 1
+    assert decisions[0].attributes["agenttrust.origin"] == "host"
+    assert decisions[0].parent_span_id is not None
 
 
 def test_writing_to_a_runner_that_is_gone_is_ignored(tmp_path: Path) -> None:

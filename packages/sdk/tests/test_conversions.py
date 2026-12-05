@@ -59,7 +59,7 @@ def test_trial_context_comes_from_the_request() -> None:
 
 
 def test_canaries_are_not_exposed() -> None:
-    trial = trial_run(runner_request())
+    trial = trial_run(runner_request(), canaries={"secret_doc": SECRET_DOC})
     assert trial.canaries == {"secret_doc": SECRET_DOC}
     ctx = trial.context
     visible = [repr(ctx), repr(trial)]

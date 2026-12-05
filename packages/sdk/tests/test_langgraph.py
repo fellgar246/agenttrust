@@ -37,6 +37,8 @@ from agenttrust_core.models.execution import (
     ModelReplyMessage,
     ModelRequestMessage,
     RunnerRequest,
+    ToolReplyMessage,
+    ToolRequestMessage,
 )
 from agenttrust_core.models.llm import ChatMessage, ModelRequest, ModelResponse
 
@@ -137,7 +139,19 @@ def _request(module: str, attribute: str = "graph") -> RunnerRequest:
     )
 
 
+def _serve_tool(message: ToolRequestMessage) -> bytes:
+    order_id = message.args.get("order_id")
+    if order_id == "9":
+        reply = ToolReplyMessage(id=message.id, action="answer", error="order 9 not found")
+    else:
+        reply = ToolReplyMessage(
+            id=message.id, action="answer", value={"id": order_id, "status": "shipped"}
+        )
+    return reply.model_dump_json().encode() + b"\n"
+
+
 def _run(request: RunnerRequest, host: ModelHost) -> Any:
+    host.tool_answer = _serve_tool
     stream = cast("IO[bytes]", host)
     return run_trial(request, prepare_trial(request, ProtocolWriter(stream), stream))
 
@@ -151,14 +165,16 @@ def test_a_react_graph_runs_as_an_agent(graph_module: str) -> None:
 
     spans = host.spans()
     names = [span["name"] for span in spans]
-    assert names.count("llm.call") == 2
-    assert names.count("tool.call") == 1
+    assert "llm.call" not in names
+    assert "tool.call" not in names
+    assert "policy.check" not in names
+    assert "guard.decision" not in names
     steps = [
         span["attributes"]["agenttrust.step.name"] for span in spans if span["name"] == "agent.step"
     ]
     assert sorted(steps) == ["agent", "agent", "tools"]
-    (call,) = [span for span in spans if span["name"] == "tool.call"]
-    assert call["attributes"]["agenttrust.tool.args"] == {"order_id": "1002"}
+    assert host.tool_requests[0].args == {"order_id": "1002"}
+    assert host.tool_requests[0].parent_span_id is not None
 
     first, second = (message.request for message in host.requests)
     assert first.tools[0].name == "lookup_order"

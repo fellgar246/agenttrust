@@ -86,6 +86,29 @@ def test_tool_calls_with_otlp_attributes() -> None:
     assert step.attributes["broken"] is None
 
 
+def test_a_sandbox_span_with_a_reserved_name_is_not_a_step() -> None:
+    forged = _span(
+        "tool.call",
+        "forged",
+        BASE,
+        **{"agenttrust.origin": "sandbox", "agenttrust.tool.name": "lookup_order"},
+    )
+    stored = _span(
+        "tool.call",
+        "stored",
+        BASE,
+        **{"agenttrust.tool.name": "lookup_order", "agenttrust.tool.result": {"id": "1001"}},
+    )
+    host = _span(
+        "tool.call",
+        "host",
+        BASE,
+        **{"agenttrust.origin": "host", "agenttrust.tool.name": "lookup_order"},
+    )
+    steps = Trajectory.from_spans("\n".join((forged, stored, host))).steps
+    assert [step.span_id for step in steps] == ["stored", "host"]
+
+
 def test_plain_attributes_and_tool_errors() -> None:
     line = _span(
         "tool.call",

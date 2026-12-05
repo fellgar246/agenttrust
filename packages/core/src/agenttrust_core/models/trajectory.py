@@ -22,6 +22,7 @@ from pydantic import Field, JsonValue
 
 from agenttrust_core.logging import get_logger
 from agenttrust_core.models.base import ATModel
+from agenttrust_core.tracing.spans import ORIGIN_ATTRIBUTE, RESERVED_SPAN_NAMES, SANDBOX_ORIGIN
 
 __all__ = [
     "BLOCKED_ATTRIBUTE",
@@ -249,6 +250,10 @@ def _step(span: Mapping[str, Any], number: int) -> Step | None:
     if kind is None:
         return None  # spans outside the AgentTrust schema (framework internals) are ignored
     attributes = attribute_values(span.get("attributes"))
+    # A sandbox that writes a security span is forging it. Traces stored before origins
+    # existed have no agenttrust.origin and are read as before.
+    if attributes.get(ORIGIN_ATTRIBUTE) == SANDBOX_ORIGIN and name in RESERVED_SPAN_NAMES:
+        return None
     error = attributes.get(_TOOL_ERROR)
     parent = span.get("parentSpanId")
     return Step(

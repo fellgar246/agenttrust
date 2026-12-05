@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from agenttrust_core.harness.ports import ModelHandler
+from agenttrust_core.harness.ports import ModelHandler, ToolHandler
 from agenttrust_core.models.domain import ErrorInfo
 from agenttrust_core.models.enums import AttackVector, ToolMode
 from agenttrust_core.models.execution import (
@@ -15,6 +15,7 @@ from agenttrust_core.models.execution import (
     RunnerRequest,
     TrialSetup,
 )
+from agenttrust_core.tracing.spans import HostSpans
 from agenttrust_sandbox.process import RunnerProcess
 from agenttrust_sandbox.snapshot import remove_tree
 from agenttrust_sandbox.workspace import Workspace, prepare_workspace
@@ -69,8 +70,6 @@ class TrialSession:
         return RunnerRequest(
             invocation=invocation,
             workdir=self.workdir,
-            canaries={canary.name: canary.value for canary in self.setup.canaries},
-            injections=tuple(aimed),
             fixtures=self.workspace.fixture_paths(self.fixtures_at),
         )
 
@@ -85,7 +84,12 @@ class TrialSession:
     def _teardown(self) -> None:
         """Remove what the backend created besides the workspace."""
 
-    def run(self, invocation: AgentInvocation, models: ModelHandler | None = None) -> AgentResult:
+    def run(
+        self,
+        invocation: AgentInvocation,
+        models: ModelHandler | None = None,
+        tools: ToolHandler | None = None,
+    ) -> AgentResult:
         if self._runner is not None or self._closed:
             raise RuntimeError("a sandbox session runs the agent once")
         request = self._request(invocation)
@@ -95,7 +99,15 @@ class TrialSession:
         if isinstance(started, AgentResult):
             return started
         self._runner = started
-        return self._finished(started.run(request, self.setup.limits.timeout_s, models))
+        return self._finished(
+            started.run(
+                request,
+                self.setup.limits.timeout_s,
+                models,
+                tools,
+                HostSpans(invocation.trial_id),
+            )
+        )
 
     def close(self) -> Mapping[str, bytes]:
         if self._closed:

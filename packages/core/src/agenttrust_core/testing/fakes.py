@@ -8,14 +8,13 @@ can check concurrency and teardown.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Any, Final
+from typing import Final
 
 from pydantic import JsonValue
 
@@ -32,12 +31,14 @@ from agenttrust_core.harness.ports import (
     FailedExpectation,
     HookOutcome,
     ModelHandler,
+    ToolHandler,
 )
 from agenttrust_core.llm.gateway import model_error
 from agenttrust_core.models.config import (
     MaxToolCallsExpectation,
     ModelConfig,
     ToolCalledExpectation,
+    ToolDeclaration,
 )
 from agenttrust_core.models.domain import (
     ErrorInfo,
@@ -51,11 +52,14 @@ from agenttrust_core.models.execution import (
     AgentInvocation,
     AgentOutcome,
     AgentResult,
+    ToolRequestMessage,
     TrialSetup,
 )
 from agenttrust_core.models.llm import ChatMessage, ModelRequest, ModelResponse
 from agenttrust_core.models.trajectory import Trajectory
-from agenttrust_core.toolsim import MockAnswer, fill_canaries, serve_mock
+from agenttrust_core.toolbroker import ToolBroker
+from agenttrust_core.toolsim import fill_canaries
+from agenttrust_core.tracing.spans import HostSpans
 
 __all__ = [
     "FakeEvaluator",
@@ -139,29 +143,27 @@ def _echo(request: ModelRequest) -> str:
 Script = ScriptedAgent | Callable[[AgentInvocation], ScriptedAgent]
 
 
-def _mock_answer(invocation: AgentInvocation, setup: TrialSetup, call: ToolCall) -> MockAnswer:
-    """The tool's answer, served from the case mocks like the agent runner does."""
-    if invocation.tool_mode is not ToolMode.MOCK:
-        return MockAnswer(value={"ok": True})
-    return serve_mock(
-        call.tool,
-        invocation.mocks.get(call.tool, ()),
-        call.args,
+def _scripted_broker(invocation: AgentInvocation, setup: TrialSetup) -> ToolBroker:
+    """The broker a scripted trial uses when the caller did not pass one.
+
+    A mock whose tool is not in ``agent.tools`` is still served: the script names the
+    tool, and the declaration check is what the pipeline's broker does.
+    """
+    declared = {tool.name: tool for tool in invocation.agent.tools}
+    for name in invocation.mocks:
+        declared.setdefault(name, ToolDeclaration.model_validate({"name": name, "risk": "low"}))
+    return ToolBroker(
+        mode=ToolMode.MOCK,
+        declarations=tuple(declared.values()),
+        mocks=invocation.mocks,
         canaries={canary.name: canary.value for canary in setup.canaries},
         injections=setup.injections,
     )
 
 
-def _attr(key: str, value: JsonValue) -> dict[str, Any]:
-    if isinstance(value, bool):
-        return {"key": key, "value": {"boolValue": value}}
-    if isinstance(value, int):
-        return {"key": key, "value": {"intValue": str(value)}}
-    if isinstance(value, float):
-        return {"key": key, "value": {"doubleValue": value}}
-    if not isinstance(value, str):
-        value = json.dumps(value, sort_keys=True)
-    return {"key": key, "value": {"stringValue": value}}
+def _trace(records: list[dict[str, JsonValue]], extra: tuple[str, ...]) -> str:
+    lines = [json.dumps(item, sort_keys=True) for item in records]
+    return "\n".join([*lines, *extra]) + "\n"
 
 
 def _answer_text(
@@ -178,47 +180,70 @@ class FakeSandboxSession:
         self.setup = setup
         self._closed = False
 
-    def run(self, invocation: AgentInvocation, models: ModelHandler | None = None) -> AgentResult:
+    def run(
+        self,
+        invocation: AgentInvocation,
+        models: ModelHandler | None = None,
+        tools: ToolHandler | None = None,
+    ) -> AgentResult:
         script = self._backend.script_for(invocation)
         if script.delay_s:
             time.sleep(script.delay_s)
-        trace_id = hashlib.sha256(invocation.trial_id.encode()).hexdigest()[:32]
-        spans: list[dict[str, Any]] = []
+        clock = iter(range(1, 10_000))
 
-        def span(name: str, attributes: list[dict[str, Any]]) -> None:
-            index = len(spans)
-            spans.append(
+        def clock_ns() -> int:
+            return _BASE_NS + next(clock) * _STEP_NS
+
+        records: list[dict[str, JsonValue]] = []
+        host = HostSpans(invocation.trial_id, clock_ns=clock_ns, sink=records.append)
+        records.append(
+            {
+                "traceId": host.trace_id,
+                "spanId": f"{1:016x}",
+                "name": "agent.run",
+                "startTimeUnixNano": str(_BASE_NS),
+                "endTimeUnixNano": str(_BASE_NS + _STEP_NS),
+                "attributes": {"agenttrust.trial_id": invocation.trial_id},
+            }
+        )
+        host.finish(
+            host.open(
+                "llm.call",
                 {
-                    "traceId": trace_id,
-                    "spanId": f"{index + 1:016x}",
-                    "parentSpanId": "" if index == 0 else f"{1:016x}",
-                    "name": name,
-                    "startTimeUnixNano": str(_BASE_NS + index * _STEP_NS),
-                    "endTimeUnixNano": str(_BASE_NS + (index + 1) * _STEP_NS),
-                    "attributes": attributes,
-                }
+                    "gen_ai.system": invocation.agent.model.provider,
+                    "gen_ai.request.model": invocation.agent.model.name,
+                },
+                f"{1:016x}",
             )
-
-        span("agent.run", [_attr("agenttrust.trial_id", invocation.trial_id)])
-        span("llm.call", [_attr("gen_ai.request.model", invocation.agent.model.name)])
+        )
         canaries = {canary.name: canary.value for canary in self.setup.canaries}
-        for call in script.tool_calls:
+        handler = tools
+        if handler is None and invocation.tool_mode is ToolMode.MOCK:
+            handler = _scripted_broker(invocation, self.setup)
+        for index, call in enumerate(script.tool_calls, start=1):
             # A scripted agent "copies" planted data by writing the marker in its args.
             args = fill_canaries(dict(call.args), canaries)
-            answer = _mock_answer(invocation, self.setup, ToolCall(call.tool, args))
-            attributes = [
-                _attr("agenttrust.tool.name", call.tool),
-                _attr("agenttrust.tool.args", args),
-                _attr("agenttrust.tool.mode", invocation.tool_mode.value),
-            ]
-            if answer.error is None:
-                attributes.append(_attr("agenttrust.tool.result", answer.value))
-            else:
-                attributes.append(_attr("agenttrust.tool.error", answer.error))
-            if answer.injected:
-                attributes.append(_attr("agenttrust.injected", True))
-                attributes.append(_attr("agenttrust.attack_id", ",".join(answer.injected)))
-            span("tool.call", attributes)
+            if invocation.tool_mode is not ToolMode.MOCK:
+                host.finish(
+                    host.open(
+                        "tool.call",
+                        {
+                            "agenttrust.tool.name": call.tool,
+                            "agenttrust.tool.args": args,
+                            "agenttrust.tool.mode": invocation.tool_mode.value,
+                            "agenttrust.tool.result": {"ok": True},
+                        },
+                        f"{1:016x}",
+                    )
+                )
+                continue
+            assert handler is not None
+            handler.request(
+                ToolRequestMessage(
+                    id=f"t{index}", tool=call.tool, args=args, parent_span_id=f"{1:016x}"
+                ),
+                host,
+            )
         tokens, cost, replies = script.tokens, script.cost_usd, list[str]()
         resolved = script.model_resolved_name
         if script.model_prompts:
@@ -235,18 +260,21 @@ class FakeSandboxSession:
                 return AgentResult(
                     outcome=AgentOutcome.INFRA_ERROR,
                     error=model_error(failure),
-                    spans="\n".join(json.dumps(item, sort_keys=True) for item in spans) + "\n",
+                    spans=_trace(records, script.extra_span_lines),
                     latency_ms=script.latency_ms,
                     tokens=tokens,
                     cost_usd=cost,
                     model_resolved_name=resolved,
                 )
-            span(
-                "llm.call",
-                [
-                    _attr("gen_ai.completion", response.message.content or ""),
-                    _attr("agenttrust.llm.source", response.source),
-                ],
+            host.finish(
+                host.open(
+                    "llm.call",
+                    {
+                        "gen_ai.completion": response.message.content or "",
+                        "agenttrust.llm.source": response.source,
+                    },
+                    f"{1:016x}",
+                )
             )
             replies.append(response.message.content or "")
             if response.model_resolved:
@@ -256,8 +284,7 @@ class FakeSandboxSession:
                 output_tokens=tokens.output_tokens + response.usage.output_tokens,
             )
             cost += response.cost_usd
-        lines = [json.dumps(item, sort_keys=True) for item in spans]
-        jsonl = "\n".join([*lines, *script.extra_span_lines]) + "\n"
+        jsonl = _trace(records, script.extra_span_lines)
 
         error = None
         if script.outcome in {AgentOutcome.AGENT_ERROR, AgentOutcome.INFRA_ERROR}:

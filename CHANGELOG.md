@@ -7,6 +7,14 @@ before 1.0, a minor version may change a contract, and its notes say so.
 
 - CI installs gVisor and runs the container tests on runc and `runsc`. The quickstart
   gate runs with the `strict` profile; a local run stays on `standard`.
+- Runner protocol v3. The host serves tool calls (declaration, guards, mocks, canaries
+  and injections) and is the only writer of `tool.call`, `policy.check`,
+  `guard.decision`, `llm.call` and `sandbox.event`. A reserved span from the sandbox is
+  dropped and replaced by a protocol event. A v2 request is refused.
+- The host's spans and the agent's spans have separate size budgets, so an agent that
+  floods its trace cannot push out the record of its tool calls. Once the host's spans
+  are full, the host serves no more tool or model calls. A blocked tool call still tells
+  the agent which policy blocked it.
 
 ## 0.2.0 (2026-12-04)
 

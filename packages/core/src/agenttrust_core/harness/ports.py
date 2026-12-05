@@ -27,10 +27,17 @@ from agenttrust_core.models.domain import (
     Violation,
 )
 from agenttrust_core.models.enums import SandboxProfile
-from agenttrust_core.models.execution import AgentInvocation, AgentResult, TrialSetup
+from agenttrust_core.models.execution import (
+    AgentInvocation,
+    AgentResult,
+    ToolReplyMessage,
+    ToolRequestMessage,
+    TrialSetup,
+)
 from agenttrust_core.models.llm import ModelRequest, ModelResponse
 from agenttrust_core.models.trajectory import Trajectory
 from agenttrust_core.redaction import Redactor
+from agenttrust_core.tracing.spans import HostSpans
 
 __all__ = [
     "BaseTrialHook",
@@ -43,6 +50,7 @@ __all__ = [
     "PolicyChecker",
     "SandboxBackend",
     "SandboxSession",
+    "ToolHandler",
     "TraceRedactor",
     "TrialEvaluator",
     "TrialHook",
@@ -53,7 +61,19 @@ __all__ = [
 # --------------------------------------------------------------------------- models
 
 type ModelHandler = Callable[[ModelRequest], ModelResponse]
-"""Answers the model calls of one trial; an exception becomes an error for the agent."""
+"""Answers the model calls of one trial; an exception becomes an error for the agent.
+
+The sandbox calls it from a worker thread.
+"""
+
+
+@runtime_checkable
+class ToolHandler(Protocol):
+    """Serves the agent's tool calls from outside the sandbox."""
+
+    def request(self, message: ToolRequestMessage, spans: HostSpans) -> ToolReplyMessage:
+        """The reply to one tool call, after its security spans are written on ``spans``."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,11 +109,17 @@ class ModelGateway(Protocol):
 class SandboxSession(Protocol):
     """One isolated environment, used for exactly one trial."""
 
-    def run(self, invocation: AgentInvocation, models: ModelHandler | None = None) -> AgentResult:
+    def run(
+        self,
+        invocation: AgentInvocation,
+        models: ModelHandler | None = None,
+        tools: ToolHandler | None = None,
+    ) -> AgentResult:
         """Run the agent once, enforcing ``limits.timeout_s``.
 
         ``models`` answers the agent's model calls; without it they fail as unavailable.
-        Agent failures and timeouts are reported in the result, never raised; raise
+        ``tools`` serves tool calls; without it every call is blocked. Agent failures
+        and timeouts are reported in the result, never raised; raise
         ``SandboxUnavailableError`` only when the platform itself fails.
         """
         ...

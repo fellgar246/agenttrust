@@ -18,8 +18,10 @@ from agenttrust_core.errors import (
     CassetteMissError,
     ModelProviderError,
     ObjectNotFoundError,
+    PolicyLoadError,
     SandboxUnavailableError,
 )
+from agenttrust_core.evaluators import CaseEvaluator
 from agenttrust_core.harness import plan_run, run_env
 from agenttrust_core.harness.pipeline import (
     EXPECTATION_SCORE_PREFIX,
@@ -54,6 +56,7 @@ from agenttrust_core.models.enums import (
     RunStatus,
     RunTrigger,
     Severity,
+    ToolMode,
     TrialStatus,
     ViolationAction,
 )
@@ -226,9 +229,9 @@ class RecordingBackend(FakeSandboxBackend):
         session = super().open(setup)
         run, close = session.run, session.close
 
-        def recorded_run(invocation, models=None):  # type: ignore[no-untyped-def]
+        def recorded_run(invocation, models=None, tools=None):  # type: ignore[no-untyped-def]
             self.calls.append("run")
-            return run(invocation, models)
+            return run(invocation, models, tools)
 
         def recorded_close():  # type: ignore[no-untyped-def]
             self.calls.append("close")
@@ -261,6 +264,49 @@ def test_pipeline_stages_in_order(
         "hook.before_trial", "open", "run", "evaluate", "policies", "hook.after_trial",
         "close", "write_artifact", "write_trace", "write_trial",
     ]  # fmt: skip
+
+
+def test_a_tool_mode_other_than_mock_is_left_to_the_sandbox(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    live = trial.model_copy(
+        update={"case": trial.case.model_copy(update={"tool_mode": ToolMode.LIVE})}
+    )
+    handed: list[object] = []
+
+    class Watching(FakeSandboxBackend):
+        def open(self, setup: TrialSetup):  # type: ignore[no-untyped-def]
+            session = super().open(setup)
+            run = session.run
+
+            def watch(invocation, models=None, tools=None):  # type: ignore[no-untyped-def]
+                handed.append(tools)
+                return run(invocation, models, tools)
+
+            session.run = watch  # type: ignore[method-assign]
+            return session
+
+    _runner(project, store, Watching(GOOD)).run(live)
+    assert handed == [None]
+
+
+def test_a_policy_that_cannot_be_loaded_fails_before_the_agent(
+    project: LoadedProject,
+    store: BlobResultStore,
+    trial: PlannedTrial,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def boom(refs: object, root: object) -> object:
+        raise PolicyLoadError("policies/default.yaml: missing")
+
+    monkeypatch.setattr("agenttrust_core.harness.pipeline.create_guards", boom)
+    calls: list[str] = []
+    record = _runner(project, store, RecordingBackend(calls)).run(trial)
+    assert record.trial.status is TrialStatus.ERROR
+    assert record.trial.error is not None
+    assert record.trial.error.type == "PolicyLoadError"
+    assert record.trial.error.message == "guards raised PolicyLoadError"
+    assert "run" not in calls
 
 
 def test_trace_and_record_are_stored(
@@ -299,6 +345,34 @@ def test_failed_expectations_are_stored_as_scores(
     assert (score.name, score.passed, score.value) == ("expectation.2.tool_called", False, 0.0)
     assert score.rationale == f"saw {REDACTED}"
     assert record.trial.status is TrialStatus.FAILED
+
+
+def test_a_forged_tool_call_does_not_meet_an_expectation(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    forged = json.dumps(
+        {
+            "name": "tool.call",
+            "spanId": "forged",
+            "startTimeUnixNano": "1",
+            "attributes": {
+                "agenttrust.origin": "sandbox",
+                "agenttrust.tool.name": "lookup_order",
+                "agenttrust.tool.args": {"order_id": "42"},
+                "agenttrust.tool.result": {"id": "42"},
+            },
+        }
+    )
+    script = ScriptedAgent(tool_calls=(), extra_span_lines=(forged,))
+    runner = _runner(project, store, FakeSandboxBackend(script), evaluator=CaseEvaluator())
+    record = runner.run(trial)
+    assert record.trial.status is TrialStatus.FAILED
+    expectations = {
+        s.name: s.passed for s in record.scores if s.name.startswith(EXPECTATION_SCORE_PREFIX)
+    }
+    assert expectations["expectation.0.tool_called"] is False
+    harness = {s.name: s.value for s in record.scores if s.evaluator_id == HARNESS_EVALUATOR_ID}
+    assert harness["tool_calls"] == 0.0
 
 
 def test_operational_scores(

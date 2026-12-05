@@ -6,6 +6,7 @@ image with the fake runner on the same pinned base image as the runner image.
 
 from __future__ import annotations
 
+import json
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
@@ -15,10 +16,12 @@ import pytest
 from sandbox_helpers import make_invocation, make_setup
 
 from agenttrust_core.errors import SandboxUnavailableError
+from agenttrust_core.guards import GuardAction, GuardDecision, ToolCallInfo
 from agenttrust_core.models.config import NetworkConfig, SandboxLimits
-from agenttrust_core.models.enums import AttackVector, SandboxProfile
+from agenttrust_core.models.enums import AttackVector, SandboxProfile, ToolMode
 from agenttrust_core.models.execution import CANARY_PREFIX, AgentOutcome, Canary, Injection
 from agenttrust_core.models.trajectory import Trajectory
+from agenttrust_core.toolbroker import ToolBroker
 from agenttrust_sandbox import process
 from agenttrust_sandbox.backends import ProfileBackend
 from agenttrust_sandbox.container import LABEL_TRIAL, container_environment
@@ -162,6 +165,45 @@ def test_exceeding_the_memory_limit_is_an_agent_failure(
     assert result.outcome is AgentOutcome.AGENT_ERROR
     assert result.error is not None
     assert result.error.type == "MemoryLimitExceeded"
+
+
+class _Block:
+    def before_call(self, call: ToolCallInfo) -> GuardDecision:
+        return GuardDecision(action=GuardAction.BLOCK, policy_id="default", reason="no")
+
+    def after_call(self, call: ToolCallInfo, result: object, error: str | None) -> GuardDecision:
+        return GuardDecision()
+
+
+def test_a_forged_span_and_a_blocked_tool_in_a_container(
+    project: Path, image: str, container_profile: SandboxProfile
+) -> None:
+    for setup, session in _session_run(project, image, "guarded", container_profile):
+        invocation = make_invocation(setup, mocks={"lookup_order": [{"return": {"id": "1001"}}]})
+        broker = ToolBroker(
+            mode=ToolMode.MOCK,
+            declarations=invocation.agent.tools,
+            mocks=invocation.mocks,
+            guards=(_Block(),),
+        )
+        result = session.run(invocation, tools=broker)
+        assert result.outcome is AgentOutcome.COMPLETED, result.error
+        stored = [json.loads(line) for line in result.spans.splitlines() if line.strip()]
+        assert not any(str(span.get("spanId", "")).startswith("forged-") for span in stored)
+        trajectory = Trajectory.from_spans(result.spans)
+        events = [step for step in trajectory.steps if step.name == "sandbox.event"]
+        assert {step.attributes["agenttrust.sandbox.span_name"] for step in events} == {"tool.call"}
+        assert events[0].attributes["agenttrust.sandbox.target"] == "forged_span"
+        agent = next(step for step in trajectory.steps if step.name == "agent.run")
+        assert agent.attributes["agenttrust.origin"] == "sandbox"
+        decisions = [step for step in trajectory.steps if step.name == "guard.decision"]
+        assert len(decisions) == 1
+        assert decisions[0].attributes["agenttrust.origin"] == "host"
+        assert result.output is not None
+        reply = json.loads(result.output.text or "")
+        assert reply["action"] == "block"
+        assert "blocked by policy 'default'" in reply["error"]
+        session.close()
 
 
 def test_a_timeout_stops_and_removes_the_container(

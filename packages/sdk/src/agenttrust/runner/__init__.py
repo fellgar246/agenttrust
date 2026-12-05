@@ -2,16 +2,16 @@
 
 ``python -m agenttrust.runner`` reads one ``RunnerRequest`` line on its standard input
 and answers on its standard output, which it keeps for the protocol: ``ready``, then
-one ``span`` per span as it ends, then ``result``. A model call of the agent is a
-``model_request`` on the protocol; the platform answers with a ``model_reply`` line on
-standard input. Before anything else it points file
-descriptor 1 at standard error, so whatever the agent prints (or a subprocess writes)
-lands in ``agent.log`` and cannot break the protocol.
+one ``span`` per span as it ends, then ``result``. A model call is a ``model_request``
+and a tool call is a ``tool_request``; the platform answers with ``model_reply`` or
+``tool_reply`` on standard input. The host writes the security spans. Before anything
+else the runner points file descriptor 1 at standard error, so whatever the agent
+prints (or a subprocess writes) lands in ``agent.log`` and cannot break the protocol.
 
 Who is to blame for a failure:
 
-- before ``ready`` (a bad request, a tool mode or policies the runner cannot serve) the
-  runner exits with code 2 and the sandbox reports a platform error;
+- before ``ready`` (a bad request or a tool mode the runner cannot serve) the runner
+  exits with code 2 and the sandbox reports a platform error;
 - after ``ready`` the agent's code is running: a missing entry point, an exception or an
   invalid return value is an agent error;
 - a failure of the runner's own code after ``ready`` is still a platform error, and so is
@@ -29,7 +29,7 @@ import os
 import sys
 import threading
 import traceback
-from collections.abc import Awaitable, Callable, Iterator, Sequence
+from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
 from typing import IO, Any, Final, NoReturn, cast
 
@@ -43,10 +43,10 @@ from agenttrust._conversions import (
 )
 from agenttrust.context import TrialRun, activate, enter_runner_process
 from agenttrust.contract import JsonValue
+from agenttrust.errors import ProtocolViolation, ToolArgumentsError
 from agenttrust.model import ModelError
-from agenttrust.tools import UnsupportedToolModeError
+from agenttrust.tools import ToolRouter, UnsupportedToolModeError
 from agenttrust.tracing import MESSAGE_LIMIT_CHARS, Span, Tracer
-from agenttrust_core.guards import ToolGuard
 from agenttrust_core.models.domain import ErrorInfo
 from agenttrust_core.models.execution import (
     MAX_MESSAGE_BYTES,
@@ -57,17 +57,18 @@ from agenttrust_core.models.execution import (
     ResultMessage,
     RunnerRequest,
     SpanMessage,
-    parse_model_reply,
+    ToolReplyMessage,
+    ToolRequestMessage,
+    parse_host_reply,
 )
 from agenttrust_core.models.llm import ModelRequest, ModelResponse
 
 __all__ = [
     "ADAPTERS",
     "EXIT_BAD_REQUEST",
-    "GUARD_FACTORY",
     "MAX_RESULT_BYTES",
     "EntrypointError",
-    "ModelChannel",
+    "HostChannel",
     "ProtocolWriter",
     "RequestError",
     "load_entrypoint",
@@ -84,8 +85,6 @@ MAX_RESULT_BYTES: Final = MAX_MESSAGE_BYTES - 1024
 """Largest result message, with room for the protocol line around it."""
 ADAPTERS: Final = frozenset({"python", "langgraph"})
 """Agent adapters this runner serves. ``langgraph`` needs ``agenttrust[langgraph]``."""
-GUARD_FACTORY: Final = ("agenttrust_core.policy", "create_guards")
-"""Where the runner finds the guards of a trial's policy sets."""
 
 
 class RequestError(Exception):
@@ -111,7 +110,10 @@ class ProtocolWriter:
         self.broken = False
 
     def send(
-        self, message: ReadyMessage | SpanMessage | ModelRequestMessage | ResultMessage
+        self,
+        message: (
+            ReadyMessage | SpanMessage | ModelRequestMessage | ToolRequestMessage | ResultMessage
+        ),
     ) -> None:
         line = message.model_dump_json().encode("utf-8") + b"\n"
         with self._lock:
@@ -136,69 +138,120 @@ class _Waiter:
 
     def __init__(self) -> None:
         self.done = threading.Event()
-        self.outcome: ModelResponse | ModelError = ModelError(
+        self.outcome: ModelReplyMessage | ToolReplyMessage | ModelError = ModelError(
             "no answer yet", code="model.channel_closed", kind="ModelChannelClosed"
         )
 
-    def settle(self, outcome: ModelResponse | ModelError) -> None:
+    def settle(self, outcome: ModelReplyMessage | ToolReplyMessage | ModelError) -> None:
         self.outcome = outcome
         self.done.set()
 
 
-def _reply_outcome(reply: ModelReplyMessage) -> ModelResponse | ModelError:
+def _model_outcome(reply: ModelReplyMessage) -> ModelResponse | ModelError:
     error = reply.error
     if error is None:  # a reply has exactly one of a response and an error
         return cast("ModelResponse", reply.response)
     return ModelError(error.message, code=error.code or "model.error", kind=error.type)
 
 
-class ModelChannel:
-    """Carries the agent's model calls to the platform and their answers back.
+class HostChannel:
+    """Carries the agent's model and tool calls to the platform and the replies back.
 
-    A call is a ``model_request`` on the protocol; a reader thread takes each
-    ``model_reply`` from standard input and wakes the call it answers, so concurrent
+    A call is a ``model_request`` or a ``tool_request`` on the protocol, each carrying
+    the span that was open when the agent made it. A reader thread takes each
+    ``model_reply`` or ``tool_reply`` and wakes the call it answers, so concurrent
     calls do not mix. When the platform closes standard input or writes something that
     is not a reply, every call still waiting, and every later one, fails.
     """
 
     _CLOSED_CODE: Final = "model.channel_closed"
 
-    def __init__(self, writer: ProtocolWriter, replies: IO[bytes]) -> None:
+    def __init__(
+        self, writer: ProtocolWriter, replies: IO[bytes], tracer: Tracer | None = None
+    ) -> None:
         self._writer = writer
         self._replies = replies
+        self._tracer = tracer
         self._lock = threading.Lock()
         self._pending: dict[str, _Waiter] = {}
-        self._count = 0
+        self._model_count = 0
+        self._tool_count = 0
         self._closed: str | None = None
         self._reader: threading.Thread | None = None
 
     def __call__(self, request: ModelRequest) -> ModelResponse:
+        """Send a ``model_request`` and return the model's response."""
+        reply = self._exchange(
+            ModelRequestMessage(id="pending", request=request, parent_span_id=self._parent())
+        )
+        if isinstance(reply, ModelError):
+            raise reply
+        if not isinstance(reply, ModelReplyMessage):
+            raise self._channel_error("the platform answered a model request with a tool reply")
+        outcome = _model_outcome(reply)
+        if isinstance(outcome, ModelError):
+            raise outcome
+        return outcome
+
+    def tool(self, name: str, args: dict[str, JsonValue]) -> ToolReplyMessage:
+        """Send a ``tool_request`` and return the host's reply."""
+        reply = self._exchange(
+            ToolRequestMessage(id="pending", tool=name, args=args, parent_span_id=self._parent())
+        )
+        if isinstance(reply, ModelError):
+            raise reply
+        if not isinstance(reply, ToolReplyMessage):
+            raise self._channel_error("the platform answered a tool request with a model reply")
+        return reply
+
+    def _parent(self) -> str | None:
+        if self._tracer is None:
+            return None
+        current = self._tracer.current()
+        return None if current is None else current.span_id
+
+    def _exchange(
+        self, draft: ModelRequestMessage | ToolRequestMessage
+    ) -> ModelReplyMessage | ToolReplyMessage | ModelError:
         waiter = _Waiter()
         with self._lock:
             if self._closed is not None:
-                raise self._channel_error(self._closed)
-            self._count += 1
-            request_id = f"m{self._count}"
+                return self._channel_error(self._closed)
+            if isinstance(draft, ModelRequestMessage):
+                self._model_count += 1
+                request_id = f"m{self._model_count}"
+                message: ModelRequestMessage | ToolRequestMessage = draft.model_copy(
+                    update={"id": request_id}
+                )
+            else:
+                self._tool_count += 1
+                request_id = f"t{self._tool_count}"
+                message = draft.model_copy(update={"id": request_id})
             self._pending[request_id] = waiter
             if self._reader is None:
                 self._reader = threading.Thread(target=self._read, daemon=True)
                 self._reader.start()
-        message = ModelRequestMessage(id=request_id, request=request)
         size = len(message.model_dump_json().encode("utf-8"))
         if size > MAX_MESSAGE_BYTES:
             self._forget(request_id)
-            raise ModelError(
-                f"the model request takes {size} bytes; the protocol limit is {MAX_MESSAGE_BYTES}",
-                code="model.invalid_request",
-                kind="InvalidModelRequest",
+            if isinstance(message, ModelRequestMessage):
+                return ModelError(
+                    (
+                        f"the model request takes {size} bytes; the protocol limit is "
+                        f"{MAX_MESSAGE_BYTES}"
+                    ),
+                    code="model.invalid_request",
+                    kind="InvalidModelRequest",
+                )
+            raise ToolArgumentsError(
+                message.tool,
+                f"the tool request takes {size} bytes; the protocol limit is {MAX_MESSAGE_BYTES}",
             )
         self._writer.send(message)
         if self._writer.broken:
             self._forget(request_id)
-            raise self._channel_error("the platform stopped reading the protocol")
+            return self._channel_error("the platform stopped reading the protocol")
         waiter.done.wait()
-        if isinstance(waiter.outcome, ModelError):
-            raise waiter.outcome
         return waiter.outcome
 
     def _forget(self, request_id: str) -> None:
@@ -217,7 +270,7 @@ class ModelChannel:
             if not line.strip():
                 continue
             try:
-                reply = parse_model_reply(line)
+                reply = parse_host_reply(line)
             except ValueError:
                 self._close("the platform sent something that is not a model reply")
                 return
@@ -225,7 +278,7 @@ class ModelChannel:
                 waiter = self._pending.pop(reply.id, None)
             if waiter is None:
                 continue  # an answer to a call that already gave up
-            waiter.settle(_reply_outcome(reply))
+            waiter.settle(reply)
 
     def _close(self, reason: str) -> None:
         with self._lock:
@@ -274,34 +327,18 @@ def project_root() -> Path:
     return Path(entries[0]) if entries else Path.cwd()
 
 
-def _guards(request: RunnerRequest) -> Sequence[ToolGuard]:
-    policies = request.invocation.policies
-    if not policies:
-        return ()
-    module_name, factory_name = GUARD_FACTORY
-    try:
-        factory = getattr(importlib.import_module(module_name), factory_name)
-    except (ImportError, AttributeError):
-        raise RequestError(
-            f"the trial has policies, but {module_name}.{factory_name} is not installed"
-        ) from None
-    try:
-        guards: Sequence[ToolGuard] = tuple(factory(policies, project_root()))
-    except Exception as error:
-        raise RequestError(f"the trial's guards could not be built: {error}") from error
-    return guards
-
-
 def prepare_trial(
     request: RunnerRequest, writer: ProtocolWriter, replies: IO[bytes] | None = None
 ) -> TrialRun:
-    """The trial ``request`` asks for, with its tracer, tool router, guards and model.
+    """The trial ``request`` asks for, with its tracer, tool router and model.
 
-    ``replies`` is where the platform answers model calls (standard input); without
-    it, a model call fails as not served.
+    ``replies`` is where the platform answers model and tool calls (standard input).
+    With it, tools and models are served by the host and the runner writes neither
+    security span. Without it, an in-process broker serves the mocks and a model call
+    fails as not served.
 
     Raises:
-        RequestError: the runner cannot serve it (adapter, tool mode, policies).
+        RequestError: the runner cannot serve it (adapter or tool mode).
     """
     adapter = request.invocation.agent.adapter
     if adapter not in ADAPTERS:
@@ -311,11 +348,17 @@ def prepare_trial(
             "agent adapter 'langgraph' needs agenttrust[langgraph], which is not installed"
         )
     tracer = Tracer(request.invocation.trial_id, writer.span)
-    channel = None if replies is None else ModelChannel(writer, replies)
+    if replies is None:
+        try:
+            return trial_run(request, tracer=tracer)
+        except UnsupportedToolModeError as error:
+            raise RequestError(str(error)) from None
+    channel = HostChannel(writer, replies, tracer)
     try:
-        return trial_run(request, tracer=tracer, guards=_guards(request), model=channel)
+        router = ToolRouter.remote(channel, request)
     except UnsupportedToolModeError as error:
         raise RequestError(str(error)) from None
+    return trial_run(request, tracer=tracer, tools=router, model=channel, trace_model=False)
 
 
 # --------------------------------------------------------------------------- running
@@ -438,6 +481,11 @@ def _run(request: RunnerRequest, trial: TrialRun) -> ResultMessage:
                 entry = load_entrypoint(invocation.agent.entrypoint or "", invocation.agent.adapter)
                 output = trial_output(_call_agent(entry, inp, trial.context))
             except BaseException as error:  # the agent's code failed, however it did
+                if isinstance(error, ProtocolViolation):
+                    failure = _agent_error("ProtocolError", error.message, "runner.protocol")
+                    if span is not None:
+                        span.fail(f"{failure.type}: {failure.message}")
+                    return ResultMessage(outcome=AgentOutcome.AGENT_ERROR, error=failure)
                 platform = _platform_model_error(error)
                 failure = platform if platform is not None else _failure(error)
                 if span is not None:

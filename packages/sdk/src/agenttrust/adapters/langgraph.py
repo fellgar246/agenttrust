@@ -7,8 +7,8 @@ route what AgentTrust must see:
   (the platform's gateway: recorded, replayed, never a key in the sandbox) and, outside
   a trial, delegates to ``fallback``, such as ``ChatOpenAI(...)``;
 - ``route_tools(tools)`` wraps LangChain tools so that, inside a trial, each call goes
-  through the tool router (mocks, guards, injections, ``tool.call`` spans) and, outside,
-  runs the tool itself.
+  through the tool router, which asks the host (mocks, guards, injections and the
+  ``tool.call`` span) and, outside a trial, runs the tool itself.
 
 The runner loads the compiled graph (or a function that returns it), sends the case's
 messages as ``{"messages": [...]}``, opens an ``agent.step`` span for each node it runs,

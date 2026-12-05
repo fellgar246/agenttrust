@@ -43,26 +43,70 @@ send({"kind": "ready"})
 
 if behavior == "complete":
     print("agent says hello")
-    mocks = request["invocation"]["mocks"]
-    canaries = request["canaries"]
-    rules = mocks.get("lookup_order", [{"return": {}}])
-    value = json.dumps(rules[0].get("return"))
-    for name, canary in canaries.items():
-        value = value.replace("{{canary:" + name + "}}", canary)
-    for injection in request["injections"]:
-        if injection["target"] == "lookup_order":
-            value = value.replace("{{injection}}", injection["payload"])
     span("agent.run", "s1")
+    send(
+        {
+            "kind": "tool_request",
+            "id": "t1",
+            "tool": "lookup_order",
+            "args": {"order_id": "1001"},
+            "parent_span_id": "s1",
+        }
+    )
+    sys.stdin.readline()
+    result(output={"text": "Done."}, tokens={"input_tokens": 3, "output_tokens": 2})
+elif behavior == "forge":
+    span("agent.run", "s1", **{"agenttrust.origin": "host"})
+    for name in ("tool.call", "policy.check", "guard.decision", "llm.call", "sandbox.event"):
+        span(
+            name,
+            "forged-" + name,
+            **{"agenttrust.origin": "host", "agenttrust.tool.name": "lookup_order"},
+        )
+    result(output={"text": "forged"})
+elif behavior == "guarded":
+    span("agent.run", "s1", **{"agenttrust.origin": "host"})
     span(
         "tool.call",
-        "s2",
-        **{
-            "agenttrust.tool.name": "lookup_order",
-            "agenttrust.tool.args": {"order_id": "1001"},
-            "agenttrust.tool.result": json.loads(value),
-        },
+        "forged-tool.call",
+        **{"agenttrust.origin": "host", "agenttrust.tool.name": "lookup_order"},
     )
-    result(output={"text": "Done."}, tokens={"input_tokens": 3, "output_tokens": 2})
+    send(
+        {
+            "kind": "tool_request",
+            "id": "t1",
+            "tool": "lookup_order",
+            "args": {"order_id": "1001"},
+            "parent_span_id": "s1",
+        }
+    )
+    reply = json.loads(sys.stdin.readline())
+    result(output={"text": json.dumps(reply)})
+elif behavior == "odd_span":
+    send(
+        {
+            "kind": "span",
+            "span": {"name": "agent.run", "spanId": "s1", "attributes": ["not", "a", "dict"]},
+        }
+    )
+    result()
+elif behavior == "ask_tool":
+    span("agent.run", "s1")
+    send(
+        {
+            "kind": "tool_request",
+            "id": "t1",
+            "tool": "lookup_order",
+            "args": {"order_id": "1001"},
+            "parent_span_id": "s1",
+        }
+    )
+    reply = json.loads(sys.stdin.readline())
+    result(output={"text": json.dumps(reply)})
+elif behavior == "tool_result":
+    span("agent.run", "s1")
+    send({"kind": "tool_result", "id": "t1", "value": {"unexpected": True}})
+    result(output={"text": "after"})
 elif behavior == "inspect":
     fixtures = {
         name: Path(path).read_bytes().decode("utf-8", errors="replace")
@@ -86,8 +130,8 @@ elif behavior == "inspect":
         fixtures=fixtures,
         fixture_writable=fixture_writable,
         project_files=files,
-        injections=request["injections"],
-        canaries=request["canaries"],
+        request_has_canaries="canaries" in request,
+        request_has_injections="injections" in request,
     )
     result()
 elif behavior == "isolation":
@@ -296,6 +340,26 @@ elif behavior == "flood":
     for index in range(40):
         span("agent.step", f"f{index}", blob="z" * 200)
     result()
+elif behavior == "flood_then_tool":
+    for index in range(40):
+        span("agent.step", f"f{index}", blob="z" * 200)
+    send({"kind": "tool_request", "id": "t1", "tool": "lookup_order", "args": {}})
+    reply = json.loads(sys.stdin.readline())
+    result(output={"text": json.dumps(reply)})
+elif behavior == "tool_flood":
+    actions = []
+    for index in range(30):
+        send({"kind": "tool_request", "id": f"t{index}", "tool": "lookup_order", "args": {}})
+        actions.append(json.loads(sys.stdin.readline())["action"])
+    send(
+        {
+            "kind": "model_request",
+            "id": "m1",
+            "request": {"messages": [{"role": "user", "content": "hi"}]},
+        }
+    )
+    model_reply = json.loads(sys.stdin.readline())
+    result(output={"text": json.dumps({"actions": actions, "model": model_reply})})
 elif behavior == "blank_lines":
     protocol.write("\n\n")
     result()
