@@ -17,7 +17,7 @@ from sdk_helpers import ModelHost, tool_request, write_agent
 
 from agenttrust import AgentContext, Message, ModelError, ModelReply, ToolCall
 from agenttrust.errors import ToolArgumentsError
-from agenttrust.model import INVALID_REQUEST, ModelClient
+from agenttrust.model import AGENT_CAUSED, INVALID_REQUEST, ModelClient
 from agenttrust.runner import HostChannel, ProtocolWriter, prepare_trial, run_trial
 from agenttrust.tools import ToolSpec
 from agenttrust.tracing import Tracer
@@ -429,6 +429,34 @@ def test_an_error_reply_without_a_code_is_still_the_platforms(
     assert result.outcome is AgentOutcome.INFRA_ERROR
     assert result.error is not None
     assert (result.error.type, result.error.code) == ("ProviderError", "model.error")
+
+
+@pytest.mark.parametrize("code", sorted(AGENT_CAUSED))
+def test_an_agent_caused_model_error_is_not_the_platforms(code: str) -> None:
+    assert ModelError("stopped", code=code).platform is False
+
+
+def test_a_provider_failure_is_the_platforms() -> None:
+    assert ModelError("down", code="llm.unavailable").platform is True
+    assert INVALID_REQUEST in AGENT_CAUSED
+
+
+def test_an_uncaught_budget_error_is_an_agent_error(agent_code: Callable[[str], str]) -> None:
+    entrypoint = agent_code(
+        """
+        from agenttrust import Message
+
+        def run(inp, ctx):
+            ctx.model.complete([Message("user", "hi")])
+        """
+    )
+    result = _run(
+        _request(entrypoint),
+        _Host(_error_reply("llm.budget_exceeded", "ModelBudgetExceeded")),
+    )
+    assert result.outcome is AgentOutcome.AGENT_ERROR
+    assert result.error is not None
+    assert result.error.type == "ModelError"
 
 
 def test_an_invalid_request_is_an_agent_error(agent_code: Callable[[str], str]) -> None:

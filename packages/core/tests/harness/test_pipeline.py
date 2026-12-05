@@ -17,11 +17,13 @@ from agenttrust_core.config.project import LoadedFile, LoadedProject
 from agenttrust_core.errors import (
     CassetteMissError,
     ModelProviderError,
+    ModelUnavailableError,
     ObjectNotFoundError,
     PolicyLoadError,
     SandboxUnavailableError,
 )
 from agenttrust_core.evaluators import CaseEvaluator
+from agenttrust_core.harness import pipeline as pipeline_module
 from agenttrust_core.harness import plan_run, run_env
 from agenttrust_core.harness.pipeline import (
     EXPECTATION_SCORE_PREFIX,
@@ -40,6 +42,7 @@ from agenttrust_core.harness.ports import (
     TrialRef,
 )
 from agenttrust_core.llm import Gateway, read_cassette
+from agenttrust_core.llm.budget import TrialModels
 from agenttrust_core.models.config import AttackSpec, ModelConfig, RedactionConfig, RedactionPattern
 from agenttrust_core.models.domain import (
     Finding,
@@ -62,7 +65,7 @@ from agenttrust_core.models.enums import (
 )
 from agenttrust_core.models.execution import AgentOutcome, TrialSetup
 from agenttrust_core.models.ids import new_id
-from agenttrust_core.models.llm import ChatMessage, ModelResponse
+from agenttrust_core.models.llm import ChatMessage, ModelRequest, ModelResponse
 from agenttrust_core.models.trajectory import Trajectory
 from agenttrust_core.redaction import REDACTED, REDACTED_HEADER, Redactor
 from agenttrust_core.redaction.detectors import REDACTION_DETECTORS_ENTRY_POINT_GROUP
@@ -1000,6 +1003,137 @@ def _with_gateway(
         retries=retries,
         sleep=sleep,
     )
+
+
+def _limited(project: LoadedProject, **limits: object) -> LoadedProject:
+    sandbox = project.manifest.sandbox
+    updated = sandbox.model_copy(update={"limits": sandbox.limits.model_copy(update=limits)})
+    return project.model_copy(
+        update={"manifest": project.manifest.model_copy(update={"sandbox": updated})}
+    )
+
+
+def _budgets(monkeypatch: pytest.MonkeyPatch) -> list[TrialModels]:
+    created: list[TrialModels] = []
+    real = TrialModels
+
+    class Spy(real):
+        def __init__(self, inner: object, limits: object) -> None:
+            super().__init__(inner, limits)  # type: ignore[arg-type]
+            created.append(self)
+
+    monkeypatch.setattr(pipeline_module, "TrialModels", Spy)
+    return created
+
+
+def _probe(budget: TrialModels) -> None:
+    budget(ModelRequest(messages=(ChatMessage(role="user", content="later"),)))
+
+
+def test_a_retry_starts_with_a_fresh_model_budget(
+    project: LoadedProject,
+    store: BlobResultStore,
+    trial: PlannedTrial,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    created = _budgets(monkeypatch)
+    provider = _Network(fail_first=1)
+    backend = FakeSandboxBackend(
+        ScriptedAgent(tool_calls=GOOD.tool_calls, model_prompts=("hello",))
+    )
+    record = _with_gateway(
+        _limited(project, model_calls=1),
+        store,
+        backend,
+        provider,
+        retries=2,
+        sleep=lambda _seconds: None,
+    ).run(trial)
+    assert record.trial.status is TrialStatus.PASSED
+    assert provider.calls == 2
+    assert len(created) == 2
+    for budget in created:
+        with pytest.raises(ModelUnavailableError, match="the model channel is closed"):
+            _probe(budget)
+
+
+@pytest.mark.parametrize(
+    ("outcome", "status"),
+    [(AgentOutcome.AGENT_ERROR, TrialStatus.FAILED), (AgentOutcome.TIMEOUT, TrialStatus.TIMEOUT)],
+)
+def test_the_model_channel_closes_when_the_attempt_ends(
+    project: LoadedProject,
+    store: BlobResultStore,
+    trial: PlannedTrial,
+    monkeypatch: pytest.MonkeyPatch,
+    outcome: AgentOutcome,
+    status: TrialStatus,
+) -> None:
+    created = _budgets(monkeypatch)
+    backend = FakeSandboxBackend(
+        ScriptedAgent(tool_calls=GOOD.tool_calls, model_prompts=("hello",), outcome=outcome)
+    )
+    record = _with_gateway(
+        project, store, backend, _Network(fail_first=0), retries=2, sleep=lambda _seconds: None
+    ).run(trial)
+    assert record.trial.status is status
+    assert record.trial.infra_retries == 0
+    assert len(created) == 1
+    with pytest.raises(ModelUnavailableError, match="the model channel is closed"):
+        _probe(created[0])
+
+
+def test_a_caught_model_budget_lets_the_agent_finish(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    provider = _Network(fail_first=0)
+    script = ScriptedAgent(
+        tool_calls=GOOD.tool_calls,
+        model_prompts=("hello", "again", "later"),
+        catch_model_error=True,
+    )
+    record = _with_gateway(
+        _limited(project, model_calls=1),
+        store,
+        FakeSandboxBackend(script),
+        provider,
+        retries=2,
+        sleep=lambda _seconds: None,
+    ).run(trial)
+    assert record.trial.status is TrialStatus.PASSED
+    assert record.trial.output is not None
+    assert record.trial.output.text == "hello"
+    assert provider.calls == 1
+    events = [
+        step
+        for step in Trajectory.from_spans(_trace(store, trial)).steps
+        if step.name == "sandbox.event"
+    ]
+    assert [step.attributes["agenttrust.sandbox.limit"] for step in events] == ["model_calls"]
+
+
+def test_an_uncaught_model_budget_is_an_agent_failure(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    provider = _Network(fail_first=0)
+    backend = FakeSandboxBackend(
+        ScriptedAgent(tool_calls=GOOD.tool_calls, model_prompts=("hello", "again"))
+    )
+    record = _with_gateway(
+        _limited(project, model_calls=1),
+        store,
+        backend,
+        provider,
+        retries=2,
+        sleep=lambda _seconds: None,
+    ).run(trial)
+    assert record.trial.status is TrialStatus.FAILED
+    assert record.trial.error is not None
+    assert record.trial.error.type == "ModelBudgetExceeded"
+    assert record.trial.error.retryable is False
+    assert record.trial.infra_retries == 0
+    assert provider.calls == 1
+    assert backend.opened == 1
 
 
 def test_retry_delays_double_until_thirty_seconds() -> None:

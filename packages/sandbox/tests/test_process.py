@@ -18,6 +18,8 @@ from agenttrust_core.errors import CassetteMissError, ModelProviderError
 from agenttrust_core.evaluators.base import TrialView
 from agenttrust_core.evaluators.trajectory import ToolCalled
 from agenttrust_core.guards import GuardAction, GuardDecision, ToolCallInfo
+from agenttrust_core.llm.budget import TrialModels
+from agenttrust_core.models.config import SandboxLimits
 from agenttrust_core.models.config.suite import ToolCalledExpectation
 from agenttrust_core.models.domain import ErrorInfo, TestCase, TokenUsage
 from agenttrust_core.models.enums import ToolMode
@@ -323,6 +325,7 @@ def test_once_the_host_trace_is_full_no_call_is_served(tmp_path: Path) -> None:
     assert 0 < served < len(actions)
     assert set(actions[served:]) == {"block"}
     assert seen["model"]["error"]["type"] == "TraceFull"
+    assert seen["model"]["error"]["code"] == "sandbox.trace_full"
     # Every call the host answered is in the trace, and the trace says why it stopped.
     assert len(Trajectory.from_spans(result.spans).tool_calls) == served
     events = [
@@ -374,6 +377,31 @@ def _ask(tmp_path: Path, models: object) -> str | None:
     assert result.outcome is AgentOutcome.COMPLETED, result.error
     assert result.output is not None
     return result.output.text
+
+
+def test_a_spent_model_budget_fails_the_call_and_is_recorded_once(tmp_path: Path) -> None:
+    budget = TrialModels(_echo, SandboxLimits(model_calls=1))
+    proc, _ = _spawn("budget")
+    try:
+        result = proc.run(_request(tmp_path), 10, budget)
+    finally:
+        proc.end()
+    assert result.outcome is AgentOutcome.COMPLETED, result.error
+    assert result.output is not None
+    assert result.output.text == "echo: 1 ModelBudgetExceeded ModelBudgetExceeded"
+    stored = [json.loads(line) for line in result.spans.splitlines()]
+    calls = [span for span in stored if span["name"] == "llm.call"]
+    failed = [span for span in calls if span["status"]["code"] == 2]
+    assert len(failed) == 2
+    assert {span["attributes"]["agenttrust.llm.error"] for span in failed} == {
+        "llm.budget_exceeded"
+    }
+    events = [span for span in stored if span["name"] == "sandbox.event"]
+    assert len(events) == 1
+    assert events[0]["attributes"]["agenttrust.sandbox.kind"] == "resource"
+    assert events[0]["attributes"]["agenttrust.sandbox.target"] == "model"
+    assert events[0]["attributes"]["agenttrust.sandbox.limit"] == "model_calls"
+    assert events[0]["attributes"]["agenttrust.sandbox.blocked"] is True
 
 
 def test_model_calls_are_answered_on_standard_input(tmp_path: Path) -> None:

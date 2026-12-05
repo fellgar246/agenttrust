@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import difflib
 from collections.abc import Sequence
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal
 
 __all__ = [
     "AgentTrustError",
@@ -41,6 +41,7 @@ __all__ = [
     "JudgeCalibrationNotFoundError",
     "LayoutVersionError",
     "LeaseExpiredError",
+    "ModelBudgetExceededError",
     "ModelProviderError",
     "ModelUnavailableError",
     "ObjectExistsError",
@@ -294,6 +295,19 @@ class ModelUnavailableError(AgentTrustError):
     """No provider can answer the agent's model, or no gateway serves the trial."""
 
     code = "llm.unavailable"
+
+
+class ModelBudgetExceededError(AgentTrustError):
+    """The trial has used its model call or model spend allowance.
+
+    ``limit`` is ``model_calls`` or ``model_usd``. The agent is told and can catch it.
+    """
+
+    code = "llm.budget_exceeded"
+
+    def __init__(self, message: str, *, limit: Literal["model_calls", "model_usd"]) -> None:
+        super().__init__(message)
+        self.limit = limit
 
 
 class ModelProviderError(AgentTrustError):

@@ -4,6 +4,7 @@ The agent asks for a completion through the runner; the gateway on the host answ
 from the provider or from a cassette. Nothing here talks to a provider.
 """
 
+from agenttrust_core.llm.budget import TrialModels
 from agenttrust_core.llm.cassettes import (
     CASSETTE_FORMAT,
     Cassette,
@@ -54,6 +55,7 @@ __all__ = [
     "ModelTool",
     "Occurrences",
     "ToolCallRequest",
+    "TrialModels",
     "cassette_path",
     "cassette_seeds",
     "cost_usd",

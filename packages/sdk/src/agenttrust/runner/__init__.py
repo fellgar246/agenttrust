@@ -15,7 +15,8 @@ Who is to blame for a failure:
 - after ``ready`` the agent's code is running: a missing entry point, an exception or an
   invalid return value is an agent error;
 - a failure of the runner's own code after ``ready`` is still a platform error, and so is
-  a model call the platform could not answer (unless the agent caught it).
+  a model call the platform could not answer (unless the agent caught it). A spent model
+  budget, a full trace and an invalid request are the agent's failure.
 """
 
 from __future__ import annotations

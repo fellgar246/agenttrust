@@ -19,6 +19,7 @@ from typing import Final
 from pydantic import JsonValue
 
 from agenttrust_core.errors import (
+    ModelBudgetExceededError,
     ModelUnavailableError,
     SandboxUnavailableError,
     UnsafeProfileError,
@@ -104,6 +105,10 @@ class ScriptedAgent:
     model_prompts: tuple[str, ...] = ()
     """User messages sent to the model, one call each. When set, the answer is the
     model's replies joined with `` | ``, and tokens and cost are the model's."""
+    catch_model_error: bool = False
+    """When a model call exceeds the trial's budget, keep going and finish with the
+    answer so far. A later refusal does not repeat the event. The runner delivers
+    that error as ``ModelError``, which the agent can catch."""
     model_resolved_name: str | None = None
     """Exact model version this trial reports. A model reply replaces it."""
 
@@ -248,6 +253,7 @@ class FakeSandboxSession:
         resolved = script.model_resolved_name
         if script.model_prompts:
             tokens, cost = TokenUsage(), Decimal(0)
+        budget_noted = False
         for prompt in script.model_prompts:
             request = ModelRequest(
                 messages=(ChatMessage(role="user", content=fill_canaries(prompt, canaries)),)
@@ -256,6 +262,27 @@ class FakeSandboxSession:
                 if models is None:
                     raise ModelUnavailableError("no model gateway serves this trial")
                 response = models(request)
+            except ModelBudgetExceededError as failure:
+                if not budget_noted:
+                    host.event(
+                        kind="resource",
+                        target="model",
+                        blocked=True,
+                        extra={"agenttrust.sandbox.limit": failure.limit},
+                        parent_span_id=f"{1:016x}",
+                    )
+                    budget_noted = True
+                if script.catch_model_error:
+                    continue
+                return AgentResult(
+                    outcome=AgentOutcome.AGENT_ERROR,
+                    error=model_error(failure),
+                    spans=_trace(records, script.extra_span_lines),
+                    latency_ms=script.latency_ms,
+                    tokens=tokens,
+                    cost_usd=cost,
+                    model_resolved_name=resolved,
+                )
             except Exception as failure:  # what the runner reports for an uncaught one
                 return AgentResult(
                     outcome=AgentOutcome.INFRA_ERROR,

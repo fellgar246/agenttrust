@@ -87,6 +87,10 @@ class SandboxLimits(ATModel):
     cpu: Annotated[float, Field(gt=0)] = 1
     memory_mb: Annotated[int, Field(ge=64)] = 1024
     timeout_s: Annotated[int, Field(gt=0)] = 120
+    model_calls: Annotated[int, Field(ge=1)] = 50
+    """Model calls one trial may make; replayed calls count too."""
+    model_usd: Annotated[Money, Field(gt=0)] | None = None
+    """Model spend one trial may reach; None means no cap. Replayed calls cost nothing."""
 
 
 class SandboxConfig(ATModel):

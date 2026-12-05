@@ -5,6 +5,11 @@ before 1.0, a minor version may change a contract, and its notes say so.
 
 ## Unreleased
 
+- Each trial may make at most `sandbox.limits.model_calls` model calls (default 50) and
+  spend at most `sandbox.limits.model_usd` (default: no cap). Replayed calls count
+  toward the call cap and cost nothing. The call that crosses the spend cap completes;
+  the next is refused. The agent sees `ModelBudgetExceeded` (`llm.budget_exceeded`) and
+  can catch it. An uncaught budget error, like a full trace, is the agent's failure.
 - CI installs gVisor and runs the container tests on runc and `runsc`. The quickstart
   gate runs with the `strict` profile; a local run stays on `standard`.
 - Runner protocol v3. The host serves tool calls (declaration, guards, mocks, canaries

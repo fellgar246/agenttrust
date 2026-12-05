@@ -36,7 +36,6 @@ from agenttrust_core.harness.ports import (
     EvalContext,
     FailedExpectation,
     ModelGateway,
-    ModelHandler,
     PolicyChecker,
     SandboxBackend,
     SandboxSession,
@@ -45,6 +44,7 @@ from agenttrust_core.harness.ports import (
     TrialHook,
     TrialRef,
 )
+from agenttrust_core.llm.budget import TrialModels
 from agenttrust_core.logging import get_logger
 from agenttrust_core.models.domain import (
     ErrorInfo,
@@ -257,6 +257,7 @@ class TrialRunner:
             redactor=self._layered.values,
         )
         session = None
+        models = None
         try:
             try:
                 setup = setup_for(self._project, trial, unsafe_local=self._unsafe_local)
@@ -265,11 +266,14 @@ class TrialRunner:
                 session = self._stage("sandbox", self._components.sandbox.open, setup)
                 invocation = invocation_for(self._project, trial)
                 tools = self._stage("guards", self._tool_broker, setup, invocation)
-                result = self._stage("sandbox", session.run, invocation, self._models(trial), tools)
+                models = self._models(trial)
+                result = self._stage("sandbox", session.run, invocation, models, tools)
             except _StageError as failure:
                 return self._platform_error(trial, failure), None
             return self._evaluate(trial, setup, result, ctx)
         finally:
+            if models is not None:
+                models.close()
             if session is not None:
                 self._close(trial, session)
 
@@ -295,11 +299,18 @@ class TrialRunner:
             variant=variant,
         )
 
-    def _models(self, trial: PlannedTrial) -> ModelHandler | None:
+    def _models(self, trial: PlannedTrial) -> TrialModels | None:
+        """The model channel of this attempt. A retry builds a new one, so the caps reset.
+
+        Replayed calls count toward the call cap and add nothing to the spend.
+        """
         gateway = self._components.models
         if gateway is None:
             return None
-        return functools.partial(gateway.complete, self._ref(trial))
+        return TrialModels(
+            functools.partial(gateway.complete, self._ref(trial)),
+            self._project.manifest.sandbox.limits,
+        )
 
     def _tool_broker(self, setup: TrialSetup, invocation: AgentInvocation) -> ToolBroker | None:
         """The host's tool broker. A mode other than mock is left to the sandbox."""

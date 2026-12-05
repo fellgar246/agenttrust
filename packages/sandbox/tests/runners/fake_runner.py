@@ -360,6 +360,21 @@ elif behavior == "tool_flood":
     )
     model_reply = json.loads(sys.stdin.readline())
     result(output={"text": json.dumps({"actions": actions, "model": model_reply})})
+elif behavior == "budget":
+    kinds = []
+    for number in range(1, 4):
+        send(
+            {
+                "kind": "model_request",
+                "id": f"m{number}",
+                "request": {"messages": [{"role": "user", "content": str(number)}]},
+                "parent_span_id": "s1",
+            }
+        )
+        reply = json.loads(sys.stdin.readline())
+        error = reply.get("error")
+        kinds.append(error["type"] if error else reply["response"]["message"]["content"])
+    result(output={"text": " ".join(kinds)})
 elif behavior == "blank_lines":
     protocol.write("\n\n")
     result()

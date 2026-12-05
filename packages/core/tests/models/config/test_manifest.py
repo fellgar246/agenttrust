@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
+from agenttrust_core.config.hashing import HashKind, config_hash
 from agenttrust_core.models.config import ModelParams, ProjectManifest
 from agenttrust_core.models.enums import ModelMode, NetworkMode, SandboxProfile, ToolMode
 
@@ -60,6 +61,8 @@ def test_manifest_defaults() -> None:
     assert manifest.sandbox.network.mode is NetworkMode.DENY
     assert manifest.sandbox.limits.memory_mb == 1024
     assert manifest.sandbox.limits.timeout_s == 120
+    assert manifest.sandbox.limits.model_calls == 50
+    assert manifest.sandbox.limits.model_usd is None
     assert manifest.defaults.repeat == 3
     assert manifest.defaults.tool_mode is ToolMode.MOCK
     assert manifest.defaults.model_mode is ModelMode.LIVE
@@ -204,12 +207,25 @@ def test_allowlist_requires_hosts() -> None:
         ("sandbox.limits.cpu", 0),
         ("sandbox.limits.memory_mb", 32),
         ("sandbox.limits.timeout_s", 0),
+        ("sandbox.limits.model_calls", 0),
+        ("sandbox.limits.model_usd", -1),
+        ("sandbox.limits.model_usd", 0),
         ("defaults.repeat", 0),
         ("defaults.budget_usd", -1),
     ],
 )
 def test_limits_and_defaults_are_bounded(path: str, value: float) -> None:
     assert _errors(_with(path, value))[0]["loc"] == tuple(path.split("."))
+
+
+def test_sandbox_limits_are_not_part_of_the_agent_hash() -> None:
+    first = ProjectManifest.model_validate(MINIMAL)
+    tighter = ProjectManifest.model_validate(
+        _with("sandbox.limits", {"model_calls": 3, "model_usd": "1.5"})
+    )
+    assert config_hash(HashKind.AGENT, first.agent) == config_hash(HashKind.AGENT, tighter.agent)
+    assert tighter.sandbox.limits.model_calls == 3
+    assert tighter.sandbox.limits.model_usd == Decimal("1.5")
 
 
 @pytest.mark.parametrize("field", ["suites", "campaigns", "policies", "gates"])

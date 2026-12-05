@@ -138,6 +138,21 @@ def test_the_container_is_hardened(
         assert env[key] == container_environment(setup)[key], key
 
 
+def test_the_provider_key_stays_on_the_host(
+    project: Path,
+    image: str,
+    container_profile: SandboxProfile,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    key = "sk-host-only-not-in-the-sandbox"
+    monkeypatch.setenv("OPENAI_API_KEY", key)
+    (project / ".env").write_text(f"OPENAI_API_KEY={key}\n", encoding="utf-8")
+    seen = _attributes(_run(project, image, "inspect", container_profile))
+    assert "OPENAI_API_KEY" not in seen["env"]
+    assert key not in json.dumps(seen)
+    assert ".env" not in seen["project_files"]
+
+
 def test_fixtures_and_the_project_copy_inside_the_container(
     project: Path, image: str, container_profile: SandboxProfile
 ) -> None:

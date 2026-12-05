@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     from agenttrust.tracing import Tracer
 
 __all__ = [
+    "AGENT_CAUSED",
     "INVALID_REQUEST",
     "ModelClient",
     "ModelError",
@@ -44,7 +45,9 @@ __all__ = [
 ]
 
 INVALID_REQUEST: Final = "model.invalid_request"
-"""Code of a request the agent built wrong; every other model error is the platform's."""
+"""Code of a request the agent built wrong."""
+AGENT_CAUSED: Final = frozenset({INVALID_REQUEST, "llm.budget_exceeded", "sandbox.trace_full"})
+"""Model errors the agent caused. An uncaught one ends the trial as the agent's failure."""
 _NOT_CONNECTED: Final = "model.not_connected"
 
 type ModelTransport = Callable[[ModelRequest], ModelResponse]
@@ -54,8 +57,9 @@ type ModelTransport = Callable[[ModelRequest], ModelResponse]
 class ModelError(Exception):
     """A model call failed.
 
-    ``platform`` is false only when the agent built an invalid request. An uncaught
-    platform error ends the trial as a platform error, not as the agent's failure.
+    ``platform`` is false for an invalid request, a spent model budget and a full
+    trace: the agent caused them. An uncaught platform error ends the trial as a
+    platform error, not as the agent's failure.
     """
 
     def __init__(self, message: str, *, code: str, kind: str = "ModelError") -> None:
@@ -66,7 +70,7 @@ class ModelError(Exception):
 
     @property
     def platform(self) -> bool:
-        return self.code != INVALID_REQUEST
+        return self.code not in AGENT_CAUSED
 
 
 @dataclass(frozen=True, slots=True)

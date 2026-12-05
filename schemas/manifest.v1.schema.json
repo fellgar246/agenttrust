@@ -398,6 +398,31 @@
           "title": "Memory Mb",
           "type": "integer"
         },
+        "model_calls": {
+          "default": 50,
+          "description": "Model calls one trial may make; replayed calls count too.",
+          "minimum": 1,
+          "title": "Model Calls",
+          "type": "integer"
+        },
+        "model_usd": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Model spend one trial may reach; None means no cap. Replayed calls cost nothing.",
+          "title": "Model Usd"
+        },
         "timeout_s": {
           "default": 120,
           "exclusiveMinimum": 0,

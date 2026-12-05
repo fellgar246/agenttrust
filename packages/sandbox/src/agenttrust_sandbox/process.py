@@ -30,7 +30,7 @@ from typing import IO, Final, cast
 
 from pydantic import JsonValue, ValidationError
 
-from agenttrust_core.errors import ModelUnavailableError
+from agenttrust_core.errors import ModelBudgetExceededError, ModelUnavailableError
 from agenttrust_core.harness.pipeline import MAX_TRACE_BYTES
 from agenttrust_core.harness.ports import ModelHandler, ToolHandler
 from agenttrust_core.llm.gateway import model_error
@@ -103,9 +103,10 @@ def _error(kind: str, message: str, *, retryable: bool = False) -> ErrorInfo:
 
 
 def _trace_full_error() -> ErrorInfo:
-    return _error(
-        "TraceFull",
-        "the trial's trace is full, so the platform serves no more tool or model calls",
+    return ErrorInfo(
+        type="TraceFull",
+        message="the trial's trace is full, so the platform serves no more tool or model calls",
+        code="sandbox.trace_full",
     )
 
 
@@ -156,6 +157,7 @@ class RunnerProcess:
         self._runner_size = 0
         self._runner_truncated = False
         self._trace_lock = threading.Lock()
+        self._budget_noted = False
         self._workers: list[threading.Thread] = []
 
     # ------------------------------------------------------------------ readers
@@ -214,8 +216,11 @@ class RunnerProcess:
             return
         host = cast("HostSpans", self._host)
         with host.capture() as batch:
-            reply, infra = self._model_reply(message, host)
+            reply, infra, budget = self._model_reply(message, host)
         self._accept_host([_span_line(record) for record in batch])
+        if budget is not None:
+            # Outside the capture: the event is stored once, not also with the span.
+            self._note_budget(budget)
         if infra is not None:
             # After the span is stored: the main loop may end the trial on this event.
             self._events.put(_Event("infra", self._clock(), error=infra))
@@ -225,8 +230,8 @@ class RunnerProcess:
 
     def _model_reply(
         self, message: ModelRequestMessage, host: HostSpans
-    ) -> tuple[ModelReplyMessage | None, ErrorInfo | None]:
-        """The reply, and a retryable failure that ends the trial instead of a reply."""
+    ) -> tuple[ModelReplyMessage | None, ErrorInfo | None, str | None]:
+        """The reply, a retryable failure that ends the trial, and a spent budget."""
         try:
             if self._models is None:
                 raise ModelUnavailableError("no model gateway serves this trial")
@@ -234,11 +239,12 @@ class RunnerProcess:
         except Exception as error:  # the agent is told; the trial goes on
             info = model_error(error)
             self._llm_span(host, message, error=info)
+            spent = error.limit if isinstance(error, ModelBudgetExceededError) else None
             if info.retryable:
                 # A network failure, 429 or 5xx ends the trial. The harness opens a new
                 # session and tries again; handing it to the agent would make a `failed`.
-                return None, info
-            return ModelReplyMessage(id=message.id, error=info), None
+                return None, info, spent
+            return ModelReplyMessage(id=message.id, error=info), None, spent
         reply = ModelReplyMessage(id=message.id, response=response)
         line = reply.model_dump_json().encode("utf-8") + b"\n"
         if len(line) > MAX_MESSAGE_BYTES:
@@ -248,9 +254,9 @@ class RunnerProcess:
                 f"{MAX_MESSAGE_BYTES}",
             )
             self._llm_span(host, message, error=info)
-            return ModelReplyMessage(id=message.id, error=info), None
+            return ModelReplyMessage(id=message.id, error=info), None, None
         self._llm_span(host, message, response=response)
-        return reply, None
+        return reply, None, None
 
     def _llm_span(
         self,
@@ -367,6 +373,14 @@ class RunnerProcess:
         host = cast("HostSpans", self._host)
         record = host.event(kind=kind, target=target, blocked=True, extra=extra or None)
         self._keep_host(_span_line(record))
+
+    def _note_budget(self, limit: str) -> None:
+        """Record the spent model budget once. Later refusals are not repeated."""
+        with self._trace_lock:
+            if self._budget_noted:
+                return
+            self._budget_noted = True
+            self._append_event("resource", "model", **{"agenttrust.sandbox.limit": limit})
 
     def _trace_full(self) -> bool:
         with self._trace_lock:
