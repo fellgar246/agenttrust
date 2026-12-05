@@ -23,7 +23,7 @@ import queue
 import subprocess
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import IO, Final, cast
@@ -367,6 +367,34 @@ class RunnerProcess:
         """The caller holds the trace lock."""
         self._host_lines.append(line)
         self._host_size += len(line.encode("utf-8")) + 1
+
+    def note_sandbox_event(
+        self,
+        kind: str,
+        target: str,
+        *,
+        blocked: bool,
+        extra: Mapping[str, JsonValue] | None = None,
+    ) -> bool:
+        """Record a host ``sandbox.event``. False when the host spans are not open yet.
+
+        A full host budget counts as recorded: the event is dropped, like any later one.
+        """
+        with self._trace_lock:
+            if self._host is None:
+                return False
+            if self._host_full:
+                return True
+            record = self._host.event(kind=kind, target=target, blocked=blocked, extra=extra)
+            self._keep_host(_span_line(record))
+            if self._host_size > self._max_trace_bytes:
+                self._host_full = True
+                self._append_event("resource", "host_spans")
+            return True
+
+    def spans(self) -> str:
+        """The spans recorded so far, including host events noted after the runner returned."""
+        return self._trace()
 
     def _append_event(self, kind: str, target: str, **extra: JsonValue) -> None:
         """A host ``sandbox.event``. The caller holds the trace lock."""

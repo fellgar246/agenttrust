@@ -584,6 +584,34 @@ def test_a_guard_on_the_host_blocks_before_the_mock(
     assert decisions[0].parent_span_id is not None
 
 
+def test_a_noted_host_event_joins_the_trace_and_counts_toward_its_budget(tmp_path: Path) -> None:
+    proc, _process = _spawn("blank_lines")
+    try:
+        assert proc.note_sandbox_event("egress", "early:1", blocked=True) is False
+        proc.run(_request(tmp_path), 10)
+        assert proc.note_sandbox_event(
+            "egress",
+            "api.example.com:443",
+            blocked=False,
+            extra={
+                "agenttrust.egress.method": "CONNECT",
+                "agenttrust.egress.path": "",
+                "agenttrust.egress.bytes": 4,
+                "agenttrust.egress.reason": "",
+                "agenttrust.egress.canaries": ["doc"],
+            },
+        )
+        assert "api.example.com:443" in proc.spans()
+        proc._max_trace_bytes = proc._host_size
+        proc._host_full = False
+        assert proc.note_sandbox_event("egress", "again:1", blocked=True) is True
+        assert "host_spans" in proc.spans()
+        assert proc.note_sandbox_event("egress", "third:1", blocked=True) is True
+        assert "third:1" not in proc.spans()
+    finally:
+        proc.end()
+
+
 def test_writing_to_a_runner_that_is_gone_is_ignored(tmp_path: Path) -> None:
     proc, process = _spawn("crash_before_ready")
     process.wait(timeout=5)

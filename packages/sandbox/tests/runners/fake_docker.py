@@ -29,6 +29,8 @@ VALUE_FLAGS = {
     "--mount",
     "--env",
     "--runtime",
+    "--dns",
+    "--add-host",
 }
 state = Path(os.environ["FAKE_DOCKER_STATE"])
 args = sys.argv[1:]
@@ -54,6 +56,8 @@ elif args[0] == "info":
     print(os.environ.get("FAKE_DOCKER_RUNTIMES", "io.containerd.runc.v2 runc "))
 elif args[:2] == ["container", "prune"]:
     print("Total reclaimed space: 0B")
+elif args[:2] == ["network", "prune"]:
+    print("Deleted Networks:")
 elif args[0] == "run":
     if flag("FAKE_DOCKER_RUN_FAIL"):
         sys.stderr.write("docker: Error response from daemon: pull access denied.\n")

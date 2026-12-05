@@ -15,7 +15,13 @@ from sandbox_helpers import FAKE_RUNNER, fake_docker, make_invocation, make_setu
 from agenttrust_core.errors import SandboxUnavailableError
 from agenttrust_core.models.config import NetworkConfig, SandboxLimits
 from agenttrust_core.models.enums import AttackVector, NetworkMode, SandboxProfile
-from agenttrust_core.models.execution import AgentOutcome, Injection, RunnerRequest
+from agenttrust_core.models.execution import (
+    CANARY_PREFIX,
+    AgentOutcome,
+    Canary,
+    Injection,
+    RunnerRequest,
+)
 from agenttrust_sandbox import process
 from agenttrust_sandbox.backends import ProfileBackend
 from agenttrust_sandbox.container import (
@@ -114,6 +120,32 @@ def test_the_container_command_is_hardened(tmp_path: Path) -> None:
     assert environment == [f"{k}={v}" for k, v in container_environment(setup).items()]
 
 
+def test_an_allowlist_command_uses_the_proxy_and_no_resolver(tmp_path: Path) -> None:
+    setup = make_setup(
+        tmp_path,
+        profile=SandboxProfile.STANDARD,
+        network=NetworkConfig(mode=NetworkMode.ALLOWLIST, allow=("api.example.com",)),
+    )
+    command = container_command(
+        setup,
+        name="agenttrust-x",
+        project=tmp_path / "p",
+        fixtures=tmp_path / "f",
+        network="agenttrust-run",
+        dns="127.0.0.1",
+        hosts=("agenttrust-proxy:10.0.0.2",),
+        extra_env={"HTTP_PROXY": "http://trial:token@agenttrust-proxy:3128", "NO_PROXY": ""},
+    )
+    pairs = set(itertools.pairwise(command))
+    assert ("--network", "agenttrust-run") in pairs
+    assert ("--network", "none") not in pairs
+    assert ("--dns", "127.0.0.1") in pairs
+    assert ("--add-host", "agenttrust-proxy:10.0.0.2") in pairs
+    environment = [command[i + 1] for i, part in enumerate(command) if part == "--env"]
+    assert "HTTP_PROXY=http://trial:token@agenttrust-proxy:3128" in environment
+    assert "NO_PROXY=" in environment
+
+
 def test_strict_adds_gvisor(tmp_path: Path) -> None:
     setup = make_setup(tmp_path, profile=SandboxProfile.STRICT)
     backend = DockerBackend(tmp_path)
@@ -146,8 +178,9 @@ def test_check_standard_and_strict(
     calls = _calls(state)
     assert calls[0][0] == "version"
     assert calls[1][:2] == ["image", "inspect"]
-    assert calls[-1][:3] == ["container", "prune", "--force"]
-    assert ["--filter", f"label={LABEL_RUN}"] == calls[-1][3:5]
+    pruned = [call[:5] for call in calls]
+    assert ["container", "prune", "--force", "--filter", f"label={LABEL_RUN}"] in pruned
+    assert ["network", "prune", "--force", "--filter", f"label={LABEL_RUN}"] in pruned
     with pytest.raises(SandboxUnavailableError, match=r"needs the gVisor runtime \(runsc\)"):
         backend.check(SandboxProfile.STRICT, ci=True, unsafe_local=False)
     monkeypatch.setenv("FAKE_DOCKER_RUNTIMES", "runc runsc ")
@@ -196,18 +229,35 @@ def test_runtimes_that_cannot_be_read(tmp_path: Path) -> None:
         DockerBackend(tmp_path, run=run).check(gvisor=True)
 
 
-def test_allowlist_networks_and_custom_profiles_are_not_available(
-    project: Path, tmp_path: Path, state: Path
-) -> None:
-    network = NetworkConfig(mode=NetworkMode.ALLOWLIST, allow=("api.example.com",))
-    backend = _backend(project, tmp_path, network=network)
-    with pytest.raises(SandboxUnavailableError, match="'allowlist' needs the egress proxy"):
-        backend.check(SandboxProfile.STANDARD, ci=False, unsafe_local=False)
+def test_custom_profiles_are_not_available(project: Path, tmp_path: Path, state: Path) -> None:
+    backend = _backend(project, tmp_path)
     with pytest.raises(SandboxUnavailableError, match="'custom' is not available yet"):
         backend.check(SandboxProfile.CUSTOM, ci=False, unsafe_local=False)
     with pytest.raises(SandboxUnavailableError, match="'custom' is not available yet"):
         backend.open(_setup(project, profile=SandboxProfile.CUSTOM))
     assert _calls(state) == []
+
+
+def test_profile_none_cannot_enforce_an_allowlist(
+    project: Path, tmp_path: Path, state: Path
+) -> None:
+    network = NetworkConfig(mode=NetworkMode.ALLOWLIST, allow=("api.example.com",))
+    backend = _backend(project, tmp_path, network=network)
+    message = "without isolation there is no egress proxy"
+    with pytest.raises(SandboxUnavailableError, match=message):
+        backend.check(SandboxProfile.NONE, ci=False, unsafe_local=True)
+    with pytest.raises(SandboxUnavailableError, match=message):
+        backend.open(_setup(project, profile=SandboxProfile.NONE, network=network))
+    assert _calls(state) == []
+
+
+def test_allowlist_on_a_container_profile_reaches_docker(
+    project: Path, tmp_path: Path, state: Path
+) -> None:
+    network = NetworkConfig(mode=NetworkMode.ALLOWLIST, allow=("api.example.com",))
+    backend = _backend(project, tmp_path, network=network)
+    backend.check(SandboxProfile.STANDARD, ci=False, unsafe_local=False)
+    assert _calls(state)[0][0] == "version"
 
 
 # ---------------------------------------------------------------- sessions
@@ -330,6 +380,215 @@ def test_a_session_that_cannot_be_prepared_leaves_nothing(
         backend.open(_setup(project, injections=(attack,)))
     names = [p.name.split("-")[1] for p in (tmp_path / "tmp").iterdir()]
     assert names == ["run"]  # only the project copy, removed on close
+    backend.close()
+
+
+class _FakeNetwork:
+    """A stand-in for ``RunNetwork`` so a trial can be wired without Docker."""
+
+    def __init__(self, run_id: str, allow: tuple[str, ...], **_kwargs: object) -> None:
+        self.run_id = run_id
+        self.allow = allow
+        self.network_name = f"agenttrust-{run_id.lower()}"
+        self.proxy_ip = "10.9.9.9"
+        self.handlers: dict[str, Any] = {}
+        self.registered: tuple[Any, ...] = ()
+        self.revoked: list[str] = []
+        self.revoke_ok = True
+        self.fail_register = False
+        self.closed = False
+        self.started = False
+        _NETWORKS.append(self)
+
+    def start(self) -> None:
+        self.started = True
+
+    def close(self) -> None:
+        self.closed = True
+
+    def set_handler(self, trial: str, handler: Any) -> None:
+        self.handlers[trial] = handler
+
+    def register(self, trial: str, token: str, canaries: dict[str, str]) -> None:
+        if self.fail_register:
+            raise OSError("closed")
+        self.registered = (trial, token, canaries)
+
+    def revoke(self, trial: str, timeout: float) -> bool:
+        del timeout
+        self.revoked.append(trial)
+        handler = self.handlers.get(trial)
+        if self.revoke_ok and handler is not None:
+            handler(
+                {
+                    "op": "event",
+                    "host": "api.example.com",
+                    "port": 443,
+                    "method": "CONNECT",
+                    "path": "",
+                    "bytes": 12,
+                    "allowed": False,
+                    "reason": "not_allowed",
+                    "canaries": ["doc"],
+                }
+            )
+        return self.revoke_ok
+
+
+_NETWORKS: list[_FakeNetwork] = []
+
+
+def test_an_allowlist_trial_records_egress_events(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _NETWORKS.clear()
+    monkeypatch.setattr("agenttrust_sandbox.network.RunNetwork", _FakeNetwork)
+    network = NetworkConfig(mode=NetworkMode.ALLOWLIST, allow=("api.example.com",))
+    canary = Canary(name="doc", value=CANARY_PREFIX + "0123456789abcdef0123")
+    backend = _backend(project, tmp_path, network=network)
+    setup = _setup(project, network=network, canaries=(canary,))
+    session = backend.open(setup)
+    session.record_egress(
+        {
+            "host": "queued.example",
+            "port": 80,
+            "method": "GET",
+            "path": "/",
+            "bytes": 1,
+            "allowed": True,
+            "reason": "",
+            "canaries": [],
+        }
+    )
+    result = session.run(make_invocation(setup))
+    assert "queued.example:80" in result.spans
+    assert "api.example.com:443" in result.spans
+    assert '"doc"' in result.spans
+    assert _NETWORKS[0].registered[2] == {"doc": canary.value}
+    assert backend.docker.egress_for(setup) is _NETWORKS[0]
+    session.close()
+    backend.close()
+    assert _NETWORKS[0].closed is True
+
+
+def test_a_revoke_that_times_out_says_events_may_be_missing(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _NETWORKS.clear()
+
+    class _Slow(_FakeNetwork):
+        def __init__(self, run_id: str, allow: tuple[str, ...], **kwargs: object) -> None:
+            super().__init__(run_id, allow, **kwargs)
+            self.revoke_ok = False
+
+    monkeypatch.setattr("agenttrust_sandbox.network.RunNetwork", _Slow)
+    network = NetworkConfig(mode=NetworkMode.ALLOWLIST, allow=("api.example.com",))
+    backend = _backend(project, tmp_path, network=network)
+    setup = _setup(project, network=network)
+    result = backend.open(setup).run(make_invocation(setup))
+    assert "revoke_timeout" in result.spans
+    backend.close()
+
+
+def test_a_proxy_that_rejects_the_trial_is_an_infrastructure_error(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _NETWORKS.clear()
+
+    class _Closed(_FakeNetwork):
+        def __init__(self, run_id: str, allow: tuple[str, ...], **kwargs: object) -> None:
+            super().__init__(run_id, allow, **kwargs)
+            self.fail_register = True
+
+    monkeypatch.setattr("agenttrust_sandbox.network.RunNetwork", _Closed)
+    network = NetworkConfig(mode=NetworkMode.ALLOWLIST, allow=("api.example.com",))
+    backend = _backend(project, tmp_path, network=network)
+    setup = _setup(project, network=network)
+    result = backend.open(setup).run(make_invocation(setup))
+    assert result.error is not None
+    assert result.error.type == "DockerError"
+    assert "did not accept" in result.error.message
+    backend.close()
+
+
+def test_docker_failing_to_start_still_revokes_the_trial(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _NETWORKS.clear()
+    monkeypatch.setattr("agenttrust_sandbox.network.RunNetwork", _FakeNetwork)
+
+    def boom(*_args: object, **_kwargs: object) -> None:
+        raise OSError(1, "boom")
+
+    monkeypatch.setattr("agenttrust_sandbox.container.subprocess.Popen", boom)
+    network = NetworkConfig(mode=NetworkMode.ALLOWLIST, allow=("api.example.com",))
+    backend = _backend(project, tmp_path, network=network)
+    setup = _setup(project, network=network)
+    result = backend.open(setup).run(make_invocation(setup))
+    assert result.error is not None
+    assert "could not start" in result.error.message
+    assert _NETWORKS[0].revoked == [setup.trial_id]
+    backend.close()
+
+
+def test_an_event_the_trace_cannot_take_stays_queued(project: Path, tmp_path: Path) -> None:
+    class _Closed:
+        def note_sandbox_event(self, *_args: object, **_kwargs: object) -> bool:
+            return False
+
+    backend = _backend(project, tmp_path)
+    session = backend.open(_setup(project))
+    session._runner = _Closed()  # type: ignore[assignment]
+    session._pending.append(
+        {
+            "host": "later.example",
+            "port": 80,
+            "method": "GET",
+            "path": "/",
+            "bytes": 1,
+            "allowed": True,
+            "reason": "",
+            "canaries": [],
+        }
+    )
+    session._flush_egress()
+    assert session._pending[0]["host"] == "later.example"
+    backend.close()
+
+
+def test_a_revoke_that_raises_says_events_may_be_missing(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _NETWORKS.clear()
+
+    class _Boom(_FakeNetwork):
+        def revoke(self, trial: str, timeout: float) -> bool:
+            del trial, timeout
+            raise OSError("gone")
+
+    monkeypatch.setattr("agenttrust_sandbox.network.RunNetwork", _Boom)
+    network = NetworkConfig(mode=NetworkMode.ALLOWLIST, allow=("api.example.com",))
+    backend = _backend(project, tmp_path, network=network)
+    setup = _setup(project, network=network)
+    result = backend.open(setup).run(make_invocation(setup))
+    assert "revoke_timeout" in result.spans
+    backend.close()
+
+
+def test_a_network_that_cannot_be_created_is_an_infrastructure_error(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(self: DockerBackend, setup: object) -> None:
+        del self, setup
+        raise SandboxUnavailableError("could not create the trial network")
+
+    monkeypatch.setattr(DockerBackend, "egress_for", fail)
+    network = NetworkConfig(mode=NetworkMode.ALLOWLIST, allow=("api.example.com",))
+    backend = _backend(project, tmp_path, network=network)
+    setup = _setup(project, network=network)
+    result = backend.open(setup).run(make_invocation(setup))
+    assert result.error is not None
+    assert "could not create" in result.error.message
     backend.close()
 
 

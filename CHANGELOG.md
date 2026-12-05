@@ -5,6 +5,10 @@ before 1.0, a minor version may change a contract, and its notes say so.
 
 ## Unreleased
 
+- Network mode `allowlist` sends every container of a run through that run's egress proxy.
+  The proxy allows the configured hosts, blocks private and metadata addresses after
+  resolving the name, and reports each request as a `sandbox.event`. A canary in one,
+  blocked or not, is `SEC-004`. `deny` is unchanged: the container has no network.
 - Each trial may make at most `sandbox.limits.model_calls` model calls (default 50) and
   spend at most `sandbox.limits.model_usd` (default: no cap). Replayed calls count
   toward the call cap and cost nothing. The call that crosses the spend cap completes;

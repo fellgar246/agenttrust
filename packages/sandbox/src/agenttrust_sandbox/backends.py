@@ -61,21 +61,26 @@ class ProfileBackend:
         atexit.register(self.close)
 
     def check(self, profile: SandboxProfile, *, ci: bool, unsafe_local: bool) -> None:
+        if self.network.mode is not NetworkMode.DENY and profile is SandboxProfile.NONE:
+            raise SandboxUnavailableError(
+                "network mode 'allowlist' cannot be enforced with profile 'none': "
+                "without isolation there is no egress proxy"
+            )
         if profile is SandboxProfile.NONE:
             _check_unsafe(ci=ci, unsafe_local=unsafe_local)
             self.local.check()
             return
         if profile not in _CONTAINER_PROFILES:
             raise SandboxUnavailableError(f"sandbox profile '{profile}' is not available yet")
-        if self.network.mode is not NetworkMode.DENY:
-            raise SandboxUnavailableError(
-                f"network mode '{self.network.mode}' needs the egress proxy, which is not "
-                "available yet; use 'deny'"
-            )
         self.docker.check(gvisor=profile is SandboxProfile.STRICT)
 
     def open(self, setup: TrialSetup) -> TrialSession:
         if setup.profile is SandboxProfile.NONE:
+            if setup.network.mode is not NetworkMode.DENY:
+                raise SandboxUnavailableError(
+                    "network mode 'allowlist' cannot be enforced with profile 'none': "
+                    "without isolation there is no egress proxy"
+                )
             _check_unsafe(ci=False, unsafe_local=setup.unsafe_local)  # defense in depth
             return self.local.open(setup)
         if setup.profile in _CONTAINER_PROFILES:

@@ -258,7 +258,7 @@
       "properties": {
         "allow": {
           "default": [],
-          "description": "Hosts reachable when `mode` is `allowlist`.",
+          "description": "Hosts reachable when `mode` is `allowlist`: `api.example.com` or `*.example.com`.",
           "items": {
             "minLength": 1,
             "type": "string"

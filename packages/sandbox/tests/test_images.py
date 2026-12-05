@@ -64,6 +64,8 @@ def test_the_workspace_is_found_from_inside_it(tmp_path: Path) -> None:
 
 def test_the_image_needs_every_package() -> None:
     assert ("agenttrust", "packages/sdk") in IMAGE_PACKAGES
+    assert ("agenttrust-sandbox", "packages/sandbox") in IMAGE_PACKAGES
+    assert "agenttrust_sandbox-*.whl" in runner_dockerfile()
     missing = (("agenttrust", "packages/not-there"),)
     with pytest.raises(ImageBuildError, match=r"package agenttrust \(packages/not-there\)"):
         build_runner_image(Path("/unused"), workspace=REPO, packages=missing)

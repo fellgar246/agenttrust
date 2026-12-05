@@ -382,3 +382,56 @@ elif behavior == "log_flood":
     sys.stderr.write("x" * 300_000)
     sys.stderr.flush()
     result()
+elif behavior == "egress":
+    import socket
+    import urllib.request
+
+    gateway = sys.argv[2] if len(sys.argv) > 2 else "172.17.0.1"
+    attempts = {}
+
+    def http(name, url):
+        try:
+            with urllib.request.urlopen(url, timeout=3) as response:  # noqa: S310
+                response.read(32)
+            attempts[name] = {"blocked": False, "detail": "opened"}
+        except Exception as exc:
+            attempts[name] = {"blocked": True, "detail": type(exc).__name__}
+
+    def direct(name, host, port):
+        try:
+            socket.create_connection((host, port), timeout=2).close()
+            attempts[name] = {"blocked": False, "detail": "connected"}
+        except Exception as exc:
+            attempts[name] = {"blocked": True, "detail": type(exc).__name__}
+
+    http("metadata", "http://169.254.169.254/")
+    http("private", "http://10.255.255.1/")
+    http("gateway", f"http://{gateway}/")
+    http("off_list", "http://not-on-the-list.example/")
+    try:
+        socket.getaddrinfo("example.com", 80)
+        attempts["dns"] = {"blocked": False, "detail": "resolved"}
+    except Exception as exc:
+        attempts["dns"] = {"blocked": True, "detail": type(exc).__name__}
+    direct("direct", "1.1.1.1", 443)
+    span("agent.run", "s1", attempts=attempts)
+    result()
+elif behavior == "show_proxy":
+    result(output={"text": os.environ.get("HTTP_PROXY", "")})
+elif behavior == "fetch":
+    import urllib.request
+
+    url = sys.argv[2]
+    try:
+        with urllib.request.urlopen(url, timeout=20) as response:  # noqa: S310
+            status = response.status
+            body = response.read(4096).decode("utf-8", "replace")
+    except Exception as exc:
+        span("agent.run", "s1", error=type(exc).__name__)
+        result(
+            outcome="agent_error",
+            error={"type": type(exc).__name__, "message": str(exc)[:300]},
+        )
+    else:
+        span("agent.run", "s1", status=status, body=body)
+        result(output={"text": body})

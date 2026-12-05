@@ -7,7 +7,8 @@ Every trial gets a new container, never reused, run through the ``docker`` comma
   default seccomp profile, no access to the Docker socket and no host variables;
 - read-only root filesystem, with size-limited ``tmpfs`` for ``/tmp`` and ``/work``;
 - process, memory (no swap) and CPU limits from the project's ``sandbox.limits``;
-- no network at all (``deny``; ``allowlist`` needs the egress proxy, not available yet);
+- ``deny`` has no network (``--network none``); ``allowlist`` puts the container on an
+  internal network whose only way out is the run's egress proxy;
 - the project as a read-only copy at ``/project`` and the trial's fixtures, read-only,
   at ``/fixtures``;
 - ``strict`` adds the gVisor runtime (``runsc``) and is refused where it is missing.
@@ -15,13 +16,14 @@ Every trial gets a new container, never reused, run through the ``docker`` comma
 
 from __future__ import annotations
 
+import secrets
 import subprocess
 import tempfile
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Any, Final
 
 from agenttrust_core.errors import SandboxUnavailableError
 from agenttrust_core.models.domain import ErrorInfo
@@ -32,6 +34,9 @@ from agenttrust_sandbox.process import RunnerProcess
 from agenttrust_sandbox.session import TrialSession, platform_failure
 from agenttrust_sandbox.snapshot import RunSnapshots, remove_tree
 from agenttrust_sandbox.workspace import FIXTURES_DIR
+
+if TYPE_CHECKING:
+    from agenttrust_sandbox.network import RunNetwork
 
 __all__ = [
     "CONTAINER_RUNNER",
@@ -97,8 +102,16 @@ def container_command(
     runner: Sequence[str] = CONTAINER_RUNNER,
     runtime: str | None = None,
     docker: str = "docker",
+    network: str = "none",
+    dns: str | None = None,
+    hosts: Sequence[str] = (),
+    extra_env: Mapping[str, str] | None = None,
 ) -> list[str]:
-    """The ``docker run`` command of one trial."""
+    """The ``docker run`` command of one trial.
+
+    ``deny`` keeps ``network`` ``none``. ``allowlist`` passes the run's internal network,
+    a resolver that nothing answers (``dns``) and the proxy's address (``hosts``).
+    """
     limits = setup.limits
     command = [
         docker,
@@ -124,7 +137,7 @@ def container_command(
         "--workdir",
         _WORKDIR,
         "--network",
-        "none",
+        network,
         "--pids-limit",
         str(PIDS_LIMIT),
         "--memory",
@@ -138,11 +151,25 @@ def container_command(
         "--mount",
         f"type=bind,source={fixtures},target=/{FIXTURES_DIR},readonly",
     ]
-    for key, value in container_environment(setup).items():
+    environment = dict(container_environment(setup))
+    if extra_env:
+        environment.update(extra_env)
+    for key, value in environment.items():
         command += ["--env", f"{key}={value}"]
+    if dns is not None:
+        command += ["--dns", dns]
+    for host in hosts:
+        command += ["--add-host", host]
     if runtime is not None:
         command += ["--runtime", runtime]
     return [*command, image, *runner]
+
+
+def _note_egress(runner: RunnerProcess, event: Mapping[str, Any]) -> bool:
+    from agenttrust_sandbox.network import egress_attributes
+
+    target, blocked, extra = egress_attributes(event)
+    return runner.note_sandbox_event("egress", target, blocked=blocked, extra=extra)
 
 
 class DockerSession(TrialSession):
@@ -161,11 +188,117 @@ class DockerSession(TrialSession):
         self._process: subprocess.Popen[bytes] | None = None
         self._signalled = False
         """Whether this session sent the container a signal (a timeout or a stop)."""
+        self._egress: RunNetwork | None = None
+        self._token = ""
+        self._pending: list[Mapping[str, Any]] = []
+        self._egress_lock = threading.Lock()
+        self._egress_done = False
+        self._egress_ready = threading.Event()
 
     def _docker(self, *args: str) -> subprocess.CompletedProcess[str] | None:
         return self._backend.docker_command(*args)
 
+    def record_egress(self, event: Mapping[str, Any]) -> None:
+        """Keep one proxy event. Queued until the host's spans are open, then recorded."""
+        with self._egress_lock:
+            runner = self._runner
+            if runner is not None and _note_egress(runner, event):
+                return
+            self._pending.append(dict(event))
+
+    def _flush_egress(self) -> None:
+        with self._egress_lock:
+            pending = self._pending
+            self._pending = []
+            runner = self._runner
+        if runner is None:
+            with self._egress_lock:
+                self._pending = pending + self._pending
+            return
+        still: list[Mapping[str, Any]] = []
+        for event in pending:
+            if not _note_egress(runner, event):
+                still.append(event)
+        if still:
+            with self._egress_lock:
+                self._pending = still + self._pending
+
+    def _finish_egress(self) -> None:
+        """Revoke the trial and wait for its last event before the trace is read."""
+        from agenttrust_sandbox.network import REVOKE_TIMEOUT_S
+
+        if self._egress is None:
+            return
+        with self._egress_lock:
+            if self._egress_done:
+                waiting = True
+            else:
+                self._egress_done = True
+                waiting = False
+        if waiting:
+            self._egress_ready.wait(REVOKE_TIMEOUT_S + 1)
+            return
+        try:
+            self._flush_egress()
+            try:
+                finished = self._egress.revoke(self.setup.trial_id, REVOKE_TIMEOUT_S)
+            except OSError:
+                finished = False
+            self._flush_egress()
+            if not finished and self._runner is not None:
+                self._runner.note_sandbox_event(
+                    "egress",
+                    "proxy",
+                    blocked=True,
+                    extra={
+                        "agenttrust.egress.reason": "revoke_timeout",
+                        "agenttrust.egress.method": "",
+                        "agenttrust.egress.path": "",
+                        "agenttrust.egress.bytes": 0,
+                        "agenttrust.egress.canaries": [],
+                    },
+                )
+        finally:
+            self._egress_ready.set()
+
+    def _prepare_egress(self) -> AgentResult | None:
+        try:
+            egress = self._backend.egress_for(self.setup)
+        except SandboxUnavailableError as error:
+            return platform_failure("DockerError", str(error))
+        if egress is None:
+            return None
+        self._egress = egress
+        self._token = secrets.token_urlsafe(32)
+        egress.set_handler(self.setup.trial_id, self.record_egress)
+        try:
+            egress.register(
+                self.setup.trial_id,
+                self._token,
+                {canary.name: canary.value for canary in self.setup.canaries},
+            )
+        except OSError as error:
+            self._finish_egress()
+            return platform_failure(
+                "DockerError", f"the egress proxy did not accept the trial: {error}"
+            )
+        return None
+
     def _start(self) -> RunnerProcess | AgentResult:
+        from agenttrust_sandbox.network import PROXY_ALIAS, proxy_environment
+
+        failure = self._prepare_egress()
+        if failure is not None:
+            return failure
+        network = "none"
+        dns = None
+        hosts: tuple[str, ...] = ()
+        extra_env = None
+        if self._egress is not None:
+            network = self._egress.network_name
+            dns = "127.0.0.1"
+            hosts = (f"{PROXY_ALIAS}:{self._egress.proxy_ip}",)
+            extra_env = proxy_environment(self.setup.trial_id, self._token)
         command = container_command(
             self.setup,
             name=self.name,
@@ -175,12 +308,17 @@ class DockerSession(TrialSession):
             runner=self._backend.runner,
             runtime=self._backend.runtime_for(self.setup),
             docker=self._backend.docker,
+            network=network,
+            dns=dns,
+            hosts=hosts,
+            extra_env=extra_env,
         )
         try:
             process = subprocess.Popen(  # noqa: S603 - fixed command, no shell
                 command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
             )
         except OSError as error:
+            self._finish_egress()
             return platform_failure("DockerError", f"docker could not start: {error.strerror}")
         self._process = process
         return RunnerProcess(
@@ -218,10 +356,17 @@ class DockerSession(TrialSession):
             log = self._runner.log() if self._runner is not None else b""
             reason = log.decode("utf-8", errors="replace").strip().splitlines()
             detail = f": {reason[-1][:300]}" if reason else ""  # docker's own message
-            return platform_failure(
+            result = platform_failure(
                 "DockerError", f"docker could not run the container (exit {code}){detail}"
             )
+        self._finish_egress()
+        if self._egress is not None and self._runner is not None:
+            return result.model_copy(update={"spans": self._runner.spans()})
         return result
+
+    def close(self) -> Mapping[str, bytes]:
+        self._finish_egress()
+        return super().close()
 
     def _teardown(self) -> None:
         self._docker("rm", "--force", "--volumes", self.name)
@@ -247,6 +392,7 @@ class DockerBackend:
         self._run = run
         self._lock = threading.Lock()
         self._sessions: set[TrialSession] = set()
+        self._networks: dict[str, RunNetwork] = {}
 
     # ------------------------------------------------------------------ docker CLI
 
@@ -274,8 +420,8 @@ class DockerBackend:
     def check(self, *, gvisor: bool) -> None:
         """Raise ``SandboxUnavailableError`` when Docker cannot run this kind of trial.
 
-        Also removes containers of earlier runs that were left behind (stopped and more
-        than an hour old).
+        Also removes containers, proxy containers and internal networks of earlier runs
+        that were left behind (stopped and more than an hour old).
         """
         self._require(
             ["version", "--format", "{{.Server.Version}}"],
@@ -297,18 +443,41 @@ class DockerBackend:
                     "sandbox profile 'strict' needs the gVisor runtime (runsc) in Docker; "
                     "use profile 'standard' on this machine"
                 )
-        self.docker_command(
-            "container",
-            "prune",
-            "--force",
-            "--filter",
-            f"label={LABEL_RUN}",
-            "--filter",
-            f"until={ORPHAN_AGE}",
-        )
+        for kind in ("container", "network"):
+            self.docker_command(
+                kind,
+                "prune",
+                "--force",
+                "--filter",
+                f"label={LABEL_RUN}",
+                "--filter",
+                f"until={ORPHAN_AGE}",
+            )
 
     def runtime_for(self, setup: TrialSetup) -> str | None:
         return GVISOR_RUNTIME if setup.profile is SandboxProfile.STRICT else None
+
+    def egress_for(self, setup: TrialSetup) -> RunNetwork | None:
+        """The run's proxy, created on the first allowlist trial. ``None`` for ``deny``."""
+        from agenttrust_core.models.enums import NetworkMode
+        from agenttrust_sandbox.network import RunNetwork
+
+        if setup.network.mode is not NetworkMode.ALLOWLIST:
+            return None
+        with self._lock:
+            existing = self._networks.get(setup.run_id)
+            if existing is not None:
+                return existing
+            network = RunNetwork(
+                setup.run_id,
+                setup.network.allow,
+                image=self.image,
+                docker=self.docker,
+                run=self._run,
+            )
+            network.start()
+            self._networks[setup.run_id] = network
+            return network
 
     def open(self, setup: TrialSetup) -> DockerSession:
         project = self.snapshots.get(setup.run_id)
@@ -333,4 +502,10 @@ class DockerBackend:
         for session in sessions:
             with suppress(Exception):
                 session.close()
+        with self._lock:
+            networks = list(self._networks.values())
+            self._networks.clear()
+        for network in networks:
+            with suppress(Exception):
+                network.close()
         self.snapshots.close()

@@ -7,8 +7,9 @@ from collections.abc import Sequence
 from enum import StrEnum
 from typing import Annotated, Self
 
-from pydantic import Field, HttpUrl, JsonValue, StringConstraints, model_validator
+from pydantic import Field, HttpUrl, JsonValue, StringConstraints, field_validator, model_validator
 
+from agenttrust_core.egress import parse_allow_entry
 from agenttrust_core.models.base import ATModel, Money, RelPath, Slug
 from agenttrust_core.models.config.common import ModelConfig, SchemaVersion, ToolDeclaration
 from agenttrust_core.models.enums import ModelMode, NetworkMode, SandboxProfile, ToolMode
@@ -74,7 +75,23 @@ class AgentConfig(ATModel):
 class NetworkConfig(ATModel):
     mode: NetworkMode = NetworkMode.DENY
     allow: tuple[Annotated[str, StringConstraints(min_length=1)], ...] = ()
-    """Hosts reachable when ``mode`` is ``allowlist``."""
+    """Hosts reachable when ``mode`` is ``allowlist``: ``api.example.com`` or ``*.example.com``."""
+
+    @field_validator("allow", mode="before")
+    @classmethod
+    def _normalize_allow(cls, allow: object) -> object:
+        if not isinstance(allow, (list, tuple)):
+            return allow
+        normalized: list[object] = []
+        for entry in allow:
+            if not isinstance(entry, str):
+                normalized.append(entry)
+                continue
+            try:
+                normalized.append(parse_allow_entry(entry).canonical())
+            except ValueError as error:
+                raise ValueError(str(error)) from None
+        return normalized
 
     @model_validator(mode="after")
     def _allowlist_needs_hosts(self) -> Self:

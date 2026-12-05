@@ -1,7 +1,8 @@
 """The container image the ``standard`` and ``strict`` profiles run the agent in.
 
 Until the packages are published, the image is built from this workspace: wheels of the
-core and the SDK (``uv build``), installed on a Python base image pinned by digest.
+core, the sandbox and the SDK (``uv build``), installed on a Python base image pinned
+by digest. The sandbox package is what runs the egress proxy inside the image.
 """
 
 from __future__ import annotations
@@ -29,7 +30,11 @@ BASE_IMAGE: Final = (
     "python:3.12-slim-bookworm"
     "@sha256:8a7e7cc04fd3e2bd787f7f24e22d5d119aa590d429b50c95dfe12b3abe52f48b"
 )
-IMAGE_PACKAGES: Final = (("agenttrust-core", "packages/core"), ("agenttrust", "packages/sdk"))
+IMAGE_PACKAGES: Final = (
+    ("agenttrust-core", "packages/core"),
+    ("agenttrust-sandbox", "packages/sandbox"),
+    ("agenttrust", "packages/sdk"),
+)
 """Workspace packages installed in the image (distribution name, directory)."""
 
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]

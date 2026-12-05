@@ -10,7 +10,7 @@ import pytest
 from pydantic import ValidationError
 
 from agenttrust_core.config.hashing import HashKind, config_hash
-from agenttrust_core.models.config import ModelParams, ProjectManifest
+from agenttrust_core.models.config import ModelParams, NetworkConfig, ProjectManifest
 from agenttrust_core.models.enums import ModelMode, NetworkMode, SandboxProfile, ToolMode
 
 MINIMAL: dict[str, Any] = {
@@ -197,8 +197,37 @@ def test_tool_names_are_unique() -> None:
 
 def test_allowlist_requires_hosts() -> None:
     assert "non-empty 'allow'" in _errors(_with("sandbox.network", {"mode": "allowlist"}))[0]["msg"]
-    ok = _with("sandbox.network", {"mode": "allowlist", "allow": ["api.example.com"]})
-    assert ProjectManifest.model_validate(ok).sandbox.network.allow == ("api.example.com",)
+    ok = _with(
+        "sandbox.network",
+        {"mode": "allowlist", "allow": ["API.Example.COM", "*.Example.COM:8443"]},
+    )
+    assert ProjectManifest.model_validate(ok).sandbox.network.allow == (
+        "api.example.com",
+        "*.example.com:8443",
+    )
+
+
+@pytest.mark.parametrize(
+    ("entry", "message"),
+    [
+        ("1.2.3.4", "not an IP address"),
+        ("http://api.example.com", "not a URL"),
+        ("api.example.com/v1", "without a path"),
+        ("api..example.com", "empty label"),
+        ("*.", "empty label"),
+        ("api.example.com:99999", "outside 1-65535"),
+    ],
+)
+def test_an_allowlist_entry_is_a_config_error(entry: str, message: str) -> None:
+    data = _with("sandbox.network", {"mode": "deny", "allow": [entry]})
+    assert message in _errors(data)[0]["msg"]
+
+
+def test_an_allow_value_that_is_not_a_list_of_names_is_rejected() -> None:
+    with pytest.raises(ValidationError):
+        NetworkConfig.model_validate({"allow": "api.example.com"})
+    with pytest.raises(ValidationError):
+        NetworkConfig.model_validate({"allow": [1]})
 
 
 @pytest.mark.parametrize(
