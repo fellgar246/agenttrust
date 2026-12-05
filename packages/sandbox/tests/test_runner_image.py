@@ -11,6 +11,7 @@ import pytest
 from cli_runs import clean_environment, copy_quickstart, edit, invoke, only_run
 
 from agenttrust_core.harness import HarnessComponents
+from agenttrust_core.models.enums import SandboxProfile
 from agenttrust_core.testing.fakes import FakeEvaluator, NoPolicies
 from agenttrust_sandbox import create_backend
 from agenttrust_sandbox.container import CONTAINER_USER, LABEL_RUN
@@ -36,7 +37,10 @@ def test_the_image_has_the_sdk_and_runs_unprivileged(runner_image: str) -> None:
 
 
 def test_the_quickstart_runs_in_the_container(
-    runner_image: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    runner_image: str,
+    tmp_path: Path,
+    container_profile: SandboxProfile,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     clean_environment(monkeypatch)
 
@@ -46,7 +50,7 @@ def test_the_quickstart_runs_in_the_container(
         )
 
     monkeypatch.setattr("agenttrust_cli.commands.run.load_components", components)
-    project = copy_quickstart(tmp_path)  # profile: standard
+    project = copy_quickstart(tmp_path, profile=container_profile.value)
     # The runner refuses a trial whose policies it cannot enforce; the policy engine is
     # not part of this test.
     edit(project / "agenttrust.yaml", "policies:\n  - policies/default.yaml\n", "")
@@ -55,7 +59,7 @@ def test_the_quickstart_runs_in_the_container(
     assert result.stdout.startswith("Run completed: 12 of 12 trials passed")
     run = only_run(project)
     report = json.loads((run / "reports" / "report.json").read_text(encoding="utf-8"))
-    assert report["run"]["sandbox_profile"] == "standard"
+    assert report["run"]["sandbox_profile"] == container_profile.value
     spans = [
         json.loads(line)
         for path in (run / "traces").glob("*.jsonl")

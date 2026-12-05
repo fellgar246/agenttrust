@@ -55,8 +55,15 @@ def test_every_ci_action_is_pinned_by_sha() -> None:
         ref for path in _ACTION_FILES for ref in USES_RE.findall(path.read_text(encoding="utf-8"))
     ]
     assert refs, "the workflow is expected to use actions"
-    unpinned = [ref for ref in refs if not SHA_RE.match(ref.rpartition("@")[2])]
+    # A `./` action is this repository. Third-party actions are pinned by commit SHA.
+    local = [ref for ref in refs if ref.startswith("./")]
+    remote = [ref for ref in refs if ref not in local]
+    unpinned = [ref for ref in remote if not SHA_RE.match(ref.rpartition("@")[2])]
     assert unpinned == []
+    missing = [
+        ref for ref in local if not (REPO_ROOT / ref.removeprefix("./") / "action.yml").is_file()
+    ]
+    assert missing == []
 
 
 def test_ci_token_is_read_only() -> None:

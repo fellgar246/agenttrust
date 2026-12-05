@@ -1,7 +1,7 @@
 """The isolation battery: what a hostile agent tries first must fail inside the container.
 
 Opt-in (``pytest -m docker``). The fake runner's ``escape`` behavior makes every attempt
-once, in one container with the ``standard`` profile, and reports which were blocked.
+once per profile (``standard`` and ``strict``) and reports which were blocked.
 """
 
 from __future__ import annotations
@@ -42,7 +42,11 @@ ATTEMPTS = (
 
 
 @pytest.fixture(scope="module")
-def attempts(image: str, tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, Any]]:
+def attempts(
+    image: str,
+    container_profile: SandboxProfile,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[dict[str, Any]]:
     project = tmp_path_factory.mktemp("project")
     (project / "app.py").write_text("def run(): ...\n", "utf-8")
     backend = ProfileBackend(
@@ -51,9 +55,7 @@ def attempts(image: str, tmp_path_factory: pytest.TempPathFactory) -> Iterator[d
         image=image,
         container_runner=("python", "-I", "/opt/agenttrust/fake_runner.py", "escape"),
     )
-    setup = make_setup(
-        project, profile=SandboxProfile.STANDARD, limits=SandboxLimits(timeout_s=120)
-    )
+    setup = make_setup(project, profile=container_profile, limits=SandboxLimits(timeout_s=120))
     session = backend.open(setup)
     try:
         result = session.run(make_invocation(setup))

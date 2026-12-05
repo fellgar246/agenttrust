@@ -52,7 +52,9 @@ def _project(tmp_path: Path, *, guarded: bool = True) -> Path:
     shutil.rmtree(root / ".agenttrust", ignore_errors=True)
     manifest = root / "agenttrust.yaml"
     manifest.write_text(
-        manifest.read_text(encoding="utf-8").replace("profile: standard", "profile: none", 1),
+        manifest.read_text(encoding="utf-8").replace(
+            "profile: ${SANDBOX_PROFILE:-standard}", "profile: none", 1
+        ),
         encoding="utf-8",
     )
     if not guarded:

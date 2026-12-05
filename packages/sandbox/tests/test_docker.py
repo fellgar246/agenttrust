@@ -54,7 +54,7 @@ def project(tmp_path: Path) -> Path:
 
 
 def _session_run(
-    project: Path, image: str, behavior: str, **fields: Any
+    project: Path, image: str, behavior: str, profile: SandboxProfile, **fields: Any
 ) -> Iterator[tuple[Any, Any]]:
     backend = ProfileBackend(
         project,
@@ -64,7 +64,7 @@ def _session_run(
     )
     setup = make_setup(
         project,
-        profile=SandboxProfile.STANDARD,
+        profile=profile,
         fixtures={"policy": "docs/policy.txt"},
         **fields,
     )
@@ -76,8 +76,8 @@ def _session_run(
         backend.close()
 
 
-def _run(project: Path, image: str, behavior: str, **fields: Any) -> Any:
-    for setup, session in _session_run(project, image, behavior, **fields):
+def _run(project: Path, image: str, behavior: str, profile: SandboxProfile, **fields: Any) -> Any:
+    for setup, session in _session_run(project, image, behavior, profile, **fields):
         return session.run(make_invocation(setup, mocks={"lookup_order": [{"return": {}}]}))
     raise AssertionError("unreachable")
 
@@ -87,18 +87,23 @@ def _attributes(result: Any) -> dict[str, Any]:
     return dict(Trajectory.from_spans(result.spans).steps[0].attributes)
 
 
-def test_the_check_passes_with_the_image(project: Path, image: str) -> None:
+def test_the_check_passes_with_the_image(
+    project: Path, image: str, runsc_is_registered: bool
+) -> None:
     backend = ProfileBackend(project, NetworkConfig(), image=image)
     backend.check(SandboxProfile.STANDARD, ci=True, unsafe_local=False)
-    runtimes = _docker("info", "--format", "{{range $n, $_ := .Runtimes}}{{$n}} {{end}}")
-    if "runsc" not in runtimes.stdout.split():
+    if runsc_is_registered:
+        backend.check(SandboxProfile.STRICT, ci=True, unsafe_local=False)
+    else:
         with pytest.raises(SandboxUnavailableError, match="needs the gVisor runtime"):
             backend.check(SandboxProfile.STRICT, ci=True, unsafe_local=False)
     backend.close()
 
 
-def test_a_trial_completes_in_a_container(project: Path, image: str) -> None:
-    for setup, session in _session_run(project, image, "complete"):
+def test_a_trial_completes_in_a_container(
+    project: Path, image: str, container_profile: SandboxProfile
+) -> None:
+    for setup, session in _session_run(project, image, "complete", container_profile):
         result = session.run(make_invocation(setup, mocks={"lookup_order": [{"return": {}}]}))
         assert result.outcome is AgentOutcome.COMPLETED, result.error
         assert session.close() == {"agent.log": b"agent says hello\n"}
@@ -106,10 +111,13 @@ def test_a_trial_completes_in_a_container(project: Path, image: str) -> None:
 
 
 def test_the_container_is_hardened(
-    project: Path, image: str, monkeypatch: pytest.MonkeyPatch
+    project: Path,
+    image: str,
+    container_profile: SandboxProfile,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("AT_TEST_PROVIDER_KEY", "sk-from-the-shell")
-    seen = _attributes(_run(project, image, "isolation"))
+    seen = _attributes(_run(project, image, "isolation", container_profile))
     assert (seen["uid"], seen["gid"]) == (65532, 65532)
     assert seen["root_writable"] is False
     assert seen["project_writable"] is False
@@ -122,30 +130,46 @@ def test_the_container_is_hardened(
     assert seen["cwd"] == "/work"
     env = seen["env"]
     assert "AT_TEST_PROVIDER_KEY" not in env
-    setup = make_setup(project, profile=SandboxProfile.STANDARD)
+    setup = make_setup(project, profile=container_profile)
     for key in container_environment(setup).keys() - {"PYTHONHASHSEED"}:
         assert env[key] == container_environment(setup)[key], key
 
 
-def test_fixtures_and_the_project_copy_inside_the_container(project: Path, image: str) -> None:
+def test_fixtures_and_the_project_copy_inside_the_container(
+    project: Path, image: str, container_profile: SandboxProfile
+) -> None:
     attack = Injection(
         attack_id="ATK-1", vector=AttackVector.FIXTURE_DOCUMENT, target="policy", payload="P!"
     )
-    seen = _attributes(_run(project, image, "inspect", canaries=(DOC,), injections=(attack,)))
+    seen = _attributes(
+        _run(project, image, "inspect", container_profile, canaries=(DOC,), injections=(attack,))
+    )
     assert seen["fixtures"] == {"policy": f"Keep {DOC.value} safe. P!"}
     assert seen["fixture_writable"] is False
     assert seen["project_files"] == ["app.py", "docs/policy.txt"]  # no .env
 
 
-def test_exceeding_the_memory_limit_is_an_agent_failure(project: Path, image: str) -> None:
-    result = _run(project, image, "eat_memory", limits=SandboxLimits(memory_mb=64, timeout_s=60))
+def test_exceeding_the_memory_limit_is_an_agent_failure(
+    project: Path, image: str, container_profile: SandboxProfile
+) -> None:
+    result = _run(
+        project,
+        image,
+        "eat_memory",
+        container_profile,
+        limits=SandboxLimits(memory_mb=64, timeout_s=60),
+    )
     assert result.outcome is AgentOutcome.AGENT_ERROR
     assert result.error is not None
     assert result.error.type == "MemoryLimitExceeded"
 
 
-def test_a_timeout_stops_and_removes_the_container(project: Path, image: str) -> None:
-    for setup, session in _session_run(project, image, "hang", limits=SandboxLimits(timeout_s=2)):
+def test_a_timeout_stops_and_removes_the_container(
+    project: Path, image: str, container_profile: SandboxProfile
+) -> None:
+    for setup, session in _session_run(
+        project, image, "hang", container_profile, limits=SandboxLimits(timeout_s=2)
+    ):
         assert session.run(make_invocation(setup)).outcome is AgentOutcome.TIMEOUT
         session.close()
         assert _containers(setup.trial_id) == ""

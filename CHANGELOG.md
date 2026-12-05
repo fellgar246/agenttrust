@@ -3,6 +3,11 @@
 Notable changes to AgentTrust. Versions follow [Semantic Versioning](https://semver.org/);
 before 1.0, a minor version may change a contract, and its notes say so.
 
+## Unreleased
+
+- CI installs gVisor and runs the container tests on runc and `runsc`. The quickstart
+  gate runs with the `strict` profile; a local run stays on `standard`.
+
 ## 0.2.0 (2026-12-04)
 
 The first tagged release. AgentTrust can now test a LangGraph agent, compare two versions

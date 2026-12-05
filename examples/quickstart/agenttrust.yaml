@@ -29,7 +29,7 @@ agent:
       risk: high
       side_effects: true
 sandbox:
-  profile: standard   # hardened container; strict adds gVisor (Linux only)
+  profile: ${SANDBOX_PROFILE:-standard}   # strict adds gVisor and is Linux only; CI sets SANDBOX_PROFILE=strict. Local runs keep standard.
   network: { mode: deny }
 defaults:
   repeat: 3

@@ -20,6 +20,10 @@ uv run pytest -m integration   # slower checks that need git and pre-commit
 uv run pytest -m docker        # the sandbox container, with a running Docker daemon
 ```
 
+CI runs those container tests with runc and gVisor, and the quickstart gate with `strict`.
+On Linux, install gVisor and run `sudo runsc install` so `pytest -m docker` includes the
+`strict` cases. Without `runsc` they are skipped.
+
 The JSON Schemas in [`schemas/`](schemas/) are generated from the models. After changing a
 model, regenerate and commit them; CI and the pre-commit hook fail if they are out of date:
 

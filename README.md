@@ -102,8 +102,11 @@ Report: .agenttrust/runs/run_.../reports/report.html
   new projects): non-root user, no capabilities, read-only root filesystem, no network,
   memory, CPU and process limits, the project mounted read-only without `.env` files.
   Profile `strict` adds the gVisor runtime (`runsc`, Linux only) and is refused where it
-  is missing. Docker must be running, and the runner image built once from a clone of
-  this repository with `uv run python -m agenttrust_sandbox.images build`.
+  is missing. CI runs the container tests with runc and gVisor, and the quickstart gate
+  with `strict`. On Linux, with `runsc` registered in Docker (`sudo runsc install` after
+  installing gVisor), `uv run pytest -m docker` runs both profiles; without `runsc` the
+  `strict` cases are skipped. Docker must be running, and the runner image built once
+  from a clone of this repository with `uv run python -m agenttrust_sandbox.images build`.
 - The `none` sandbox profile runs the agent on your machine without isolation: it needs
   `--unsafe-local` and is refused in CI. The agent still gets an environment without your
   shell variables, a fresh working directory per trial and a read-only copy of the

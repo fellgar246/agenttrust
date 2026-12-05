@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
 import pytest
 from sandbox_helpers import FAKE_RUNNER
 
+from agenttrust_core.models.enums import SandboxProfile
 from agenttrust_sandbox.container import CONTAINER_USER, RUNNER_IMAGE
 from agenttrust_sandbox.images import (
     BASE_IMAGE,
@@ -31,6 +33,47 @@ def docker_running() -> bool:
     except (OSError, subprocess.TimeoutExpired):
         return False
     return result.returncode == 0
+
+
+def runsc_registered() -> bool:
+    """Whether Docker lists the gVisor runtime (``runsc``)."""
+    try:
+        result = subprocess.run(
+            ["docker", "info", "--format", "{{range $name, $_ := .Runtimes}}{{$name}} {{end}}"],  # noqa: S607
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0 and "runsc" in result.stdout.split()
+
+
+@pytest.fixture(
+    scope="session",
+    params=(SandboxProfile.STANDARD, SandboxProfile.STRICT),
+    ids=("standard", "strict"),
+)
+def container_profile(request: pytest.FixtureRequest) -> SandboxProfile:
+    """Profile for a real container trial. ``strict`` needs ``runsc`` in Docker.
+
+    ``AGENTTRUST_REQUIRE_GVISOR=1`` turns a missing runtime into a failure, so CI
+    cannot skip the gVisor run.
+    """
+    profile: SandboxProfile = request.param
+    if profile is SandboxProfile.STRICT and not runsc_registered():
+        message = "runsc is not registered in Docker"
+        if os.environ.get("AGENTTRUST_REQUIRE_GVISOR") == "1":
+            pytest.fail(message)
+        pytest.skip(message)
+    return profile
+
+
+@pytest.fixture(scope="session")
+def runsc_is_registered() -> bool:
+    """The runtime check, for tests that branch instead of skipping."""
+    return runsc_registered()
 
 
 @pytest.fixture(scope="session")

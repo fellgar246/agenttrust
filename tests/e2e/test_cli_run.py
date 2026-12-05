@@ -59,7 +59,9 @@ def project(tmp_path: Path) -> Path:
     (root / ".env").unlink(missing_ok=True)
     manifest = root / "agenttrust.yaml"
     manifest.write_text(
-        manifest.read_text(encoding="utf-8").replace("profile: standard", "profile: none", 1),
+        manifest.read_text(encoding="utf-8").replace(
+            "profile: ${SANDBOX_PROFILE:-standard}", "profile: none", 1
+        ),
         encoding="utf-8",
     )
     return root

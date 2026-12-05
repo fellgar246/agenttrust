@@ -1,0 +1,48 @@
+name: Install gVisor
+description: >-
+  Install a pinned gVisor release and register runsc as a Docker runtime.
+  The release publishes runsc, containerd-shim-runsc-v1 and gvisor-bin in one
+  archive, with a .sha512 file next to that archive.
+
+inputs:
+  release:
+    description: Dated gVisor release, for example 20261130.0.
+    required: false
+    default: "20261130.0"
+
+runs:
+  using: composite
+  steps:
+    - name: Install runsc and register it with Docker
+      shell: bash
+      run: |
+        set -euo pipefail
+        arch="$(uname -m)"
+        case "$arch" in
+          x86_64|aarch64) ;;
+          *) echo "unsupported architecture: $arch" >&2; exit 1 ;;
+        esac
+        release="${{ inputs.release }}"
+        base="https://storage.googleapis.com/gvisor/releases/release/${release}/${arch}"
+        work="$(mktemp -d)"
+        trap 'rm -rf "$work"' EXIT
+        curl -fsSL -o "$work/gvisor.tar.zstd" "$base/gvisor.tar.zstd"
+        curl -fsSL -o "$work/gvisor.tar.zstd.sha512" "$base/gvisor.tar.zstd.sha512"
+        (cd "$work" && sha512sum --check --strict gvisor.tar.zstd.sha512)
+        sudo tar --zstd -xf "$work/gvisor.tar.zstd" -C /usr/local/bin
+        sudo chmod 0755 /usr/local/bin/runsc /usr/local/bin/containerd-shim-runsc-v1
+        sudo chmod -R a+rX /usr/local/bin/gvisor-bin
+        sudo /usr/local/bin/runsc install
+        sudo systemctl restart docker
+        runtimes=""
+        for _ in $(seq 1 30); do
+          if runtimes="$(docker info --format '{{range $name, $_ := .Runtimes}}{{$name}} {{end}}')"; then
+            break
+          fi
+          sleep 1
+        done
+        echo "docker runtimes: ${runtimes}"
+        case " ${runtimes} " in
+          *" runsc "*) ;;
+          *) echo "runsc is not registered in Docker" >&2; exit 1 ;;
+        esac

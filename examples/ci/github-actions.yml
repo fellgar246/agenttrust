@@ -2,9 +2,10 @@
 # The repository's own CI runs the same jobs on examples/quickstart.
 # A failing suite (exit 1 from `agenttrust run`) does not fail the job; the gate decides.
 # Exit 2 does: the run did not finish. GitLab CI is not part of this template.
-# The quickstart uses the standard sandbox profile, which runs each trial in the
-# AgentTrust runner image. The image is not published yet: the job builds it from
-# the AgentTrust workspace (a clone of the AgentTrust repository).
+# The quickstart defaults to the standard sandbox profile. This repository's CI sets
+# SANDBOX_PROFILE=strict (gVisor, Linux only). Each trial runs in the AgentTrust runner
+# image. The image is not published yet: the job builds it from the AgentTrust
+# workspace (a clone of the AgentTrust repository).
 name: Gate
 
 on:

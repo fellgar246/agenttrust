@@ -153,20 +153,23 @@ jobs:
       - name: False positives and interval coverage under the null
         run: uv run pytest -m stats packages/core/tests/stats
 
-  sandbox: # the hardened container for real (Docker on a Linux runner)
+  sandbox: # the hardened container for real, on runc and gVisor
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
+    env:
+      AGENTTRUST_REQUIRE_GVISOR: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/install-gvisor
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           version: ${{ env.UV_VERSION }}
           python-version: "3.12"
           enable-cache: true
       - run: uv sync
-      - name: Container tests (they build the runner image from this workspace)
+      - name: Container tests on runc and gVisor (they build the runner image from this workspace)
         run: uv run pytest -m docker packages/sandbox packages/core/tests/docker
 
   coverage:
@@ -229,15 +232,18 @@ jobs:
       - name: Pre-commit hooks reject a leaked key (this repository and init projects)
         run: uv run pytest -m integration tests/repo tests/e2e
 
-  gate: # the quickstart, decided by the production gate; see examples/ci/github-actions.yml
+  gate: # the quickstart on gVisor, decided by the production gate; see examples/ci/github-actions.yml
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: read
+    env:
+      SANDBOX_PROFILE: strict # every step that loads the quickstart sees the same profile
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/install-gvisor
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           version: ${{ env.UV_VERSION }}
@@ -255,6 +261,23 @@ jobs:
           if [ "$status" -eq 2 ]; then
             exit 2
           fi
+      - name: The stored run used the strict profile
+        run: |
+          run_id=$(uv run agenttrust runs list --project examples/quickstart --format json --limit 1 \
+            | uv run python -c 'import json,sys; print(json.load(sys.stdin)[0]["run_id"])')
+          uv run python - "$run_id" <<'EOF'
+          import json, sys
+          from pathlib import Path
+          run_id = sys.argv[1]
+          manifest = json.loads(
+              Path(f"examples/quickstart/.agenttrust/runs/{run_id}/manifest.json").read_text(
+                  encoding="utf-8"
+              )
+          )
+          profile = manifest["run"]["sandbox_profile"]
+          if profile != "strict":
+              raise SystemExit(f"run {run_id} used sandbox profile {profile!r}, expected 'strict'")
+          EOF
       # Four cases at 100% cannot show a success rate of 0.9 or 0.95, so staging is
       # inconclusive and production fails only because it requires staging.
       - name: Check the production gate
