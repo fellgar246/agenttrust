@@ -107,6 +107,13 @@ Report: .agenttrust/runs/run_.../reports/report.html
   installing gVisor), `uv run pytest -m docker` runs both profiles; without `runsc` the
   `strict` cases are skipped. Docker must be running, and the runner image built once
   from a clone of this repository with `uv run python -m agenttrust_sandbox.images build`.
+  That image's base is pinned by digest in `runner-python.Dockerfile`, and Dependabot
+  updates the digest monthly. The `sandbox` job scans the built image and fails when a
+  critical vulnerability has a fix. To accept one, add its CVE to `.trivyignore`, one
+  per line, with a comment that says why it is ignored and when to revisit it. A failed
+  build shows the error from the failing step. When Docker's disk is full, the message
+  says so: `docker system df` shows what uses it, and `docker image prune` or
+  `docker builder prune` removes unused images or build cache.
 - `sandbox.limits.max_blocked` (default 20) is how many blocked sandbox events one
   trial may record: a refused egress request, a resource or protocol event, and an
   audit event the container profile treats as blocked. One more ends the trial. The

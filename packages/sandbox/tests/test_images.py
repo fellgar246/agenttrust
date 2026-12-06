@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 from importlib.metadata import version
 from pathlib import Path
@@ -33,15 +34,16 @@ def test_the_runner_image_is_tagged_with_the_installed_version() -> None:
 
 
 class Recorder:
-    def __init__(self, fail: str | None = None, stderr: str = "") -> None:
+    def __init__(self, fail: str | None = None, stderr: str = "", stdout: str = "") -> None:
         self.calls: list[list[str]] = []
         self.fail = fail
         self.stderr = stderr
+        self.stdout = stdout
 
     def __call__(self, args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         self.calls.append(args)
         if self.fail is not None and args[0] == self.fail:
-            return subprocess.CompletedProcess(args, 2, stdout="", stderr=self.stderr)
+            return subprocess.CompletedProcess(args, 2, stdout=self.stdout, stderr=self.stderr)
         if args[:2] == ["uv", "build"]:
             out = Path(args[args.index("--out-dir") + 1])
             (out / f"{args[3].replace('-', '_')}-0.0.0-py3-none-any.whl").write_bytes(b"w")
@@ -50,10 +52,16 @@ class Recorder:
 
 def test_the_dockerfile_uses_the_pinned_base_and_an_unprivileged_user() -> None:
     dockerfile = runner_dockerfile()
-    assert dockerfile.splitlines()[2] == f"FROM {BASE_IMAGE}"
-    assert "@sha256:" in BASE_IMAGE
+    froms = [line for line in dockerfile.splitlines() if line.startswith("FROM ")]
+    assert froms == [f"FROM {BASE_IMAGE}"]
+    assert re.fullmatch(r"\S+@sha256:[0-9a-f]{64}", BASE_IMAGE)
     assert "USER 65532:65532" in dockerfile
     assert "{base_image}" not in dockerfile
+    assert images._base_image(dockerfile) == BASE_IMAGE
+    with pytest.raises(ImageBuildError, match="exactly one FROM"):
+        images._base_image("USER root\n")
+    with pytest.raises(ImageBuildError, match="exactly one FROM"):
+        images._base_image("FROM one\nFROM two\n")
 
 
 def test_the_workspace_is_found_from_inside_it(tmp_path: Path) -> None:
@@ -74,10 +82,17 @@ def test_the_image_needs_every_package() -> None:
 def test_a_build_makes_wheels_then_the_image(tmp_path: Path) -> None:
     run = Recorder()
     build_runner_image(tmp_path, workspace=REPO, packages=PRESENT, run=run)
-    assert [call[:4] for call in run.calls] == [
+    assert [call[:4] for call in run.calls[:2]] == [
         ["uv", "build", "--package", "agenttrust-core"],
         ["uv", "build", "--package", "agenttrust-cli"],
-        ["docker", "build", "--tag", RUNNER_IMAGE],
+    ]
+    assert run.calls[2][:6] == [
+        "docker",
+        "build",
+        "--progress",
+        "plain",
+        "--tag",
+        RUNNER_IMAGE,
     ]
     assert (tmp_path / "Dockerfile").read_text("utf-8") == runner_dockerfile()
     assert not (tmp_path / "wheels").exists()  # removed once the image is built
@@ -87,7 +102,7 @@ def test_a_build_makes_wheels_then_the_image(tmp_path: Path) -> None:
     ("fail", "message"),
     [
         ("uv", "uv build of agenttrust-core failed (exit 2): boom"),
-        ("docker", f"docker build of {RUNNER_IMAGE} failed (exit 2): boom"),
+        ("docker", f"docker build of {RUNNER_IMAGE} failed (exit 2): warning\nboom"),
     ],
 )
 def test_build_failures_explain_themselves(tmp_path: Path, fail: str, message: str) -> None:
@@ -95,6 +110,150 @@ def test_build_failures_explain_themselves(tmp_path: Path, fail: str, message: s
         build_runner_image(
             tmp_path, workspace=REPO, packages=PRESENT, run=Recorder(fail, "warning\nboom\n")
         )
+
+
+_DISK_HINT = (
+    "Docker's disk is full; `docker system df` shows what uses it, and unused "
+    "images or build cache can be removed with `docker image prune` or "
+    "`docker builder prune`"
+)
+
+_NO_SPACE_CAUSE = (
+    "#3 1.204 ERROR: Could not install packages due to an OSError: "
+    "[Errno 28] No space left on device"
+)
+_NO_SPACE_STEP = (
+    'ERROR: failed to solve: process "/bin/sh -c python -m pip install" '
+    "did not complete successfully: exit code: 1"
+)
+_NO_SPACE = "\n".join(
+    (
+        "#2 [1/3] FROM docker.io/library/python:3.12-slim-bookworm",
+        "#2 sha256:abc123 10.00MB / 28.24MB 2.1s",
+        "#2 1.00MB / 28.24MB",
+        "#3 [2/3] RUN python -m pip install --no-cache-dir /tmp/wheels/agenttrust_core.whl",
+        _NO_SPACE_CAUSE,
+        (
+            '#3 ERROR: process "/bin/sh -c python -m pip install" '
+            "did not complete successfully: exit code: 1"
+        ),
+        "------",
+        " > [2/3] RUN python -m pip install:",
+        (
+            "1.204 ERROR: Could not install packages due to an OSError: "
+            "[Errno 28] No space left on device"
+        ),
+        "------",
+        _NO_SPACE_STEP,
+        "View build details: docker-desktop://dashboard/build/default/default/abc123",
+    )
+)
+
+
+def _failed(output: str) -> str:
+    return f"docker build of tag failed (exit 2): {output}"
+
+
+def test_a_buildkit_failure_names_the_cause_and_a_full_disk(tmp_path: Path) -> None:
+    detail = f"{_NO_SPACE_CAUSE}\n{_NO_SPACE_STEP}\n{_DISK_HINT}"
+    with pytest.raises(ImageBuildError, match=re.escape(_failed(detail))):
+        docker_build(
+            tmp_path,
+            "tag",
+            run=Recorder("docker", stderr="transferring context\n", stdout=_NO_SPACE),
+        )
+
+
+def test_an_error_in_another_step_is_the_cause(tmp_path: Path) -> None:
+    output = """\
+#2 [1/2] RUN true
+#2 DONE 0.1s
+#4 [2/2] RUN python -m pip install other
+error: Could not find a version that satisfies the requirement missing
+#4 ERROR: process "/bin/sh -c pip" did not complete successfully: exit code: 1
+the summary repeats a warning
+ERROR: failed to solve: process "/bin/sh -c pip" did not complete successfully: exit code: 1
+View build details: docker-desktop://dashboard/build/other
+"""
+    cause = "error: Could not find a version that satisfies the requirement missing"
+    step = (
+        'ERROR: failed to solve: process "/bin/sh -c pip" '
+        "did not complete successfully: exit code: 1"
+    )
+    with pytest.raises(ImageBuildError, match=re.escape(_failed(f"{cause}\n{step}"))):
+        docker_build(tmp_path, "tag", run=Recorder("docker", stdout=output))
+
+
+def test_a_build_without_an_error_line_keeps_the_last_lines(tmp_path: Path) -> None:
+    output = """\
+
+#1 [internal] load build definition from Dockerfile
+#1 sha256:deadbeef 1.00MB / 2.00MB
+#1 1.00MB / 2.00MB
+downloading [====>    ] 40%
+one
+two
+three
+four
+five
+six
+View build details: docker-desktop://dashboard/build/x
+
+"""
+    with pytest.raises(ImageBuildError, match=re.escape(_failed("two\nthree\nfour\nfive\nsix"))):
+        docker_build(tmp_path, "tag", run=Recorder("docker", stderr=output))
+
+
+def test_a_step_that_fails_without_an_error_line_shows_what_it_printed(
+    tmp_path: Path,
+) -> None:
+    step = (
+        'ERROR: failed to solve: process "/bin/sh -c python -c ..." '
+        "did not complete successfully: exit code: 1"
+    )
+    output = "\n".join(
+        (
+            "#4 [1/2] FROM docker.io/library/base",
+            "#4 DONE 0.0s",
+            "#5 [2/2] RUN python -c \"import sys; sys.exit('boom')\"",
+            "#5 0.091 starting",
+            "#5 0.120 boom: the step failed",
+            (
+                '#5 ERROR: process "/bin/sh -c python -c ..." '
+                "did not complete successfully: exit code: 1"
+            ),
+            "------",
+            step,
+            "View build details: docker-desktop://dashboard/build/x",
+        )
+    )
+    expected = _failed(f"starting\nboom: the step failed\n{step}")
+    with pytest.raises(ImageBuildError, match=re.escape(expected)):
+        docker_build(tmp_path, "tag", run=Recorder("docker", stdout=output))
+
+
+def test_a_failed_step_that_printed_nothing_keeps_the_buildkit_line(tmp_path: Path) -> None:
+    line = '#5 ERROR: process "/bin/sh -c false" did not complete successfully: exit code: 1'
+    with pytest.raises(ImageBuildError, match=re.escape(_failed(line))):
+        docker_build(tmp_path, "tag", run=Recorder("docker", stderr=line))
+
+
+def test_the_failing_step_is_reported_once(tmp_path: Path) -> None:
+    line = 'ERROR: failed to solve: process "gcc" did not complete successfully: exit code: 1'
+    with pytest.raises(ImageBuildError, match=re.escape(_failed(line))):
+        docker_build(tmp_path, "tag", run=Recorder("docker", stderr=line))
+
+
+def test_a_full_disk_mentioned_only_on_the_desktop_link_still_hints(tmp_path: Path) -> None:
+    output = "View build details: docker-desktop://x No space left on device\n"
+    with pytest.raises(ImageBuildError, match=re.escape(_failed(_DISK_HINT))):
+        docker_build(tmp_path, "tag", run=Recorder("docker", stderr=output))
+
+
+def test_a_long_build_error_is_capped(tmp_path: Path) -> None:
+    line = "ERROR: " + ("x" * 2000)
+    with pytest.raises(ImageBuildError, match=re.escape(_failed("ERROR: " + ("x" * 993)))):
+        docker_build(tmp_path, "tag", run=Recorder("docker", stderr=line))
 
 
 def test_a_failure_without_output(tmp_path: Path) -> None:

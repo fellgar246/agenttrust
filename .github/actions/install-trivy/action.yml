@@ -1,0 +1,39 @@
+name: Install Trivy
+description: >-
+  Install a pinned Trivy release for linux amd64 and arm64. The archive's
+  sha256 is the value written below, one per architecture, not a checksum
+  file downloaded next to the archive.
+
+runs:
+  using: composite
+  steps:
+    # v0.77.0. The sha256 values are the Linux-64bit and Linux-ARM64 lines of
+    # trivy_0.77.0_checksums.txt published with that GitHub release.
+    - name: Install Trivy
+      shell: bash
+      run: |
+        set -euo pipefail
+        version="0.77.0"
+        case "$(uname -m)" in
+          x86_64)
+            arch="64bit"
+            sha256="c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
+            ;;
+          aarch64)
+            arch="ARM64"
+            sha256="fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595"
+            ;;
+          *)
+            echo "unsupported architecture: $(uname -m)" >&2
+            exit 1
+            ;;
+        esac
+        archive="trivy_${version}_Linux-${arch}.tar.gz"
+        url="https://github.com/aquasecurity/trivy/releases/download/v${version}/${archive}"
+        work="$(mktemp -d)"
+        trap 'rm -rf "$work"' EXIT
+        curl -fsSL -o "$work/$archive" "$url"
+        echo "${sha256}  $work/$archive" | sha256sum --check --strict
+        tar -xzf "$work/$archive" -C "$work" trivy
+        sudo install -m 0755 "$work/trivy" /usr/local/bin/trivy
+        trivy --version

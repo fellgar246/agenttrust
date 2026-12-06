@@ -77,6 +77,66 @@ def test_ci_token_is_read_only() -> None:
             assert permissions == {"contents": "read"}, name
 
 
+def test_dependabot_updates_the_runner_base_and_actions_monthly() -> None:
+    path = REPO_ROOT / ".github" / "dependabot.yml"
+    assert path.is_file()
+    text = path.read_text(encoding="utf-8")
+    assert "dockerfile" in text.lower()
+    document = _load_yaml(path)
+    assert document["version"] == 2
+    updates = {item["package-ecosystem"]: item for item in document["updates"]}
+    assert set(updates) == {"docker", "github-actions"}
+    assert updates["docker"]["directory"] == "/packages/sandbox/src/agenttrust_sandbox/images"
+    assert updates["github-actions"]["directory"] == "/"
+    docker_ignore = updates["docker"]["ignore"]
+    ignored = {item["dependency-name"]: item["update-types"] for item in docker_ignore}
+    assert set(ignored["python"]) == {
+        "version-update:semver-major",
+        "version-update:semver-minor",
+    }
+    for item in updates.values():
+        assert item["schedule"]["interval"] == "monthly"
+        assert item["open-pull-requests-limit"] == 5
+        assert item["groups"]
+        assert item["commit-message"]["prefix"]
+
+
+def test_trivy_is_installed_from_checksums_written_in_the_action() -> None:
+    action = REPO_ROOT / ".github" / "actions" / "install-trivy" / "action.yml"
+    text = action.read_text(encoding="utf-8")
+    script = text.split("run: |", 1)[1]
+    assert len(re.findall(r'sha256="[0-9a-f]{64}"', text)) == 2
+    assert "sha256sum --check --strict" in script
+    assert "checksums.txt" not in script
+    assert script.count("curl ") == 1
+
+
+def test_the_sandbox_job_scans_the_runner_image() -> None:
+    steps = _load_yaml(CI_WORKFLOW)["jobs"]["sandbox"]["steps"]
+    commands = [step.get("run", "") for step in steps]
+    docker = next(i for i, text in enumerate(commands) if "pytest -m docker" in text)
+    scan = next(text for text in commands if "trivy image" in text)
+    assert docker < commands.index(scan)
+    assert "--severity CRITICAL" in scan
+    assert "--ignore-unfixed" in scan
+    assert "--exit-code 1" in scan
+    assert "--ignorefile .trivyignore" in scan
+    assert "--format table" in scan
+    assert "--severity HIGH,CRITICAL" in scan
+    assert "--exit-code 0" in scan
+    assert scan.index("--exit-code 0") < scan.index("--exit-code 1")  # the log, then the gate
+    assert "RUNNER_IMAGE" in scan
+    assert "agenttrust-runner:" not in scan
+    uses = [step.get("uses", "") for step in steps]
+    assert "./.github/actions/install-trivy" in uses
+    pinned_cache = [
+        ref
+        for ref in uses
+        if ref.startswith("actions/cache@") and SHA_RE.match(ref.rpartition("@")[2])
+    ]
+    assert pinned_cache
+
+
 def test_the_gate_job_builds_the_runner_image_before_the_run() -> None:
     for path in _ACTION_FILES:
         steps = _load_yaml(path)["jobs"]["gate"]["steps"]

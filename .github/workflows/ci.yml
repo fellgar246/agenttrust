@@ -172,6 +172,28 @@ jobs:
       - run: uv sync
       - name: Container tests on runc and gVisor (they build the runner image from this workspace)
         run: uv run pytest -m docker packages/sandbox packages/core/tests/docker
+      - uses: ./.github/actions/install-trivy
+      - name: Week of the Trivy database cache
+        id: trivy-week
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.cache/trivy
+          key: trivy-db-${{ steps.trivy-week.outputs.week }}
+      - name: Scan the runner image
+        env:
+          TRIVY_CACHE_DIR: ${{ github.workspace }}/.cache/trivy
+        run: |
+          tag="$(uv run python -c 'from agenttrust_sandbox.container import RUNNER_IMAGE; print(RUNNER_IMAGE)')"
+          if ! docker image inspect "$tag" >/dev/null 2>&1; then
+            uv run python -m agenttrust_sandbox.images build
+          fi
+          # High and critical, for the log only: what is coming, even when the gate fails.
+          trivy image --severity HIGH,CRITICAL --exit-code 0 \
+            --ignorefile .trivyignore --format table "$tag"
+          # The gate: a critical CVE that already has a fix.
+          trivy image --severity CRITICAL --ignore-unfixed --exit-code 1 \
+            --ignorefile .trivyignore --format table "$tag"
 
   coverage:
     runs-on: ubuntu-latest

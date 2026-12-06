@@ -1,0 +1,33 @@
+version: 2
+updates:
+  # Dependabot's docker updater reads files whose name contains "dockerfile"
+  # (case-insensitive). runner-python.Dockerfile is the pinned base image.
+  - package-ecosystem: docker
+    directory: /packages/sandbox/src/agenttrust_sandbox/images
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps(docker): runner base image"
+    ignore:
+      # Only the digest of python:3.12-slim-bookworm moves. A new Python minor version
+      # is a deliberate change, made by hand.
+      - dependency-name: python
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+    groups:
+      runner-base:
+        patterns:
+          - "*"
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps(github-actions): pinned actions"
+    groups:
+      actions:
+        patterns:
+          - "*"
