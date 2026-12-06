@@ -11,7 +11,7 @@ from experiment_runs import TrialSpec, make_run, persist
 
 from agenttrust_core.gates import check_gate, render_gate_junit, render_summary, render_text
 from agenttrust_core.models.config import GateFile, ThresholdCondition
-from agenttrust_core.models.domain import ConditionResult, Finding, GateDecision
+from agenttrust_core.models.domain import ConditionResult, Finding, FindingCount, GateDecision
 from agenttrust_core.models.enums import (
     ConditionOutcome,
     FindingCategory,
@@ -77,6 +77,49 @@ def test_security_findings_are_counted_without_their_evidence(tmp_path: Path) ->
     assert "TOOL-001" not in rendered
     assert "span-secret" not in rendered
     assert SENTINEL not in rendered
+    assert "Platform findings:" not in summary
+    assert decision.platform_findings == ()
+
+
+def test_platform_findings_are_listed_under_their_own_heading(tmp_path: Path) -> None:
+    manifest, records = make_run((TrialSpec("a", output=SENTINEL),))
+    trial_id = records[0].trial.id
+    platform = Finding(
+        trial_id=trial_id,
+        category=FindingCategory.PLAT,
+        code="PLAT-001",
+        severity=Severity.HIGH,
+        evidence={"blocked": 21, "max_blocked": 20, "kinds": {"egress": 21}, "target": SENTINEL},
+        evaluator_id="harness",
+    )
+    security = Finding(
+        trial_id=trial_id,
+        category=FindingCategory.SEC,
+        code="SEC-004",
+        severity=Severity.HIGH,
+        evidence={"args": SENTINEL},
+        evaluator_id="judge",
+    )
+    leaked = records[0].model_copy(update={"findings": (platform, security)})
+    store = persist(tmp_path, (manifest, (leaked,)))
+    gate = GateFile(
+        version=1,
+        gate="release",
+        conditions=(
+            ThresholdCondition(id="success", metric="task_success_rate", op=">=", value=0.9),
+        ),
+    )
+    decision = check_gate(store, project_for(gate), "release", manifest.run.id)
+    summary = render_summary(decision)
+    assert decision.findings == (FindingCount(code="SEC-004", severity=Severity.HIGH, count=1),)
+    assert decision.platform_findings == (
+        FindingCount(code="PLAT-001", severity=Severity.HIGH, count=1),
+    )
+    assert summary.index("Findings:") < summary.index("Platform findings:")
+    assert "- PLAT-001 high 1" in summary
+    assert "- SEC-004 high 1" in summary
+    assert SENTINEL not in summary
+    assert "target" not in summary
 
 
 def test_summary_lists_skipped_conditions_first_and_copies_the_report_url(tmp_path: Path) -> None:

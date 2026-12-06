@@ -205,6 +205,7 @@ class _View:
     cases: tuple[_CaseRow, ...]
     severity_counts: tuple[tuple[str, int], ...]
     findings: tuple[tuple[str, ...], ...]
+    platform_findings: tuple[tuple[str, ...], ...]
     violations: tuple[tuple[str, ...], ...]
     traces: tuple[_TraceView, ...]
     limits: tuple[str, ...]
@@ -480,6 +481,22 @@ def _view(report: RunReport, trajectories: Mapping[str, Trajectory], now: dateti
                 f"trial-{entry.finding.trial_id}",
             )
             for entry in findings
+        ),
+        platform_findings=tuple(
+            (
+                entry.finding.code,
+                entry.finding.severity.value,
+                entry.location,
+                f"trial-{entry.finding.trial_id}",
+            )
+            for entry in sorted(
+                report.platform_findings,
+                key=lambda e: (
+                    _SEVERITY_ORDER.index(e.finding.severity),
+                    e.finding.code,
+                    e.case_id,
+                ),
+            )
         ),
         violations=tuple(
             (

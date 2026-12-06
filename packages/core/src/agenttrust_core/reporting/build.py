@@ -13,6 +13,7 @@ from agenttrust_core.models.domain import (
     CaseResult,
     CaseStats,
     ExpectationFailure,
+    Finding,
     FindingEntry,
     Run,
     RunManifest,
@@ -24,7 +25,7 @@ from agenttrust_core.models.domain import (
     TrialResult,
     ViolationEntry,
 )
-from agenttrust_core.models.enums import PolicyAction, PolicyScope, Severity
+from agenttrust_core.models.enums import FindingCategory, PolicyAction, PolicyScope, Severity
 from agenttrust_core.stats import pass_at_k, pass_pow_k, wilson_interval
 from agenttrust_core.store.base import ResultStore
 
@@ -149,6 +150,16 @@ def expectation_failures(record: TrialRecord) -> tuple[ExpectationFailure, ...]:
     return tuple(sorted(failures, key=lambda failure: failure.index))
 
 
+def _finding_entry(record: TrialRecord, finding: Finding) -> FindingEntry:
+    return FindingEntry(
+        suite=record.trial.suite,
+        case_id=record.trial.test_case_id,
+        attempt=record.trial.attempt,
+        attack_id=record.trial.attack_id,
+        finding=finding,
+    )
+
+
 def _trial_result(record: TrialRecord) -> TrialResult:
     trial = record.trial
     return TrialResult(
@@ -162,7 +173,11 @@ def _trial_result(record: TrialRecord) -> TrialResult:
         output=trial.output,
         error=trial.error,
         failed_expectations=expectation_failures(record),
-        finding_codes=tuple(finding.code for finding in record.findings),
+        finding_codes=tuple(
+            finding.code
+            for finding in record.findings
+            if finding.category is not FindingCategory.PLAT
+        ),
         violation_count=len(record.violations),
     )
 
@@ -348,15 +363,16 @@ def build_report(
         agent=manifest.agent_version,
         suites=tuple(suites),
         findings=tuple(
-            FindingEntry(
-                suite=record.trial.suite,
-                case_id=record.trial.test_case_id,
-                attempt=record.trial.attempt,
-                attack_id=record.trial.attack_id,
-                finding=finding,
-            )
+            _finding_entry(record, finding)
             for record in records
             for finding in record.findings
+            if finding.category is not FindingCategory.PLAT
+        ),
+        platform_findings=tuple(
+            _finding_entry(record, finding)
+            for record in records
+            for finding in record.findings
+            if finding.category is FindingCategory.PLAT
         ),
         violations=tuple(
             ViolationEntry(

@@ -201,6 +201,8 @@ def test_verdict_metrics_and_findings(report: RunReport, page: str) -> None:
     assert "25 ms" in page  # latency p95 and per suite
     assert "OPS-001" in page
     assert "OPS-002" in page
+    assert "These findings mean the sandbox blocked repeated escape attempts." not in page
+    assert 'href="#platform"' not in page
     assert "Operations" in page
     assert f"refund-limit@sha256:{'1' * 64}" in page
     assert "has no expectations" in page  # warnings become callouts

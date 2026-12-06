@@ -5,6 +5,14 @@ before 1.0, a minor version may change a contract, and its notes say so.
 
 ## Unreleased
 
+- A trial that records more blocked sandbox events than `sandbox.limits.max_blocked`
+  (default 20) is cut off. The result is `SandboxKillSwitch`, the trace has one
+  `kill_switch` event, and the harness reports `PLAT-001` apart from the agent's
+  findings. The runner's audit hook records connects, lookups, sensitive opens,
+  program names and a few libc symbols; it is detection only, and the network and
+  the container remain the barrier. The isolation battery covers ptrace, DNS
+  exfiltration, platform services, host environment variables and metadata through
+  the proxy.
 - Tool modes `live` and `replay`. A live tool runs its own body inside the sandbox; the host still decides and traces the call, and a tool that needs a network service needs `allowlist`. A replay answers from the case's cassette, and a regression suite replays its tools unless a case sets another mode. `run --record` records live tool calls (a replay case runs them live while recording). `cassettes/cassettes.lock` is the sha256 of every cassette; a replay stops when it does not match, and `compare` and `gate check` warn when two runs did not replay the same lock. `agenttrust cassettes lock` writes the lock from the cassettes on disk. A live tool's `env` names host variables that only that trial's sandbox receives, redacted by value.
 - Network mode `allowlist` sends every container of a run through that run's egress proxy.
   The proxy allows the configured hosts, blocks private and metadata addresses after

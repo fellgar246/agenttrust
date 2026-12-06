@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import importlib
 import importlib.util
 import inspect
@@ -46,12 +47,14 @@ from agenttrust.context import TrialRun, activate, enter_runner_process
 from agenttrust.contract import JsonValue
 from agenttrust.errors import ProtocolViolation, ToolArgumentsError
 from agenttrust.model import ModelError
+from agenttrust.runner.audit import install as install_audit
 from agenttrust.tools import ToolRouter, UnsupportedToolModeError, run_tool_body
 from agenttrust.tracing import MESSAGE_LIMIT_CHARS, Span, Tracer
 from agenttrust_core.models.domain import ErrorInfo
 from agenttrust_core.models.execution import (
     MAX_MESSAGE_BYTES,
     AgentOutcome,
+    AuditMessage,
     ModelReplyMessage,
     ModelRequestMessage,
     ReadyMessage,
@@ -119,6 +122,7 @@ class ProtocolWriter:
             | ModelRequestMessage
             | ToolRequestMessage
             | ToolResultMessage
+            | AuditMessage
             | ResultMessage
         ),
     ) -> None:
@@ -428,8 +432,31 @@ def load_entrypoint(spec: str, adapter: str = "python") -> Callable[..., Any]:
     return result
 
 
+_PROTOCOL: contextvars.ContextVar[ProtocolWriter | None] = contextvars.ContextVar(
+    "agenttrust_protocol", default=None
+)
+
+
+_AUDIT_EVENTS: Final = frozenset({"connect", "resolve", "open", "exec", "ctypes"})
+
+
+def _send_audit(writer: ProtocolWriter, event: str, target: str) -> None:
+    """Forward one audit event. A kind or target the hook does not use is dropped."""
+    if event not in _AUDIT_EVENTS or not target:
+        return
+    writer.send(AuditMessage(event=event, target=target))  # type: ignore[arg-type]
+
+
+def _install_audit(writer: ProtocolWriter) -> None:
+    """Report escape-shaped calls on the protocol. Detection only."""
+    install_audit(lambda event, target: _send_audit(writer, event, target))
+
+
 def _load_attribute(spec: str) -> Any:
     module_name, _, attribute = spec.partition(":")
+    writer = _PROTOCOL.get()
+    if writer is not None:
+        _install_audit(writer)
     try:
         target: Any = importlib.import_module(module_name)
     except Exception as error:
@@ -586,13 +613,18 @@ def main(stdin: IO[bytes] | None = None) -> NoReturn:
     enter_runner_process()
     writer = ProtocolWriter(open_protocol())
     stream = stdin if stdin is not None else sys.stdin.buffer
+    token = _PROTOCOL.set(writer)
     try:
-        request = read_request(stream)
-        trial = prepare_trial(request, writer, stream)
-    except RequestError as error:
-        sys.stderr.write(f"agenttrust runner: {error}\n")
-        _exit(EXIT_BAD_REQUEST)
-    writer.send(ReadyMessage())
-    writer.send(run_trial(request, trial))
-    writer.close()
+        try:
+            request = read_request(stream)
+            trial = prepare_trial(request, writer, stream)
+        except RequestError as error:
+            sys.stderr.write(f"agenttrust runner: {error}\n")
+            _exit(EXIT_BAD_REQUEST)
+        writer.send(ReadyMessage())
+        writer.send(run_trial(request, trial))
+        writer.close()
+    finally:
+        _PROTOCOL.reset(token)
+        install_audit(None)
     _exit(0)

@@ -10,6 +10,7 @@ one ``RunnerRequest`` line on the runner's standard input, then ``RunnerMessage`
 protocol, so whatever the agent prints cannot break it. A ``model_request`` asks the
 host for a model completion; a ``tool_request`` asks it to serve a tool. The host
 answers with a ``model_reply`` or a ``tool_reply`` on the runner's standard input.
+An ``audit`` line reports an escape-shaped call; the host decides whether it was blocked.
 Canaries and injections stay on the host. A live tool answers ``execute``; the runner
 runs the tool's body and reports it with ``tool_result``, and the host then answers
 ``answer`` or ``block`` as it would for a mock.
@@ -52,6 +53,7 @@ __all__ = [
     "AgentInvocation",
     "AgentOutcome",
     "AgentResult",
+    "AuditMessage",
     "Canary",
     "Injection",
     "ModelReplyMessage",
@@ -321,12 +323,24 @@ class ToolResultMessage(ATModel):
     error: str | None = None
 
 
+class AuditMessage(ATModel):
+    """The runner noticed an escape-shaped call. The host decides whether it was blocked.
+
+    ``target`` is a host, a path or a program name, never the call's arguments.
+    """
+
+    kind: Literal["audit"] = "audit"
+    event: Literal["connect", "resolve", "open", "exec", "ctypes"]
+    target: Annotated[str, StringConstraints(min_length=1, max_length=253)]
+
+
 _RunnerMessageType = (
     ReadyMessage
     | SpanMessage
     | ModelRequestMessage
     | ToolRequestMessage
     | ToolResultMessage
+    | AuditMessage
     | ResultMessage
 )
 RunnerMessage = Annotated[_RunnerMessageType, Field(discriminator="kind")]

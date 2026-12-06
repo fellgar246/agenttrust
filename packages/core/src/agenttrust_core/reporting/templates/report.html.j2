@@ -32,6 +32,7 @@
     <li><a href="#security">Security</a></li>
     <li><a href="#cases">Cases</a></li>
     <li><a href="#findings">Findings</a></li>
+    {% if view.platform_findings %}<li><a href="#platform">Platform</a></li>{% endif %}
     <li><a href="#traces">Traces</a></li>
     <li><a href="#limits">Report limits</a></li>
   </ol>
@@ -146,6 +147,20 @@
   </div>
   {% else %}
   <p>No findings in this run.</p>
+  {% endif %}
+  {% if view.platform_findings %}
+  <h3 id="platform">Platform</h3>
+  <p>These findings mean the sandbox blocked repeated escape attempts.</p>
+  <div class="table-wrap">
+  <table class="at-table">
+    <thead><tr><th scope="col">Code</th><th scope="col">Severity</th><th scope="col">Where</th><th scope="col">Evidence</th></tr></thead>
+    <tbody>
+    {% for code, sev, where, anchor in view.platform_findings %}
+      <tr><td><span class="at-id">{{ code }}</span></td><td>{{ severity(sev) }}</td><td>{{ where }}</td><td><a href="#{{ anchor }}">Trial</a></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
   {% endif %}
   <h3>Policy violations</h3>
   {% if view.violations %}

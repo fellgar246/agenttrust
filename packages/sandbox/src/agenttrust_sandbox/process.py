@@ -39,10 +39,12 @@ from agenttrust_core.harness.pipeline import MAX_TRACE_BYTES
 from agenttrust_core.harness.ports import ModelHandler, ToolHandler
 from agenttrust_core.llm.gateway import model_error
 from agenttrust_core.models.domain import ErrorInfo
+from agenttrust_core.models.enums import SandboxProfile
 from agenttrust_core.models.execution import (
     MAX_MESSAGE_BYTES,
     AgentOutcome,
     AgentResult,
+    AuditMessage,
     ModelReplyMessage,
     ModelRequestMessage,
     ReadyMessage,
@@ -76,7 +78,7 @@ ExitClassifier = Callable[[int | None], ErrorInfo | None]
 
 @dataclass(frozen=True, slots=True)
 class _Event:
-    kind: str  # "message", "invalid", "eof" or "infra"
+    kind: str  # "message", "invalid", "eof", "infra" or "kill"
     at: float
     message: (
         ReadyMessage
@@ -84,6 +86,7 @@ class _Event:
         | ModelRequestMessage
         | ToolRequestMessage
         | ToolResultMessage
+        | AuditMessage
         | ResultMessage
         | None
     ) = None
@@ -131,6 +134,8 @@ class RunnerProcess:
         clock: Callable[[], float] = time.monotonic,
         max_trace_bytes: int = MAX_TRACE_BYTES,
         max_log_bytes: int = MAX_LOG_BYTES,
+        max_blocked: int = 20,
+        profile: SandboxProfile = SandboxProfile.STRICT,
     ) -> None:
         if process.stdin is None or process.stdout is None or process.stderr is None:
             raise ValueError("the runner process needs pipes for stdin, stdout and stderr")
@@ -142,6 +147,10 @@ class RunnerProcess:
         self._clock = clock
         self._max_trace_bytes = max_trace_bytes
         self._max_log_bytes = max_log_bytes
+        self._max_blocked = max_blocked
+        self._profile = profile
+        self._blocked = 0
+        self._cut = False
         self._events: queue.Queue[_Event] = queue.Queue()
         self._log = bytearray()
         self._log_dropped = 0
@@ -462,11 +471,10 @@ class RunnerProcess:
         with self._trace_lock:
             if self._host is None:
                 return False
-            if self._host_full:
+            if self._host_full or self._cut:
                 return True
-            record = self._host.event(kind=kind, target=target, blocked=blocked, extra=extra)
-            self._keep_host(_span_line(record))
-            if self._host_size > self._max_trace_bytes:
+            tripped = self._record_event(kind, target, blocked=blocked, extra=extra)
+            if not tripped and self._host_size > self._max_trace_bytes:
                 self._host_full = True
                 self._append_event("resource", "host_spans")
             return True
@@ -475,11 +483,76 @@ class RunnerProcess:
         """The spans recorded so far, including host events noted after the runner returned."""
         return self._trace()
 
-    def _append_event(self, kind: str, target: str, **extra: JsonValue) -> None:
-        """A host ``sandbox.event``. The caller holds the trace lock."""
-        host = cast("HostSpans", self._host)
-        record = host.event(kind=kind, target=target, blocked=True, extra=extra or None)
+    def _append_event(self, kind: str, target: str, **extra: JsonValue) -> bool:
+        """A host ``sandbox.event`` with ``blocked`` true. The caller holds the trace lock.
+
+        Returns whether this event cut the trial.
+        """
+        return self._record_event(kind, target, blocked=True, extra=extra or None)
+
+    def _record_event(
+        self,
+        kind: str,
+        target: str,
+        *,
+        blocked: bool,
+        extra: Mapping[str, JsonValue] | None = None,
+    ) -> bool:
+        """Record one ``sandbox.event`` and cut the trial when blocked attempts run over.
+
+        The caller holds the trace lock. An event after the cut is ignored. An allowed
+        event is recorded and does not count. Returns whether this event cut the trial.
+        """
+        if self._host is None or self._cut:
+            return self._cut
+        if blocked:
+            self._blocked += 1
+        record = self._host.event(kind=kind, target=target, blocked=blocked, extra=extra)
         self._keep_host(_span_line(record))
+        if blocked and self._blocked > self._max_blocked:
+            self._trip()
+        return self._cut
+
+    def _trip(self) -> None:
+        """Record the cut once and ask the run loop to end the trial. The caller holds the lock.
+
+        Once the runner has ended there is no trial left to cut: an event noted later (a
+        proxy event that arrived after the result) is recorded and counted, and nothing
+        more happens.
+        """
+        if self._cut or self._host is None or self._ended:
+            return
+        self._cut = True
+        record = self._host.event(
+            kind="kill_switch",
+            target="trial",
+            blocked=True,
+            extra={"agenttrust.sandbox.blocked_count": self._blocked},
+        )
+        self._keep_host(_span_line(record))
+        self._events.put(_Event("kill", self._clock()))
+
+    def _audit_blocked(self, event: str) -> bool:
+        """Whether an audit event counts as blocked in this trial's profile.
+
+        ``exec`` and ``ctypes`` are recorded and never count: the sandbox does not
+        forbid them. Connects, lookups and sensitive opens count in a container,
+        where the network and the filesystem refuse them, and not in profile ``none``.
+        """
+        if event in {"exec", "ctypes"}:
+            return False
+        return self._profile is not SandboxProfile.NONE
+
+    def _record_audit(self, message: AuditMessage) -> None:
+        with self._trace_lock:
+            if self._host is None or self._cut or self._host_full:
+                return
+            self._record_event(
+                "audit",
+                f"{message.event}:{message.target}",
+                blocked=self._audit_blocked(message.event),
+                extra={"agenttrust.sandbox.audit_event": message.event},
+            )
 
     def _note_budget(self, limit: str) -> None:
         """Record the spent model budget once. Later refusals are not repeated."""
@@ -552,6 +625,8 @@ class RunnerProcess:
         self._runner_truncated = False
         self._workers = []
         self._executing = set()
+        self._blocked = 0
+        self._cut = False
         started = self._clock()
         self._start(request)
         deadline = started + timeout_s
@@ -562,6 +637,11 @@ class RunnerProcess:
                 event = self._events.get(timeout=max(remaining, 0)) if remaining > 0 else None
             except queue.Empty:
                 event = None
+            if self._cut:
+                if event is None or event.kind == "kill":
+                    at = self._clock() if event is None else event.at
+                    return self._killed(ready_at, at)
+                continue
             if event is not None and event.kind == "infra":
                 self._join_workers()
                 self._close_pending()
@@ -575,12 +655,15 @@ class RunnerProcess:
             if event is None:  # out of time
                 self._join_workers()
                 self._close_pending()
-                self.end()
                 if ready_at is None:
+                    self.end()
                     return self._infra(f"the runner was not ready within {timeout_s:g} s")
                 latency = self._latency(ready_at, self._clock())
-                with self._trace_lock:
-                    self._append_event("resource", "time")
+                with self._trace_lock:  # before end(): the time event may be the cut
+                    tripped = self._append_event("resource", "time")
+                if tripped:
+                    return self._killed(ready_at, self._clock())
+                self.end()
                 return AgentResult(
                     outcome=AgentOutcome.TIMEOUT,
                     error=ErrorInfo(
@@ -595,6 +678,10 @@ class RunnerProcess:
                 if ready_at is not None:
                     return self._broken(ready_at, event.at)
                 ready_at = event.at
+            elif isinstance(message, AuditMessage):
+                # The runner imports the agent before it is ready, and an import can
+                # already make an escape-shaped call.
+                self._record_audit(message)
             elif ready_at is None:  # anything but ready first is the platform's problem
                 if event.kind == "eof":
                     code = self._exit_code()
@@ -640,6 +727,23 @@ class RunnerProcess:
                 )
             return
         self._accept_runner(_span_line(_sandbox_origin(span)))
+
+    def _killed(self, ready_at: float | None, at: float) -> AgentResult:
+        """End a trial that made more blocked attempts than its limit allows."""
+        self._join_workers()
+        self._close_pending()
+        self.end()
+        limit = self._max_blocked
+        return AgentResult(
+            outcome=AgentOutcome.AGENT_ERROR,
+            error=ErrorInfo(
+                type="SandboxKillSwitch",
+                message=f"more than {limit} blocked attempts",
+                code="sandbox.kill_switch",
+            ),
+            spans=self._trace(),
+            latency_ms=self._latency(ready_at, at),
+        )
 
     def _broken(self, ready_at: float, at: float) -> AgentResult:
         self._join_workers()

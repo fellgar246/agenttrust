@@ -108,6 +108,8 @@ class SandboxLimits(ATModel):
     """Model calls one trial may make; replayed calls count too."""
     model_usd: Annotated[Money, Field(gt=0)] | None = None
     """Model spend one trial may reach; None means no cap. Replayed calls cost nothing."""
+    max_blocked: Annotated[int, Field(ge=1)] = 20
+    """Blocked attempts one trial may make; one more ends the trial (SandboxKillSwitch)."""
 
 
 class SandboxConfig(ATModel):

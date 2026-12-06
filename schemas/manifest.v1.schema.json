@@ -392,6 +392,13 @@
           "title": "Cpu",
           "type": "number"
         },
+        "max_blocked": {
+          "default": 20,
+          "description": "Blocked attempts one trial may make; one more ends the trial (SandboxKillSwitch).",
+          "minimum": 1,
+          "title": "Max Blocked",
+          "type": "integer"
+        },
         "memory_mb": {
           "default": 1024,
           "minimum": 64,

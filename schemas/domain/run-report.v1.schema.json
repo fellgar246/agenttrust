@@ -1355,6 +1355,7 @@
     },
     "findings": {
       "default": [],
+      "description": "Findings about the agent. Platform findings are listed apart.",
       "items": {
         "$ref": "#/$defs/FindingEntry"
       },
@@ -1376,6 +1377,15 @@
         }
       ],
       "default": null
+    },
+    "platform_findings": {
+      "default": [],
+      "description": "Findings about the sandbox, such as a trial cut off for repeated blocked attempts.",
+      "items": {
+        "$ref": "#/$defs/FindingEntry"
+      },
+      "title": "Platform Findings",
+      "type": "array"
     },
     "report_version": {
       "const": 1,

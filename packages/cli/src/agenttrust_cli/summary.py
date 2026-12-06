@@ -190,6 +190,8 @@ def render_summary(report: RunReport, console: Console, *, report_path: str | No
         violations=len(report.violations),
     )
     console.print(Text(findings))
+    if report.platform_findings:
+        console.print(Text(text("run.summary.platform", count=len(report.platform_findings))))
     attacks = _attacks(report)
     if attacks is not None:
         console.print(Text(attacks))

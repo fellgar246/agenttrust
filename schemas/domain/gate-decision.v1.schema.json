@@ -328,6 +328,15 @@
       "title": "Inputs Digest",
       "type": "string"
     },
+    "platform_findings": {
+      "default": [],
+      "description": "Platform finding codes in this run, without their evidence.",
+      "items": {
+        "$ref": "#/$defs/FindingCount"
+      },
+      "title": "Platform Findings",
+      "type": "array"
+    },
     "result": {
       "$ref": "#/$defs/GateResult"
     },

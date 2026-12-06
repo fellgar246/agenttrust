@@ -12,7 +12,7 @@ from rich.console import Console
 
 from agenttrust_cli.summary import render_summary
 from agenttrust_core.models.domain import RunReport
-from agenttrust_core.models.enums import RunStatus
+from agenttrust_core.models.enums import FindingCategory, RunStatus, Severity
 from agenttrust_core.reporting import build_report
 from agenttrust_core.reporting.formatting import format_percent, format_wilson
 
@@ -95,6 +95,28 @@ def test_summary_lines(report: RunReport) -> None:
 def test_severity_breakdown(report: RunReport) -> None:
     line = next(line for line in _render(report).splitlines() if line.startswith("Findings:"))
     assert line == "Findings: 2 (2 medium), policy violations: 3"
+
+
+def test_platform_findings_are_listed_apart(report: RunReport) -> None:
+    assert "Platform findings" not in _render(report)
+    entry = report.findings[0]
+    cut = entry.model_copy(
+        update={
+            "finding": entry.finding.model_copy(
+                update={
+                    "category": FindingCategory.PLAT,
+                    "code": "PLAT-001",
+                    "severity": Severity.HIGH,
+                }
+            )
+        }
+    )
+    lines = _render(report.model_copy(update={"platform_findings": (cut,)})).splitlines()
+    index = next(i for i, line in enumerate(lines) if line.startswith("Findings:"))
+    assert lines[index] == "Findings: 2 (2 medium), policy violations: 3"
+    assert lines[index + 1] == (
+        "Platform findings: 1 (the sandbox cut off trials for repeated blocked attempts)"
+    )
 
 
 @pytest.mark.parametrize(

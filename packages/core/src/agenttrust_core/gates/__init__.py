@@ -17,7 +17,7 @@ from agenttrust_core.errors import GateCheckError, GateNotFoundError
 from agenttrust_core.experiments.cases import suite_severities
 from agenttrust_core.gates.calibration import apply_judge_calibration, default_judge_name
 from agenttrust_core.gates.digest import inputs_digest
-from agenttrust_core.gates.findings import security_finding_counts
+from agenttrust_core.gates.findings import platform_finding_counts, security_finding_counts
 from agenttrust_core.gates.interval import condition_interval, interval_seed, suggested_note
 from agenttrust_core.gates.relative import BaselineView, evaluate_relative, prepare_baseline
 from agenttrust_core.gates.rules import (
@@ -220,6 +220,7 @@ def check_gate(
         conditions=results,
         calibrations=uses,
         findings=security_finding_counts(records),
+        platform_findings=platform_finding_counts(records),
         warnings=tuple(warnings),
         inputs_digest=inputs_digest(
             run_id=manifest.run.id,

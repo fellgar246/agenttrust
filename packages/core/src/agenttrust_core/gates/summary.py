@@ -53,6 +53,13 @@ def render_summary(decision: GateDecision, *, report_url: str | None = None) -> 
             f"- {item.code} {item.severity.value} {item.count}" for item in decision.findings
         )
         lines.append("")
+    if decision.platform_findings:
+        lines.append("Platform findings:")
+        lines.extend(
+            f"- {item.code} {item.severity.value} {item.count}"
+            for item in decision.platform_findings
+        )
+        lines.append("")
     lines.append(f"Run: `{decision.run_id}`")
     if decision.experiment_id is not None:
         lines.append(f"Experiment: `{decision.experiment_id}`")

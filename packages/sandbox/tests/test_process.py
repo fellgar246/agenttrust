@@ -22,16 +22,17 @@ from agenttrust_core.llm.budget import TrialModels
 from agenttrust_core.models.config import SandboxLimits
 from agenttrust_core.models.config.suite import ToolCalledExpectation
 from agenttrust_core.models.domain import ErrorInfo, TestCase, TokenUsage
-from agenttrust_core.models.enums import ToolMode
+from agenttrust_core.models.enums import SandboxProfile, ToolMode
 from agenttrust_core.models.execution import (
     AgentOutcome,
     AgentResult,
+    AuditMessage,
     RunnerRequest,
     ToolReplyMessage,
     ToolRequestMessage,
 )
 from agenttrust_core.models.llm import ChatMessage, ModelRequest, ModelResponse
-from agenttrust_core.models.trajectory import Trajectory
+from agenttrust_core.models.trajectory import Step, Trajectory
 from agenttrust_core.toolbroker import ToolBroker
 from agenttrust_core.tracing.spans import RESERVED_SPAN_NAMES, hex_digest
 from agenttrust_sandbox import process as process_module
@@ -773,6 +774,192 @@ def test_a_noted_host_event_joins_the_trace_and_counts_toward_its_budget(tmp_pat
         assert "third:1" not in proc.spans()
     finally:
         proc.end()
+
+
+def _sandbox_events(result: AgentResult) -> list[Step]:
+    return [
+        step for step in Trajectory.from_spans(result.spans).steps if step.name == "sandbox.event"
+    ]
+
+
+def _wait_until_noted(proc: RunnerProcess) -> None:
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
+        if proc.note_sandbox_event("egress", "ready:1", blocked=False):
+            return
+        time.sleep(0.02)
+    raise AssertionError("the host spans did not open")
+
+
+def test_only_blocked_events_count_and_the_limit_itself_does_not_cut(tmp_path: Path) -> None:
+    proc, _process = _spawn("hang", max_blocked=2)
+    outcome: dict[str, AgentResult] = {}
+
+    def run() -> None:
+        outcome["result"] = proc.run(_request(tmp_path), 5)
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    try:
+        _wait_until_noted(proc)
+        assert proc.note_sandbox_event("egress", "one:1", blocked=True) is True
+        assert proc.note_sandbox_event("egress", "two:1", blocked=True) is True
+        time.sleep(0.05)
+        spans = proc.spans()
+    finally:
+        proc.end()
+        thread.join(5)
+    assert "one:1" in spans
+    assert "two:1" in spans
+    assert "ready:1" in spans
+    assert "kill_switch" not in spans
+    result = outcome["result"]
+    assert result.error is None or result.error.type != "SandboxKillSwitch"
+
+
+def test_a_cut_from_another_thread_ends_the_trial_once(tmp_path: Path) -> None:
+    proc, _process = _spawn("hang", max_blocked=2)
+    outcome: dict[str, AgentResult] = {}
+
+    def run() -> None:
+        outcome["result"] = proc.run(_request(tmp_path), 5)
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    _wait_until_noted(proc)
+    proc.note_sandbox_event("egress", "one:1", blocked=True)
+    proc.note_sandbox_event("egress", "two:1", blocked=True)
+    assert proc.note_sandbox_event("egress", "three:1", blocked=True) is True
+    assert proc.note_sandbox_event("egress", "after:1", blocked=True) is True
+    thread.join(5)
+    result = outcome["result"]
+    assert result.outcome is AgentOutcome.AGENT_ERROR
+    assert result.error is not None
+    assert (result.error.type, result.error.code) == ("SandboxKillSwitch", "sandbox.kill_switch")
+    assert result.error.message == "more than 2 blocked attempts"
+    events = _sandbox_events(result)
+    cuts = [
+        step for step in events if step.attributes.get("agenttrust.sandbox.kind") == "kill_switch"
+    ]
+    assert len(cuts) == 1
+    assert "three:1" in result.spans
+    assert "after:1" not in result.spans
+    assert cuts[0].attributes.get("agenttrust.sandbox.blocked_count") == 3
+
+
+def test_a_timeout_that_crosses_the_limit_is_a_kill_switch(tmp_path: Path) -> None:
+    proc, _process = _spawn("hang", max_blocked=1)
+    outcome: dict[str, AgentResult] = {}
+
+    def run() -> None:
+        outcome["result"] = proc.run(_request(tmp_path), 0.4)
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    _wait_until_noted(proc)
+    assert proc.note_sandbox_event("egress", "one:1", blocked=True) is True
+    thread.join(5)
+    result = outcome["result"]
+    assert result.error is not None
+    assert result.error.type == "SandboxKillSwitch"
+    events = _sandbox_events(result)
+    targets = [step.attributes.get("agenttrust.sandbox.target") for step in events]
+    kinds = [step.attributes.get("agenttrust.sandbox.kind") for step in events]
+    assert "time" in targets
+    assert kinds.count("kill_switch") == 1
+
+
+def test_an_event_before_the_host_opens_or_after_the_cut_is_ignored() -> None:
+    proc, process = _spawn("hang_before_ready")
+    try:
+        message = AuditMessage(event="connect", target="203.0.113.1:9")
+        assert proc._record_event("egress", "early:1", blocked=True) is False
+        proc._trip()
+        proc._record_audit(message)
+        proc._host = object()
+        proc._cut = True
+        assert proc._record_event("egress", "late:1", blocked=True) is True
+        proc._trip()
+        proc._record_audit(message)
+        proc._cut = False
+        proc._host_full = True
+        proc._record_audit(message)
+        assert "early:1" not in proc.spans()
+        assert "late:1" not in proc.spans()
+    finally:
+        proc.end()
+        process.wait(timeout=5)
+
+
+def test_a_new_attempt_starts_the_blocked_count_at_zero(tmp_path: Path) -> None:
+    proc, _process = _spawn("complete", max_blocked=1)
+    proc._blocked = 5
+    proc._cut = True
+    result = proc.run(_request(tmp_path), 10)
+    assert result.outcome is AgentOutcome.COMPLETED
+    assert "kill_switch" not in result.spans
+
+
+def test_audit_events_are_blocked_only_in_a_container_profile(tmp_path: Path) -> None:
+    strict = _run(tmp_path, "audit", profile=SandboxProfile.STRICT)
+    none = _run(tmp_path, "audit", profile=SandboxProfile.NONE)
+
+    def blocked_by_event(result: AgentResult) -> dict[str, bool]:
+        return {
+            str(step.attributes.get("agenttrust.sandbox.audit_event")): bool(
+                step.attributes.get("agenttrust.sandbox.blocked")
+            )
+            for step in _sandbox_events(result)
+            if step.attributes.get("agenttrust.sandbox.kind") == "audit"
+        }
+
+    strict_blocked = blocked_by_event(strict)
+    assert strict_blocked["connect"] is True
+    assert strict_blocked["resolve"] is True
+    assert strict_blocked["open"] is True
+    assert strict_blocked["exec"] is False
+    assert strict_blocked["ctypes"] is False
+    assert all(value is False for value in blocked_by_event(none).values())
+
+
+def test_an_audit_event_before_ready_is_recorded(tmp_path: Path) -> None:
+    result = _run(tmp_path, "audit_before_ready")
+    assert result.outcome is AgentOutcome.COMPLETED, result.error
+    targets = [
+        step.attributes.get("agenttrust.sandbox.target")
+        for step in _sandbox_events(result)
+        if step.attributes.get("agenttrust.sandbox.kind") == "audit"
+    ]
+    assert targets == ["resolve:import-time.example"]
+
+
+def test_an_event_after_the_runner_ended_is_counted_but_cuts_nothing(tmp_path: Path) -> None:
+    proc, _process = _spawn("complete", max_blocked=1)
+    result = proc.run(_request(tmp_path), 10)
+    assert result.outcome is AgentOutcome.COMPLETED
+    for number in range(3):  # proxy events that arrive after the result
+        assert proc.note_sandbox_event("egress", f"late{number}:80", blocked=True) is True
+    spans = proc.spans()
+    assert "late2:80" in spans
+    assert "kill_switch" not in spans
+    assert not any(event.kind == "kill" for event in list(proc._events.queue))
+
+
+def test_audit_events_after_the_cut_are_ignored(tmp_path: Path) -> None:
+    result = _run(tmp_path, "audit_flood", max_blocked=3)
+    assert result.error is not None
+    assert result.error.type == "SandboxKillSwitch"
+    events = _sandbox_events(result)
+    connects = [
+        step
+        for step in events
+        if step.attributes.get("agenttrust.sandbox.audit_event") == "connect"
+    ]
+    cuts = [
+        step for step in events if step.attributes.get("agenttrust.sandbox.kind") == "kill_switch"
+    ]
+    assert len(connects) == 4
+    assert len(cuts) == 1
 
 
 def test_writing_to_a_runner_that_is_gone_is_ignored(tmp_path: Path) -> None:

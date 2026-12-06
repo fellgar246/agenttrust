@@ -107,6 +107,13 @@ Report: .agenttrust/runs/run_.../reports/report.html
   installing gVisor), `uv run pytest -m docker` runs both profiles; without `runsc` the
   `strict` cases are skipped. Docker must be running, and the runner image built once
   from a clone of this repository with `uv run python -m agenttrust_sandbox.images build`.
+- `sandbox.limits.max_blocked` (default 20) is how many blocked sandbox events one
+  trial may record: a refused egress request, a resource or protocol event, and an
+  audit event the container profile treats as blocked. One more ends the trial. The
+  result is an agent error of type `SandboxKillSwitch` (`sandbox.kill_switch`), the
+  trace has one `sandbox.event` of kind `kill_switch`, and the report lists `PLAT-001`
+  with the platform findings. Events after the cut are not recorded. `exec` and
+  `ctypes` audit events are recorded and do not count.
 - The `none` sandbox profile runs the agent on your machine without isolation: it needs
   `--unsafe-local` and is refused in CI. The agent still gets an environment without your
   shell variables, a fresh working directory per trial and a read-only copy of the

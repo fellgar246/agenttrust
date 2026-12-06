@@ -110,6 +110,8 @@ class GateDecision(ATModel):
     """Judge calibration consulted for each judge-based condition that had a score."""
     findings: tuple[FindingCount, ...] = ()
     """Security finding codes in this run, without their evidence."""
+    platform_findings: tuple[FindingCount, ...] = ()
+    """Platform finding codes in this run, without their evidence."""
     warnings: tuple[str, ...] = ()
     inputs_digest: Sha256Digest
     """Digest of the run, baseline, experiment and config hashes that decided this."""

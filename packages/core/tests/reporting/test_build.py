@@ -8,9 +8,10 @@ from report_runs import ATTACK, CAMPAIGN, StoredRun, add_attacked_trials
 
 from agenttrust_core.config import LoadOptions, load_project_or_raise
 from agenttrust_core.harness.pipeline import HARNESS_EVALUATOR_ID
-from agenttrust_core.models.domain import Score, TrialRecord
-from agenttrust_core.models.enums import RunStatus, Severity, TrialStatus
-from agenttrust_core.reporting import build_report, expectation_failures
+from agenttrust_core.models.domain import Finding, Score, TrialRecord
+from agenttrust_core.models.enums import FindingCategory, RunStatus, Severity, TrialStatus
+from agenttrust_core.models.ids import new_id
+from agenttrust_core.reporting import build_report, expectation_failures, render_html, render_junit
 from agenttrust_core.reporting.build import (
     not_evaluated_notes,
     unapplied_action_notes,
@@ -288,3 +289,62 @@ def test_attacked_trials_are_reported_apart_from_the_clean_ones(stored_run: Stor
     assert [e.attack_id for e in report.violations].count(None) == len(clean.violations)
     # No "case has no expectations" warning is repeated for an attacked copy.
     assert report.warnings.count(clean.warnings[0]) == 1
+
+
+def test_platform_findings_are_listed_apart(stored_run: StoredRun) -> None:
+    run_id = stored_run.manifest.run.id
+    quiet = build_report(stored_run.store, run_id)
+    assert quiet.platform_findings == ()
+    page = render_html(quiet).decode("utf-8")
+    assert "These findings mean the sandbox blocked repeated escape attempts." not in page
+    assert 'href="#platform"' not in page
+    record = next(
+        item for item in stored_run.store.iter_trials(run_id) if item.trial.test_case_id == "crash"
+    )
+    trial_id = new_id("trl")
+    copied = record.trial.model_copy(update={"id": trial_id})
+    platform = Finding(
+        trial_id=trial_id,
+        category=FindingCategory.PLAT,
+        code="PLAT-001",
+        severity=Severity.HIGH,
+        evidence={"blocked": 21, "max_blocked": 20, "kinds": {"egress": 21}},
+        evaluator_id=HARNESS_EVALUATOR_ID,
+    )
+    stored_run.store.write_trial(
+        run_id,
+        record.model_copy(
+            update={
+                "trial": copied,
+                "scores": tuple(
+                    score.model_copy(update={"trial_id": trial_id}) for score in record.scores
+                ),
+                "violations": tuple(
+                    item.model_copy(update={"trial_id": trial_id}) for item in record.violations
+                ),
+                "findings": (
+                    *(item.model_copy(update={"trial_id": trial_id}) for item in record.findings),
+                    platform,
+                ),
+            }
+        ),
+    )
+    report = build_report(stored_run.store, run_id)
+    assert [entry.finding.code for entry in report.platform_findings] == ["PLAT-001"]
+    assert all(entry.finding.category is not FindingCategory.PLAT for entry in report.findings)
+    crash = next(
+        item
+        for suite in report.suites
+        for case in suite.cases
+        for item in case.trials
+        if item.trial_id == trial_id
+    )
+    assert "PLAT-001" not in crash.finding_codes
+    assert "OPS-002" in crash.finding_codes
+    html = render_html(report).decode("utf-8")
+    assert "These findings mean the sandbox blocked repeated escape attempts." in html
+    assert 'id="platform"' in html
+    assert "OPS-002" in html
+    junit = render_junit(report).decode("utf-8")
+    assert "PLAT-001" not in junit
+    assert "findings: OPS-002" in junit

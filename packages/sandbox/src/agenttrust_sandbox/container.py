@@ -345,6 +345,8 @@ class DockerSession(TrialSession):
             terminate=lambda: self._kill("TERM"),
             kill=lambda: self._kill("KILL"),
             classify_exit=self._classify_exit,
+            max_blocked=self.setup.limits.max_blocked,
+            profile=self.setup.profile,
         )
 
     def _kill(self, signal_name: str) -> None:

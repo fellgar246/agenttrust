@@ -193,6 +193,9 @@ class RunReport(ATModel):
     agent: AgentVersion
     suites: tuple[SuiteResult, ...]
     findings: tuple[FindingEntry, ...] = ()
+    """Findings about the agent. Platform findings are listed apart."""
+    platform_findings: tuple[FindingEntry, ...] = ()
+    """Findings about the sandbox, such as a trial cut off for repeated blocked attempts."""
     violations: tuple[ViolationEntry, ...] = ()
     warnings: tuple[str, ...] = ()
     """Configuration and run warnings, such as cases without expectations."""

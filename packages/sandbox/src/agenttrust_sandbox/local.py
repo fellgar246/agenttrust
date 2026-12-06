@@ -129,6 +129,8 @@ class LocalSession(TrialSession):
             process,
             terminate=lambda: _signal_group(process.pid, signal.SIGTERM),
             kill=lambda: _signal_group(process.pid, signal.SIGKILL),
+            max_blocked=self.setup.limits.max_blocked,
+            profile=self.setup.profile,
         )
 
 

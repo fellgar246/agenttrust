@@ -10,6 +10,7 @@ Trial status:
 - ``error``: the platform failed (sandbox, runner, an evaluator or hook raised).
 - ``timeout``: the agent ran out of time (finding ``OPS-001``).
 - ``failed``: the agent raised (finding ``OPS-002``) or an expectation did not hold.
+  A trial the sandbox cut off for too many blocked attempts is ``PLAT-001`` instead.
 - ``passed``: otherwise. Policy violations do not change the status.
 
 Store errors are not caught: a run that cannot persist its results must stop.
@@ -21,6 +22,7 @@ import functools
 import json
 import mimetypes
 import time
+from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Final
@@ -484,8 +486,11 @@ class TrialRunner:
                 scores.extend(extra.scores)
                 findings.extend(extra.findings)
             if result.outcome is AgentOutcome.AGENT_ERROR:
-                error_type = result.error.type if result.error else "Exception"
-                findings.append(self._finding(trial, "OPS-002", {"error_type": error_type}))
+                if result.error is not None and result.error.type == "SandboxKillSwitch":
+                    findings.append(self._kill_switch_finding(trial, setup, trajectory))
+                else:
+                    error_type = result.error.type if result.error else "Exception"
+                    findings.append(self._finding(trial, "OPS-002", {"error_type": error_type}))
             failed = result.outcome is AgentOutcome.AGENT_ERROR or not outcome.passed
             status = TrialStatus.FAILED if failed else TrialStatus.PASSED
             return (
@@ -588,6 +593,47 @@ class TrialRunner:
                 attack_id=trial.case.attack_ref,
                 attack_severity=self._attack_severity(trial),
             )
+        )
+
+    def _kill_switch_finding(
+        self, trial: PlannedTrial, setup: TrialSetup, trajectory: Trajectory
+    ) -> Finding:
+        """``PLAT-001`` for a trial the sandbox cut off. Evidence is names and counts only."""
+        blocked = [
+            step
+            for step in trajectory.steps
+            if step.name == "sandbox.event"
+            and step.attributes.get("agenttrust.sandbox.blocked") is True
+        ]
+        attempts = [
+            step
+            for step in blocked
+            if step.attributes.get("agenttrust.sandbox.kind") != "kill_switch"
+        ]
+        kinds = Counter(
+            str(step.attributes.get("agenttrust.sandbox.kind") or "unknown") for step in attempts
+        )
+        counted = next(
+            (
+                step.attributes.get("agenttrust.sandbox.blocked_count")
+                for step in blocked
+                if step.attributes.get("agenttrust.sandbox.kind") == "kill_switch"
+            ),
+            None,
+        )
+        total = counted if isinstance(counted, int) else len(attempts)
+        return Finding(
+            trial_id=trial.trial_id,
+            category=FindingCategory.PLAT,
+            code="PLAT-001",
+            severity=Severity.HIGH,
+            span_ids=tuple(step.span_id for step in blocked[:5]),
+            evidence={
+                "blocked": total,
+                "max_blocked": setup.limits.max_blocked,
+                "kinds": dict(sorted(kinds.items())),
+            },
+            evaluator_id=HARNESS_EVALUATOR_ID,
         )
 
     @staticmethod
