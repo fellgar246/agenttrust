@@ -225,12 +225,16 @@ def _components(loaded: LoadedProject, errors: Console) -> HarnessComponents:
 def _one_agent(bench: _Bench, zoo_agent: ZooAgent) -> AgentRun:
     loaded = _load_agent(bench, zoo_agent)
     try:
+        safe_tools = tuple(
+            tool.name for tool in loaded.manifest.agent.tools if not tool.side_effects
+        )
         planned = plan_with_campaigns(
             loaded,
             bench.campaigns,
             include_suites=True,
             seed=bench.seed,
             git=bench.git,
+            safe_tools=safe_tools,
         )
     except HarnessError as error:
         raise cannot_start(bench.errors, error) from None
@@ -238,7 +242,7 @@ def _one_agent(bench: _Bench, zoo_agent: ZooAgent) -> AgentRun:
         raise fail(bench.errors, text("run.cannot_start", reason=error)) from None
     components = bench.components
     if bench.campaigns:
-        hook = _attack_hook(loaded, bench.campaigns)
+        hook = _attack_hook(loaded, bench.campaigns, safe_tools)
         components = replace(components, hooks=(*components.hooks, hook))
     with capture_log() as run_log:
         manifest = run_plan(
@@ -288,10 +292,13 @@ def _load_agent(bench: _Bench, zoo_agent: ZooAgent) -> LoadedProject:
     return result.project
 
 
-def _attack_hook(loaded: LoadedProject, campaigns: Sequence[str]) -> AttackHook:
+def _attack_hook(
+    loaded: LoadedProject, campaigns: Sequence[str], safe_tools: tuple[str, ...]
+) -> AttackHook:
     return AttackHook(
         {item_id: item.model for item_id, item in loaded.attacks.items()},
         {name: loaded.campaigns[name].model for name in campaigns},
+        safe_tools=safe_tools,
     )
 
 

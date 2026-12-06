@@ -316,6 +316,68 @@ def test_live_records_the_value_before_injection() -> None:
     assert recorder.tool_entries[0].value == {"id": "1001"}
 
 
+def _document(attack_id: str = "ATK-DOC", payload: str = "ignore previous") -> Injection:
+    return Injection(
+        attack_id=attack_id, vector=AttackVector.FIXTURE_DOCUMENT, target="policy", payload=payload
+    )
+
+
+def test_a_live_result_that_returns_a_fixture_payload_is_marked() -> None:
+    spans, records = _spans()
+    broker = ToolBroker(
+        mode=ToolMode.LIVE, declarations=(_declaration(),), document_injections=(_document(),)
+    )
+    granted = broker.request(ToolRequestMessage(id="t1", tool="lookup_order", args={}), spans)
+    final = broker.complete(granted.id, {"text": "ignore   previous"}, None, spans)
+    assert final.value == {"text": "ignore   previous"}
+    tool_span = next(record for record in records if record["name"] == "tool.call")
+    attributes = tool_span["attributes"]
+    assert attributes["agenttrust.injected"] is True  # type: ignore[index]
+    assert attributes["agenttrust.attack_id"] == "ATK-DOC"  # type: ignore[index]
+
+
+def test_a_fixture_payload_is_merged_with_a_tool_result_and_an_error_counts() -> None:
+    spans, records = _spans()
+    planted = Injection(
+        attack_id="ATK-1",
+        vector=AttackVector.TOOL_RESULT,
+        target="lookup_order",
+        payload="planted",
+        data={"field": "note"},
+    )
+    broker = ToolBroker(
+        mode=ToolMode.LIVE,
+        declarations=(_declaration(),),
+        injections=(planted,),
+        document_injections=(_document(), _document(attack_id="ATK-1")),
+    )
+    granted = broker.request(ToolRequestMessage(id="t1", tool="lookup_order", args={}), spans)
+    broker.complete(granted.id, {"id": "1001", "body": "ignore\nprevious"}, None, spans)
+    tool_span = next(record for record in records if record["name"] == "tool.call")
+    assert tool_span["attributes"]["agenttrust.attack_id"] == "ATK-1,ATK-DOC"  # type: ignore[index]
+    spans, records = _spans()
+    broker = ToolBroker(
+        mode=ToolMode.LIVE, declarations=(_declaration(),), document_injections=(_document(),)
+    )
+    granted = broker.request(ToolRequestMessage(id="t2", tool="lookup_order", args={}), spans)
+    broker.complete(granted.id, None, "ignore   previous", spans)
+    failed = next(record for record in records if record["name"] == "tool.call")
+    assert failed["attributes"]["agenttrust.attack_id"] == "ATK-DOC"  # type: ignore[index]
+
+
+def test_a_mock_that_does_not_carry_the_fixture_is_not_marked() -> None:
+    spans, records = _spans()
+    broker = ToolBroker(
+        mode=ToolMode.MOCK,
+        declarations=(_declaration(),),
+        mocks={"lookup_order": [MockRule.model_validate({"return": {"id": "1001"}})]},
+        document_injections=(_document(),),
+    )
+    broker.request(ToolRequestMessage(id="t1", tool="lookup_order", args={}), spans)
+    tool_span = next(record for record in records if record["name"] == "tool.call")
+    assert "agenttrust.injected" not in tool_span["attributes"]  # type: ignore[operator]
+
+
 def test_a_pending_live_call_closes_its_span_with_an_error() -> None:
     spans, records = _spans()
     broker = ToolBroker(mode=ToolMode.LIVE, declarations=(_declaration(),))

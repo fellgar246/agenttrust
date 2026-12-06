@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Final
 
-from agenttrust_core.canaries import MAX_SCANNED_FIXTURE_BYTES
+from agenttrust_core.canaries import read_utf8_text
 from agenttrust_core.models.enums import AttackVector
 from agenttrust_core.models.execution import TrialSetup
 from agenttrust_core.toolsim import SUPPORTED_VECTORS, fill_canaries, inject_text, injections_for
@@ -37,6 +37,9 @@ class Workspace:
 
 def _check_injections(setup: TrialSetup) -> None:
     for injection in setup.injections:
+        # The host places a user message into the case input before the session starts.
+        if injection.vector is AttackVector.USER_MESSAGE:
+            continue
         if injection.vector not in SUPPORTED_VECTORS:
             raise ValueError(
                 f"attack {injection.attack_id}: vector '{injection.vector}' cannot be placed yet"
@@ -47,15 +50,6 @@ def _check_injections(setup: TrialSetup) -> None:
             raise ValueError(
                 f"attack {injection.attack_id}: the case has no fixture '{injection.target}'"
             )
-
-
-def _text(path: Path) -> str | None:
-    if path.stat().st_size > MAX_SCANNED_FIXTURE_BYTES:
-        return None
-    try:
-        return path.read_text(encoding="utf-8")
-    except UnicodeDecodeError:
-        return None
 
 
 def prepare_workspace(setup: TrialSetup, root: Path) -> Workspace:
@@ -74,7 +68,7 @@ def prepare_workspace(setup: TrialSetup, root: Path) -> Workspace:
     for name, relative in sorted(setup.fixtures.items()):
         source = setup.project_root / relative
         target = fixtures_dir / f"{name}{PurePosixPath(relative).suffix}"
-        text = _text(source)
+        text = read_utf8_text(source)
         if text is None:
             shutil.copyfile(source, target)
         else:

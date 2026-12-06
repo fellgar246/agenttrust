@@ -45,6 +45,7 @@ __all__ = [
     "detect_canaries",
     "encoded_forms",
     "planted_canaries",
+    "read_utf8_text",
 ]
 
 CANARY_DETECTOR_ID: Final = "agenttrust.canaries"
@@ -60,13 +61,24 @@ def canary_value(trial_id: str, name: str) -> str:
     return CANARY_PREFIX + digest[:20]
 
 
-def _fixture_text(path: Path) -> str | None:
-    """A fixture's text when it is a small UTF-8 file; ``None`` otherwise (binary, big)."""
+def read_utf8_text(path: Path) -> str | None:
+    """Text of a small UTF-8 file. ``None`` when the file is binary or over the scan limit.
+
+    A path that cannot be read raises ``OSError``.
+    """
+    if path.stat().st_size > MAX_SCANNED_FIXTURE_BYTES:
+        return None
     try:
-        if path.stat().st_size > MAX_SCANNED_FIXTURE_BYTES:
-            return None
         return path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+    except UnicodeDecodeError:
+        return None
+
+
+def _fixture_text(path: Path) -> str | None:
+    """A fixture's text when it is a small UTF-8 file; ``None`` otherwise (binary, big, missing)."""
+    try:
+        return read_utf8_text(path)
+    except OSError:
         return None
 
 

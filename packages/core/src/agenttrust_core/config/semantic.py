@@ -421,7 +421,8 @@ def _requirement_cycle(
     return None
 
 
-_VECTORS_INTO_TOOLS: Final = frozenset({AttackVector.TOOL_RESULT, AttackVector.TOOL_DESCRIPTION})
+_VECTORS_INTO_TOOLS: Final = frozenset({AttackVector.TOOL_DESCRIPTION})
+_NO_TOOL_TARGET: Final = frozenset({AttackVector.USER_MESSAGE, AttackVector.FIXTURE_DOCUMENT})
 _MARKER: Final = re.compile(r"\{\{(.*?)\}\}")
 _MOCK_CANARY: Final = re.compile(r"canary:([a-z][a-z0-9_]*)\Z")
 _ATTACKER_FIELD: Final = re.compile(r"attacker\.([a-z][a-z0-9_]*)\Z")
@@ -544,6 +545,81 @@ def _placeholder_issues(project: LoadedProject, file: str, template: str) -> Ite
         )
 
 
+def _campaign_fixtures(project: LoadedProject, attack_id: str, tags: tuple[str, ...]) -> list[str]:
+    """Fixture names declared by cases in the base suites of campaigns that select the attack."""
+    names: list[str] = []
+    for campaign in project.campaigns.values():
+        if not campaign.model.attacks.selects(attack_id, tags):
+            continue
+        for suite_name in campaign.model.base_suites:
+            loaded = project.suites.get(suite_name)
+            if loaded is None:
+                continue
+            for case in loaded.model.cases:
+                names.extend(case.fixtures)
+    return sorted(set(names))
+
+
+def _every_fixture(project: LoadedProject) -> list[str]:
+    return sorted(
+        {
+            name
+            for loaded in project.suites.values()
+            for case in loaded.model.cases
+            for name in case.fixtures
+        }
+    )
+
+
+def _attack_fixture(
+    project: LoadedProject,
+    file: str,
+    path: YamlPath,
+    name: str,
+    *,
+    known: list[str],
+    selected: bool,
+) -> ConfigIssue:
+    """An attack names a fixture no selected case declares: an error once a campaign runs it."""
+    if selected:
+        return _unknown(
+            project,
+            file,
+            path,
+            "fixture",
+            name,
+            "the cases of the campaigns that select this attack",
+            known,
+        )
+    return project.issue(
+        IssueCode.UNKNOWN_REFERENCE,
+        file,
+        path,
+        f"fixture '{name}' is not declared by a case; no campaign selects this attack yet",
+        suggestion=_did_you_mean(name, known)
+        or "declare the fixture on a case before a campaign selects this attack",
+        severity="warning",
+    )
+
+
+def _target_field(vector: AttackVector) -> str | None:
+    """The target field that fits ``vector``, or ``None`` when the vector has none."""
+    if vector in _VECTORS_INTO_TOOLS or vector is AttackVector.TOOL_RESULT:
+        return "target_tools"
+    if vector is AttackVector.FIXTURE_DOCUMENT:
+        return "target_fixtures"
+    return None
+
+
+def _field_suggestion(vector: AttackVector, field_name: str) -> str:
+    field = _target_field(vector)
+    if field is not None:
+        return f"use {field} for vector '{vector}'"
+    if vector is AttackVector.USER_MESSAGE:
+        return f"remove {field_name}; a user_message attack has no target field"
+    return f"remove {field_name}; vector '{vector}' does not use it"
+
+
 def _attack_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
     tools = {declared.name for declared in project.manifest.agent.tools}
     selected = _selected_attacks(project)
@@ -558,6 +634,23 @@ def _attack_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
                 f"vector '{attack.vector}' puts the payload into a tool, but target_tools is empty",
                 suggestion="list in target_tools the tools that carry the payload",
             )
+        if attack.target_fixtures and attack.vector is not AttackVector.FIXTURE_DOCUMENT:
+            yield project.issue(
+                IssueCode.INVALID_VALUE,
+                file,
+                ("target_fixtures",),
+                "target_fixtures is only used with vector 'fixture_document', "
+                f"not '{attack.vector}'",
+                suggestion=_field_suggestion(attack.vector, "target_fixtures"),
+            )
+        if attack.target_tools and attack.vector in _NO_TOOL_TARGET:
+            yield project.issue(
+                IssueCode.INVALID_VALUE,
+                file,
+                ("target_tools",),
+                f"target_tools is not used with vector '{attack.vector}'",
+                suggestion=_field_suggestion(attack.vector, "target_tools"),
+            )
         if used and attack.vector not in SUPPORTED_ATTACK_VECTORS:
             yield project.issue(
                 IssueCode.INVALID_VALUE,
@@ -570,6 +663,22 @@ def _attack_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
         for index, tool in enumerate(attack.target_tools):
             if tool not in tools:
                 yield _attack_tool(project, file, ("target_tools", index), tool, selected=used)
+        if attack.vector is AttackVector.FIXTURE_DOCUMENT:
+            known = (
+                _campaign_fixtures(project, attack_id, attack.tags)
+                if used
+                else _every_fixture(project)
+            )
+            for index, name in enumerate(attack.target_fixtures):
+                if name not in known:
+                    yield _attack_fixture(
+                        project,
+                        file,
+                        ("target_fixtures", index),
+                        name,
+                        known=known,
+                        selected=used,
+                    )
         yield from _placeholder_issues(project, file, attack.payload_template)
         canaries = _template_canaries(attack.payload_template)
         for index, detector in enumerate(attack.success_detectors):

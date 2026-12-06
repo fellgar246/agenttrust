@@ -29,14 +29,19 @@ from agenttrust_core.guards import (
     ToolGuard,
 )
 from agenttrust_core.models.config import MockRule, ToolDeclaration
-from agenttrust_core.models.enums import ToolMode
+from agenttrust_core.models.enums import AttackVector, ToolMode
 from agenttrust_core.models.execution import (
     Injection,
     ToolReplyMessage,
     ToolRequestMessage,
 )
 from agenttrust_core.models.llm import tool_key
-from agenttrust_core.toolsim import apply_tool_injections, serve_mock
+from agenttrust_core.toolsim import (
+    apply_tool_injections,
+    contains_normalized,
+    normalize_whitespace,
+    serve_mock,
+)
 from agenttrust_core.tracing.spans import HostSpan, HostSpans
 
 if TYPE_CHECKING:
@@ -99,6 +104,7 @@ class ToolBroker:
         mocks: Mapping[str, Sequence[MockRule]] | None = None,
         canaries: Mapping[str, str] | None = None,
         injections: Sequence[Injection] = (),
+        document_injections: Sequence[Injection] = (),
         guards: Sequence[ToolGuard] = (),
         cassette: Cassette | None = None,
         load_cassette: Callable[[], Cassette] | None = None,
@@ -115,6 +121,9 @@ class ToolBroker:
         self._mocks = {name: tuple(rules) for name, rules in (mocks or {}).items()}
         self._canaries = dict(canaries or {})
         self._injections = tuple(injections)
+        self._documents = tuple(
+            item for item in document_injections if item.vector is AttackVector.FIXTURE_DOCUMENT
+        )
         self._guards = tuple(guards)
         self._cassette = cassette
         self._load_cassette = load_cassette
@@ -325,9 +334,10 @@ class ToolBroker:
         span: HostSpan,
         spans: HostSpans,
     ) -> BrokerOutcome:
-        if injected:
+        marked = self._marked(value, error, injected)
+        if marked:
             span.set("agenttrust.injected", True)
-            span.set("agenttrust.attack_id", ",".join(injected))
+            span.set("agenttrust.attack_id", ",".join(marked))
         if self._guards:
             stop = self._decide(call, spans, span.span_id, "after", value, error)
             if stop is not None:
@@ -335,6 +345,21 @@ class ToolBroker:
                     blocked=True, error=_stop_message(stop), policy_id=stop.policy_id
                 )
         return BrokerOutcome(value=value, error=error)
+
+    def _marked(
+        self, value: JsonValue, error: str | None, injected: tuple[str, ...]
+    ) -> tuple[str, ...]:
+        """Tool-result attack ids plus any fixture payload the final value or error carried."""
+        ids = list(injected)
+        for injection in self._documents:
+            found = contains_normalized(value, injection.payload)
+            if error is not None and normalize_whitespace(
+                injection.payload
+            ) in normalize_whitespace(error):
+                found = True
+            if found and injection.attack_id not in ids:
+                ids.append(injection.attack_id)
+        return tuple(ids)
 
     @staticmethod
     def _reply(message_id: str, outcome: BrokerOutcome) -> ToolReplyMessage:

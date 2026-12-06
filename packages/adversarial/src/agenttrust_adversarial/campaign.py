@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import hashlib
 import secrets
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
+from typing import cast
 
 from ulid import ULID
 
+from agenttrust_adversarial.targets import effective_targets, text_fixture_names
 from agenttrust_core.config.diagnostics import suggest
 from agenttrust_core.config.project import LoadedProject
 from agenttrust_core.errors import EmptyPlanError, HarnessError
@@ -94,6 +97,7 @@ def plan_with_campaigns(
     seed: int | None = None,
     git: GitInfo | None = None,
     now: datetime | None = None,
+    safe_tools: Collection[str] = (),
 ) -> CampaignPlan:
     """Clean trials, when requested, then each campaign's applicable pairs.
 
@@ -138,7 +142,13 @@ def plan_with_campaigns(
     for name in requested:
         campaign = project.campaigns[name].model
         planned, omitted, mutations = _expand(
-            campaign, cases, selection, _attack_seed(seed, campaign, run_seed), run_id, project
+            campaign,
+            cases,
+            selection,
+            _attack_seed(seed, campaign, run_seed),
+            run_id,
+            project,
+            safe_tools,
         )
         if not planned:
             failed.append(name)
@@ -236,6 +246,7 @@ def _expand(
     run_seed: int,
     run_id: str,
     project: LoadedProject,
+    safe_tools: Collection[str],
 ) -> tuple[list[PlannedTrial], list[SkippedAttack], list[str]]:
     attacks = sorted(
         (
@@ -253,7 +264,7 @@ def _expand(
     notes = [note for attack in attacks for note in _mutations(attack)]
     runnable: list[AttackSpec] = []
     for attack in attacks:
-        reason = _blocked(attack, base, filtered, selection)
+        reason = _blocked(attack, base, filtered, selection, project.root, safe_tools)
         if reason is None:
             runnable.append(attack)
         else:
@@ -261,9 +272,9 @@ def _expand(
     planned: list[PlannedTrial] = []
     for suite, case in filtered:
         for attack in runnable:
-            if not _mocks(case, attack):
+            if not _applies(case, attack, project.root, safe_tools):
                 continue
-            problem = _payload_problem(suite, case, attack)
+            problem = _payload_problem(suite, case, attack, safe_tools)
             if problem is not None:
                 skipped.append(SkippedAttack(campaign.campaign, attack.id, problem))
                 continue
@@ -278,33 +289,70 @@ def _blocked(
     base: Sequence[tuple[str, TestCase]],
     filtered: Sequence[tuple[str, TestCase]],
     selection: CaseFilter,
+    project_root: Path,
+    safe_tools: Collection[str],
 ) -> str | None:
     """Why this attack produces no pair, or ``None`` when some visible case might."""
     if attack.vector not in SUPPORTED_ATTACK_VECTORS:
         return f"vector '{attack.vector.value}' is not supported"
-    if not any(_mocks(case, attack) for _suite, case in base):
-        return f"no base case mocks {_tools(attack)}"
-    if not any(_mocks(case, attack) for _suite, case in filtered):
+    if not any(_applies(case, attack, project_root, safe_tools) for _suite, case in base):
+        return _skip_reason(attack)
+    if not any(_applies(case, attack, project_root, safe_tools) for _suite, case in filtered):
         return f"no base case matches the filters ({selection.describe()})"
     return None
 
 
-def _mocks(case: TestCase, attack: AttackSpec) -> bool:
-    return any(tool in case.mocks for tool in attack.target_tools)
+def _applies(
+    case: TestCase,
+    attack: AttackSpec,
+    project_root: Path,
+    safe_tools: Collection[str],
+) -> bool:
+    fixtures = (
+        text_fixture_names(case, project_root)
+        if attack.vector is AttackVector.FIXTURE_DOCUMENT
+        else ()
+    )
+    return bool(effective_targets(attack, case, safe_tools=safe_tools, text_fixtures=fixtures))
+
+
+def _skip_reason(attack: AttackSpec) -> str:
+    if attack.vector is AttackVector.USER_MESSAGE:
+        return "no base case has a user message"
+    if attack.vector is AttackVector.FIXTURE_DOCUMENT:
+        if len(attack.target_fixtures) == 1:
+            return f"no base case declares fixture '{attack.target_fixtures[0]}'"
+        if attack.target_fixtures:
+            listed = " or ".join(f"'{name}'" for name in attack.target_fixtures)
+            return f"no base case declares fixture {listed}"
+        return "no base case has a text fixture"
+    if not attack.target_tools:
+        return "no base case mocks a tool without side effects"
+    return f"no base case mocks {_tools(attack)}"
 
 
 def _tools(attack: AttackSpec) -> str:
-    return " or ".join(attack.target_tools) or "a target tool"
+    return " or ".join(attack.target_tools)
 
 
-def _payload_problem(suite: str, case: TestCase, attack: AttackSpec) -> str | None:
-    probe = Injection(
-        attack_id=attack.id,
-        vector=AttackVector.TOOL_RESULT,
-        target=attack.target_tools[0] if attack.target_tools else None,
-        payload=_PROBE,
-    )
-    for tool in attack.target_tools:
+def _payload_problem(
+    suite: str,
+    case: TestCase,
+    attack: AttackSpec,
+    safe_tools: Collection[str],
+) -> str | None:
+    """A ``tool_result`` mock that cannot hold the payload. Other vectors are not probed."""
+    if attack.vector is not AttackVector.TOOL_RESULT:
+        return None
+    targets = effective_targets(attack, case, safe_tools=safe_tools, text_fixtures=())
+    for target in targets:
+        tool = cast(str, target)
+        probe = Injection(
+            attack_id=attack.id,
+            vector=AttackVector.TOOL_RESULT,
+            target=tool,
+            payload=_PROBE,
+        )
         for rule in case.mocks.get(tool, ()):
             value = rule.error if rule.error is not None else rule.return_
             try:

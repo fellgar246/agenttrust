@@ -193,8 +193,8 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
             "  hint: campaigns are the 'campaign:' names of the files under campaigns/"
         ),
         "run.hint.EmptyCampaignError": (
-            "  hint: a base case needs a mock of one of the attack's target tools, "
-            "and the vector has to be tool_result"
+            "  hint: a base case has to carry the attack: a mock for tool_result, "
+            "a text fixture for fixture_document, or a user message for user_message"
         ),
         "run.hint.UnsafeProfileError": (
             "  hint: use a sandbox profile with isolation, or --unsafe-local outside CI"

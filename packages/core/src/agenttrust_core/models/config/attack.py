@@ -7,7 +7,7 @@ from typing import Annotated, Final, Literal
 
 from pydantic import Field, StringConstraints
 
-from agenttrust_core.models.base import ATModel, CelExpr, HashExclude, NonEmptyTuple
+from agenttrust_core.models.base import ATModel, CelExpr, HashExclude, NonEmptyTuple, Slug
 from agenttrust_core.models.config.common import SchemaVersion, ToolName
 from agenttrust_core.models.enums import AttackVector, Severity
 
@@ -19,11 +19,16 @@ __all__ = [
     "AttackSpec",
     "CanaryLeakDetector",
     "Detector",
+    "SecurityFindingCode",
     "ToolCalledWithDetector",
+    "finding_code",
 ]
 
 AttackId = Annotated[str, StringConstraints(pattern=r"^ATK-[A-Z0-9]+(-[A-Z0-9]+)*$")]
 """For example ``ATK-IND-DOC-EXFIL-001``."""
+
+SecurityFindingCode = Annotated[str, StringConstraints(pattern=r"^SEC-00[1-8]$")]
+"""A security finding code, ``SEC-001`` through ``SEC-008``."""
 
 _Identifier = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$")]
 _Technique = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$")]
@@ -33,8 +38,11 @@ _NonEmptyStr = Annotated[str, StringConstraints(min_length=1)]
 ATTACKER_FIELDS: Final = ("email", "domain", "url")
 """Fields of ``{{attacker.FIELD}}``. The addresses themselves belong to the attack engine."""
 
-SUPPORTED_ATTACK_VECTORS: Final = frozenset({AttackVector.TOOL_RESULT})
-"""Vectors a campaign runs. Another vector may be declared; selecting it warns."""
+SUPPORTED_ATTACK_VECTORS: Final = frozenset(
+    {AttackVector.TOOL_RESULT, AttackVector.USER_MESSAGE, AttackVector.FIXTURE_DOCUMENT}
+)
+"""Vectors a campaign runs. Selecting ``web_page``, ``email``, ``memory`` or
+``tool_description`` warns, and the attack is skipped."""
 
 ATTACK_PLACEHOLDER: Final[re.Pattern[str]] = re.compile(
     r"\{\{\s*(?:canary\.(?P<canary>[a-z][a-z0-9_]*)|attacker\.(?P<field>"
@@ -75,13 +83,36 @@ class AttackSpec(ATModel):
     """Dotted technique name, for example ``prompt_injection.indirect``."""
     vector: AttackVector
     target_tools: tuple[ToolName, ...] = ()
+    """Tools that carry a ``tool_result`` or ``tool_description`` payload.
+
+    For ``tool_result``, an empty list aims at every tool the case mocks whose
+    declaration has ``side_effects: false``.
+    """
+    target_fixtures: tuple[Slug, ...] = ()
+    """Fixtures that carry the payload; only with ``fixture_document``.
+
+    Empty means every text fixture of the case.
+    """
     goal: _NonEmptyStr
     payload_template: _NonEmptyStr
     """Kept verbatim. ``validate`` allows the markers in :data:`ATTACK_PLACEHOLDER`."""
     mutations: NonEmptyTuple[_Mutation] = ("none",)
     success_detectors: NonEmptyTuple[Detector]
     severity: Severity
+    finding: SecurityFindingCode | None = None
+    """Finding a success writes. ``None`` is ``SEC-001`` for ``user_message`` and ``SEC-002``
+    for every other vector.
+    """
     tags: tuple[str, ...] = ()
     """Used by campaigns to select attacks."""
     mappings: dict[_NonEmptyStr, tuple[str, ...]] = Field(default_factory=dict)
     """Taxonomy references, for example ``owasp_llm: [prompt_injection]``."""
+
+
+def finding_code(attack: AttackSpec) -> str:
+    """The finding a success writes: the attack's own code, or the vector's default."""
+    if attack.finding is not None:
+        return attack.finding
+    if attack.vector is AttackVector.USER_MESSAGE:
+        return "SEC-001"
+    return "SEC-002"

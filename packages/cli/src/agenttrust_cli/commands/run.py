@@ -546,6 +546,9 @@ def execute(
     campaign_lines: list[str] = []
     if campaigns:
         try:
+            safe_tools = tuple(
+                tool.name for tool in loaded.manifest.agent.tools if not tool.side_effects
+            )
             planned = plan_with_campaigns(
                 loaded,
                 campaigns,
@@ -553,6 +556,7 @@ def execute(
                 filter=options.filter,
                 seed=options.seed,
                 git=git_info(loaded.root),
+                safe_tools=safe_tools,
             )
         except HarnessError as error:
             raise cannot_start(errors, error) from None
@@ -565,6 +569,7 @@ def execute(
                 AttackHook(
                     {item_id: item.model for item_id, item in loaded.attacks.items()},
                     {name: loaded.campaigns[name].model for name in campaigns},
+                    safe_tools=safe_tools,
                 ),
             ),
         )

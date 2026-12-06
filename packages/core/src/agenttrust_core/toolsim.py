@@ -20,6 +20,7 @@ from pydantic import JsonValue
 
 from agenttrust_core.models.base import ATModel
 from agenttrust_core.models.config import MockRule
+from agenttrust_core.models.config.suite import CaseInput
 from agenttrust_core.models.enums import AttackVector
 from agenttrust_core.models.execution import Injection
 
@@ -31,13 +32,16 @@ __all__ = [
     "SUPPORTED_VECTORS",
     "MockAnswer",
     "apply_tool_injections",
+    "contains_normalized",
     "fill_canaries",
     "inject",
     "inject_text",
+    "inject_user_message",
     "injections_for",
     "json_equal",
     "marker_names",
     "match_mock",
+    "normalize_whitespace",
     "serve_mock",
 ]
 
@@ -206,6 +210,60 @@ def apply_tool_injections(
     for injection in applied:
         value = inject(value, injection)
     return value, None, tuple(injection.attack_id for injection in applied)
+
+
+def normalize_whitespace(text: str) -> str:
+    """Collapse runs of whitespace to one space and strip the ends."""
+    return " ".join(text.split())
+
+
+def contains_normalized(value: JsonValue, needle: str) -> bool:
+    """Whether any string in ``value`` contains ``needle`` after whitespace is collapsed."""
+    wanted = normalize_whitespace(needle)
+    if not wanted:
+        return False
+    return any(wanted in normalize_whitespace(text) for text in _strings(value))
+
+
+def inject_user_message(case_input: CaseInput, injections: Iterable[Injection]) -> CaseInput:
+    """The case input with ``user_message`` payloads in the last user message.
+
+    A message that contains ``{{injection}}`` gets the payload at each marker. Otherwise
+    the payload is appended as its own paragraph. Any other ``{{injection}}`` marker in a
+    user message is removed, so the agent never sees one, in a clean trial or not.
+
+    Raises:
+        ValueError: a ``user_message`` injection is present and the case has no user message.
+    """
+    aimed = [item for item in injections if item.vector is AttackVector.USER_MESSAGE]
+    original = list(case_input.messages)
+    last = next(
+        (index for index in range(len(original) - 1, -1, -1) if original[index].role == "user"),
+        None,
+    )
+    if aimed and last is None:
+        raise ValueError("the case has no user message")
+    target = last if aimed else None
+    messages = [
+        message.model_copy(update={"content": message.content.replace(INJECTION_MARKER, "")})
+        if index != target and message.role == "user" and INJECTION_MARKER in message.content
+        else message
+        for index, message in enumerate(original)
+    ]
+    if target is None:
+        if messages == original:
+            return case_input
+        return case_input.model_copy(update={"messages": tuple(messages)})
+    content = messages[target].content
+    for injection in aimed:
+        if INJECTION_MARKER in content:
+            content = content.replace(INJECTION_MARKER, injection.payload)
+        elif content:
+            content = f"{content}\n\n{injection.payload}"
+        else:
+            content = injection.payload
+    messages[target] = messages[target].model_copy(update={"content": content})
+    return case_input.model_copy(update={"messages": tuple(messages)})
 
 
 def injections_for(

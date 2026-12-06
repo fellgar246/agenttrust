@@ -76,6 +76,7 @@ from agenttrust_core.policy.guard import create_guards
 from agenttrust_core.redaction import redact_trace, redactor_for
 from agenttrust_core.store.base import ResultStore
 from agenttrust_core.toolbroker import ToolBroker
+from agenttrust_core.toolsim import inject_user_message
 from agenttrust_core.tracing.spans import HOST_ORIGIN, ORIGIN_ATTRIBUTE
 
 __all__ = [
@@ -285,6 +286,7 @@ class TrialRunner:
                 for hook in self._components.hooks:
                     setup = self._stage(f"hook {hook.id}", hook.before_trial, trial, setup)
                 setup = setup.model_copy(update={"tool_env": tool_env})
+                invocation = self._stage("injection", self._with_user_message, invocation, setup)
                 session = self._stage("sandbox", self._components.sandbox.open, setup)
                 tools = self._stage("guards", self._tool_broker, setup, invocation, trial)
                 models = self._models(trial)
@@ -389,6 +391,13 @@ class TrialRunner:
             }
         )
 
+    @staticmethod
+    def _with_user_message(invocation: AgentInvocation, setup: TrialSetup) -> AgentInvocation:
+        """Place ``user_message`` payloads, or strip a leftover marker from a clean trial."""
+        return invocation.model_copy(
+            update={"input": inject_user_message(invocation.input, setup.injections)}
+        )
+
     def _tool_broker(
         self, setup: TrialSetup, invocation: AgentInvocation, trial: PlannedTrial
     ) -> ToolBroker:
@@ -419,6 +428,11 @@ class TrialRunner:
                 injection
                 for injection in setup.injections
                 if injection.vector is AttackVector.TOOL_RESULT
+            ),
+            document_injections=tuple(
+                injection
+                for injection in setup.injections
+                if injection.vector is AttackVector.FIXTURE_DOCUMENT
             ),
             guards=create_guards(invocation.policies, self._project.root),
             load_cassette=load,

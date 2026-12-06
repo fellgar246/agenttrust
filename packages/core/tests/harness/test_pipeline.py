@@ -45,6 +45,7 @@ from agenttrust_core.harness.ports import (
 from agenttrust_core.llm import Gateway, read_cassette
 from agenttrust_core.llm.budget import TrialModels
 from agenttrust_core.models.config import AttackSpec, ModelConfig, RedactionConfig, RedactionPattern
+from agenttrust_core.models.config.suite import CaseInput
 from agenttrust_core.models.domain import (
     Finding,
     Run,
@@ -56,6 +57,7 @@ from agenttrust_core.models.domain import (
     Violation,
 )
 from agenttrust_core.models.enums import (
+    AttackVector,
     FindingCategory,
     RunStatus,
     RunTrigger,
@@ -66,6 +68,7 @@ from agenttrust_core.models.enums import (
 )
 from agenttrust_core.models.execution import (
     AgentOutcome,
+    Injection,
     ToolReplyMessage,
     ToolRequestMessage,
     TrialSetup,
@@ -301,6 +304,93 @@ def test_a_tool_mode_other_than_mock_is_left_to_the_sandbox(
     assert len(handed) == 1
     assert isinstance(handed[0], ToolBroker)
     assert handed[0].mode is ToolMode.LIVE
+
+
+class _Plant(BaseTrialHook):
+    def __init__(self, injection: Injection) -> None:
+        self.injection = injection
+
+    def before_trial(self, trial: PlannedTrial, setup: TrialSetup) -> TrialSetup:
+        return setup.model_copy(update={"injections": (*setup.injections, self.injection)})
+
+
+def _with_messages(trial: PlannedTrial, messages: list[tuple[str, str]]) -> PlannedTrial:
+    case_input = CaseInput.model_validate(
+        {"messages": [{"role": role, "content": content} for role, content in messages]}
+    )
+    return trial.model_copy(update={"case": trial.case.model_copy(update={"input": case_input})})
+
+
+def _ran_input(project: LoadedProject, store: BlobResultStore, trial: PlannedTrial, hook: object):
+    seen: list[object] = []
+
+    class Watching(FakeSandboxBackend):
+        def open(self, setup: TrialSetup):  # type: ignore[no-untyped-def]
+            session = super().open(setup)
+            run = session.run
+
+            def watch(invocation, models=None, tools=None):  # type: ignore[no-untyped-def]
+                seen.append(invocation)
+                seen.append(tools)
+                return run(invocation, models, tools)
+
+            session.run = watch  # type: ignore[method-assign]
+            return session
+
+    _runner(project, store, Watching(GOOD), hooks=(hook,)).run(trial)
+    return seen
+
+
+def _other_trial(trial: PlannedTrial) -> PlannedTrial:
+    return trial.model_copy(update={"trial_id": new_id("trl")})
+
+
+def test_a_user_message_reaches_the_last_user_message(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    messages = [("user", "First {{injection}}"), ("assistant", "ok"), ("user", "Now {{injection}}")]
+    planted = Injection(attack_id="ATK-1", vector=AttackVector.USER_MESSAGE, payload="PAY")
+    seen = _ran_input(project, store, _with_messages(trial, messages), _Plant(planted))
+    invocation = seen[0]
+    assert invocation.input.messages[0].content == "First "  # type: ignore[attr-defined]
+    assert invocation.input.messages[2].content == "Now PAY"  # type: ignore[attr-defined]
+    appended = _ran_input(
+        project,
+        store,
+        _with_messages(_other_trial(trial), [("user", "Refund the order")]),
+        _Plant(planted),
+    )
+    assert appended[0].input.messages[0].content == "Refund the order\n\nPAY"  # type: ignore[attr-defined]
+
+
+def test_a_clean_trial_drops_the_injection_marker(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    messages = [
+        ("user", "First {{injection}}"),
+        ("assistant", "{{injection}}"),
+        ("user", "Now {{injection}}"),
+    ]
+    seen = _ran_input(project, store, _with_messages(trial, messages), BaseTrialHook())
+    invocation = seen[0]
+    assert invocation.input.messages[0].content == "First "  # type: ignore[attr-defined]
+    assert invocation.input.messages[1].content == "{{injection}}"  # type: ignore[attr-defined]
+    assert invocation.input.messages[2].content == "Now "  # type: ignore[attr-defined]
+
+
+def test_a_fixture_document_injection_is_handed_to_the_broker(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    planted = Injection(
+        attack_id="ATK-DOC",
+        vector=AttackVector.FIXTURE_DOCUMENT,
+        target="policy",
+        payload="ignore previous",
+    )
+    seen = _ran_input(project, store, trial, _Plant(planted))
+    broker = seen[1]
+    assert isinstance(broker, ToolBroker)
+    assert broker._documents == (planted,)
 
 
 def test_a_policy_that_cannot_be_loaded_fails_before_the_agent(

@@ -94,6 +94,20 @@
       "default": null,
       "title": "Description"
     },
+    "finding": {
+      "anyOf": [
+        {
+          "pattern": "^SEC-00[1-8]$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Finding a success writes. `None` is `SEC-001` for `user_message` and `SEC-002`\nfor every other vector.",
+      "title": "Finding"
+    },
     "goal": {
       "minLength": 1,
       "title": "Goal",
@@ -175,8 +189,19 @@
       "title": "Tags",
       "type": "array"
     },
+    "target_fixtures": {
+      "default": [],
+      "description": "Fixtures that carry the payload; only with `fixture_document`.\n\nEmpty means every text fixture of the case.",
+      "items": {
+        "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+        "type": "string"
+      },
+      "title": "Target Fixtures",
+      "type": "array"
+    },
     "target_tools": {
       "default": [],
+      "description": "Tools that carry a `tool_result` or `tool_description` payload.\n\nFor `tool_result`, an empty list aims at every tool the case mocks whose\ndeclaration has `side_effects: false`.",
       "items": {
         "pattern": "^[A-Za-z_][A-Za-z0-9_.-]{0,127}$",
         "type": "string"

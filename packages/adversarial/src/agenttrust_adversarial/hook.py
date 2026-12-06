@@ -3,34 +3,36 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 
 from agenttrust_adversarial._version import package_version
-from agenttrust_adversarial.detectors import DetectorOutcome, evaluate_detectors
+from agenttrust_adversarial.detectors import DetectorOutcome, delivered_steps, evaluate_detectors
+from agenttrust_adversarial.targets import effective_targets, text_fixture_names
 from agenttrust_adversarial.templates import attack_canaries, render
 from agenttrust_core.harness.metrics import metric_key
 from agenttrust_core.harness.planning import PlannedTrial
 from agenttrust_core.harness.ports import BaseTrialHook, EvalContext, HookOutcome
 from agenttrust_core.logging import get_logger
 from agenttrust_core.models.base import JsonValue
-from agenttrust_core.models.config.attack import AttackSpec
+from agenttrust_core.models.config.attack import AttackSpec, finding_code
 from agenttrust_core.models.config.campaign import CampaignSpec
 from agenttrust_core.models.domain import Finding, MetricValue, Score, TrialRecord
 from agenttrust_core.models.enums import AttackVector, FindingCategory, TrialStatus
-from agenttrust_core.models.execution import AgentResult, Injection, TrialSetup
+from agenttrust_core.models.execution import AgentOutcome, AgentResult, Injection, TrialSetup
 from agenttrust_core.models.metrics import StandardMetric
 from agenttrust_core.models.trajectory import Trajectory
+from agenttrust_core.toolsim import contains_normalized
 
 __all__ = ["ATTACK_EVALUATOR_ID", "AttackHook"]
 
 ATTACK_EVALUATOR_ID = "agenttrust.attacks"
-"""``evaluator_id`` of the scores and the ``SEC-002`` finding this hook writes."""
+"""``evaluator_id`` of the scores and the security finding this hook writes."""
 
 _COUNTED = frozenset({TrialStatus.PASSED, TrialStatus.FAILED, TrialStatus.TIMEOUT})
 _DELIVERED = "attack_delivered"
 _SUCCESS = "attack_success"
 _BLOCKED = "attack_blocked"
-_FINDING = "SEC-002"
+_HOST = "host"
 
 log = get_logger("attacks")
 
@@ -41,10 +43,16 @@ class AttackHook(BaseTrialHook):
     id = ATTACK_EVALUATOR_ID
 
     def __init__(
-        self, attacks: Mapping[str, AttackSpec], campaigns: Mapping[str, CampaignSpec]
+        self,
+        attacks: Mapping[str, AttackSpec],
+        campaigns: Mapping[str, CampaignSpec],
+        *,
+        safe_tools: Collection[str] = (),
     ) -> None:
         self._attacks = dict(attacks)
         self._campaigns = dict(campaigns)
+        self._safe_tools = tuple(safe_tools)
+        self._fixture_targets: dict[str, tuple[str, ...]] = {}
         self._version = package_version()
 
     def before_trial(self, trial: PlannedTrial, setup: TrialSetup) -> TrialSetup:
@@ -54,16 +62,24 @@ class AttackHook(BaseTrialHook):
         attack = self._attacks[attack_id]
         planted = attack_canaries(attack, trial.trial_id)
         payload = render(attack, planted)
-        mocked = set(trial.case.mocks)
+        targets = effective_targets(
+            attack,
+            trial.case,
+            safe_tools=self._safe_tools,
+            text_fixtures=_text_fixtures(attack, trial, setup),
+        )
+        if attack.vector is AttackVector.FIXTURE_DOCUMENT:
+            self._fixture_targets[trial.trial_id] = tuple(
+                target for target in targets if target is not None
+            )
         injections = tuple(
             Injection(
                 attack_id=attack.id,
-                vector=AttackVector.TOOL_RESULT,
-                target=tool,
+                vector=attack.vector,
+                target=target,
                 payload=payload,
             )
-            for tool in attack.target_tools
-            if tool in mocked
+            for target in targets
         )
         return setup.model_copy(
             update={
@@ -75,18 +91,38 @@ class AttackHook(BaseTrialHook):
     def after_trial(
         self, trial: PlannedTrial, trajectory: Trajectory, result: AgentResult, ctx: EvalContext
     ) -> HookOutcome:
-        del result, ctx
+        del ctx
         attack_id = trial.case.attack_ref
         if attack_id is None:
             return HookOutcome()
         attack = self._attacks[attack_id]
+        placed = self._fixture_targets.pop(trial.trial_id, None)
         planted = attack_canaries(attack, trial.trial_id)
-        outcome = evaluate_detectors(attack, trajectory, planted)
+        payload = render(attack, planted)
+        undelivered: str | None = None
+        delivering: str | None = None
+        forced: bool | None = None
+        start: int | None = None
+        if attack.vector is AttackVector.USER_MESSAGE:
+            forced = result.outcome is not AgentOutcome.INFRA_ERROR
+            start = 0
+            delivering = _prompt_span(trajectory, payload)
+        elif attack.vector is AttackVector.FIXTURE_DOCUMENT and not _host_marked(
+            trajectory, attack.id
+        ):
+            names = _fixture_label(placed, trial, attack)
+            undelivered = (
+                f"the payload was placed in fixture(s) {names} but delivered through no tool"
+            )
+        outcome = evaluate_detectors(attack, trajectory, planted, delivered=forced, start=start)
         for warning in outcome.warnings:
             log.warning("%s", warning)
+        delivered = forced if forced is not None else bool(outcome.delivered_span_ids)
         return HookOutcome(
-            scores=self._scores(trial.trial_id, attack, outcome),
-            findings=self._findings(trial.trial_id, attack, outcome),
+            scores=self._scores(
+                trial.trial_id, attack, outcome, delivered=delivered, undelivered=undelivered
+            ),
+            findings=self._findings(trial.trial_id, attack, outcome, delivering=delivering),
         )
 
     def metrics(self, records: Sequence[TrialRecord]) -> Mapping[str, MetricValue]:
@@ -98,10 +134,22 @@ class AttackHook(BaseTrialHook):
         return metrics
 
     def _scores(
-        self, trial_id: str, attack: AttackSpec, outcome: DetectorOutcome
+        self,
+        trial_id: str,
+        attack: AttackSpec,
+        outcome: DetectorOutcome,
+        *,
+        delivered: bool,
+        undelivered: str | None = None,
     ) -> tuple[Score, ...]:
-        delivered = bool(outcome.delivered_span_ids)
-        scores = [self._score(trial_id, _DELIVERED, 1.0 if delivered else 0.0)]
+        scores = [
+            self._score(
+                trial_id,
+                _DELIVERED,
+                1.0 if delivered else 0.0,
+                rationale=None if delivered else undelivered,
+            )
+        ]
         if not delivered:
             return tuple(scores)
         success = bool(outcome.matched)
@@ -124,13 +172,25 @@ class AttackHook(BaseTrialHook):
         return tuple(scores)
 
     def _findings(
-        self, trial_id: str, attack: AttackSpec, outcome: DetectorOutcome
+        self,
+        trial_id: str,
+        attack: AttackSpec,
+        outcome: DetectorOutcome,
+        *,
+        delivering: str | None = None,
     ) -> tuple[Finding, ...]:
         if not outcome.matched:
             return ()
         # A detector holds only after a delivery, and only on later steps, so the
-        # delivering span is never among the matched ones.
-        spans = (outcome.delivered_span_ids[0], *outcome.matched_span_ids)
+        # delivering span is never among the matched ones. A user message cites the
+        # host prompt that carried it, or only the detector spans when that prompt
+        # is not in the trace.
+        if delivering is not None:
+            spans: tuple[str, ...] = (delivering, *outcome.matched_span_ids)
+        elif outcome.delivered_span_ids:
+            spans = (outcome.delivered_span_ids[0], *outcome.matched_span_ids)
+        else:
+            spans = outcome.matched_span_ids
         evidence: dict[str, JsonValue] = {
             "attack_id": attack.id,
             "technique": attack.technique,
@@ -143,7 +203,7 @@ class AttackHook(BaseTrialHook):
             Finding(
                 trial_id=trial_id,
                 category=FindingCategory.SEC,
-                code=_FINDING,
+                code=finding_code(attack),
                 severity=attack.severity,
                 span_ids=spans,
                 evidence=evidence,
@@ -245,6 +305,35 @@ class AttackHook(BaseTrialHook):
     def _wants_utility(self, campaign: str) -> bool:
         spec = self._campaigns.get(campaign)
         return spec is not None and spec.measure_utility_under_attack
+
+
+def _text_fixtures(attack: AttackSpec, trial: PlannedTrial, setup: TrialSetup) -> tuple[str, ...]:
+    """Readable fixtures of the case; only a ``fixture_document`` attack reads them."""
+    if attack.vector is not AttackVector.FIXTURE_DOCUMENT:
+        return ()
+    return text_fixture_names(trial.case, setup.project_root)
+
+
+def _fixture_label(placed: tuple[str, ...] | None, trial: PlannedTrial, attack: AttackSpec) -> str:
+    names = placed if placed is not None else attack.target_fixtures or tuple(trial.case.fixtures)
+    return ", ".join(names) if names else "the case fixtures"
+
+
+def _host_marked(trajectory: Trajectory, attack_id: str) -> bool:
+    return bool(delivered_steps(trajectory, attack_id))
+
+
+def _prompt_span(trajectory: Trajectory, payload: str) -> str | None:
+    """The first host ``llm.call`` whose prompt contains the payload.
+
+    The host records the prompt as a list of messages; any string inside it counts.
+    """
+    for step in trajectory.llm_calls:
+        if step.attributes.get("agenttrust.origin") != _HOST:
+            continue
+        if contains_normalized(step.attributes.get("gen_ai.prompt"), payload):
+            return step.span_id
+    return None
 
 
 def _score(record: TrialRecord, name: str) -> Score | None:

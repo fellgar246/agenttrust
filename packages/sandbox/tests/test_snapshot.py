@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 from sandbox_helpers import make_setup
 
-from agenttrust_sandbox import workspace
 from agenttrust_sandbox.snapshot import make_read_only, remove_tree, snapshot_project
 from agenttrust_sandbox.workspace import prepare_workspace
 
@@ -41,7 +40,7 @@ def test_large_text_fixtures_are_copied_without_markers_filled(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (tmp_path / "big.txt").write_text("{{canary:doc}}" + "x" * 100, "utf-8")
-    monkeypatch.setattr(workspace, "MAX_SCANNED_FIXTURE_BYTES", 50)
+    monkeypatch.setattr("agenttrust_core.canaries.MAX_SCANNED_FIXTURE_BYTES", 50)
     setup = make_setup(tmp_path, fixtures={"big": "big.txt"})
     placed = prepare_workspace(setup, tmp_path / "work")
     copied = placed.root / placed.fixtures["big"]

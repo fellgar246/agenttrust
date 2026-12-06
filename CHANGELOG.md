@@ -5,6 +5,13 @@ before 1.0, a minor version may change a contract, and its notes say so.
 
 ## Unreleased
 
+- Campaigns run `user_message` and `fixture_document` as well as `tool_result`.
+  A user message replaces `{{injection}}` or is appended to the last user message, and
+  counts as delivered when the agent starts. Any other `{{injection}}` in a user message
+  is removed, so the agent never sees the marker. A fixture payload is delivered only when
+  a tool result the host wrote contains it. A success writes the attack's `finding`,
+  or `SEC-001` for a user message and `SEC-002` otherwise. An empty `target_tools`
+  aims a tool result at every mocked tool without side effects.
 - The runner image pins its base by digest. Dependabot updates that digest monthly, and
   the `sandbox` job scans the built image and fails on a critical vulnerability that has
   a fix. A failed image build shows the error from the failing step; when Docker's disk

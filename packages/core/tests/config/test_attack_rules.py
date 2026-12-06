@@ -123,7 +123,7 @@ def test_undeclared_tools_are_warnings_while_no_campaign_runs_the_attack(
     )
 
 
-@pytest.mark.parametrize("vector", ["tool_result", "tool_description"])
+@pytest.mark.parametrize("vector", ["tool_description"])
 def test_vectors_into_a_tool_need_target_tools(make_project: ProjectFactory, vector: str) -> None:
     root = _project(make_project, {"doc": _attack(vector=vector, targets="[]")})
     assert _found(root) == [

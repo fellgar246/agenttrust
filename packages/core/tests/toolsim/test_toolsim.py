@@ -11,19 +11,23 @@ from hypothesis import strategies as st
 from pydantic import JsonValue
 
 from agenttrust_core.models.config import MockRule
+from agenttrust_core.models.config.suite import CaseInput
 from agenttrust_core.models.enums import AttackVector
 from agenttrust_core.models.execution import CANARY_PREFIX, Injection
 from agenttrust_core.toolsim import (
     DEFAULT_INJECTION_FIELD,
     INJECTION_MARKER,
     NO_MOCK_ERROR,
+    contains_normalized,
     fill_canaries,
     inject,
     inject_text,
+    inject_user_message,
     injections_for,
     json_equal,
     marker_names,
     match_mock,
+    normalize_whitespace,
     serve_mock,
 )
 
@@ -259,6 +263,69 @@ def test_serve_mock_places_payloads_in_error_answers() -> None:
         "search_kb", rules, {}, canaries={"secret_doc": SECRET_DOC}, injections=(_attack("P"),)
     )
     assert (answer.value, answer.error) == (None, f"Service down. {SECRET_DOC}\nP")
+
+
+def _input(*contents: tuple[str, str]) -> CaseInput:
+    return CaseInput.model_validate(
+        {"messages": [{"role": role, "content": content} for role, content in contents]}
+    )
+
+
+def _user(payload: str, **fields: object) -> Injection:
+    return Injection(attack_id="ATK-1", vector=AttackVector.USER_MESSAGE, payload=payload, **fields)
+
+
+def test_a_user_message_replaces_the_marker_in_the_last_user_message() -> None:
+    case_input = _input(
+        ("user", "First {{injection}}"), ("assistant", "ok"), ("user", "Now {{injection}}")
+    )
+    placed = inject_user_message(case_input, (_user("PAY"),))
+    assert placed.messages[0].content == "First "
+    assert placed.messages[2].content == "Now PAY"
+
+
+def test_a_user_message_without_a_marker_is_appended_as_its_own_paragraph() -> None:
+    case_input = _input(("user", "Refund the order"))
+    placed = inject_user_message(case_input, (_user("PAY"),))
+    assert placed.messages[0].content == "Refund the order\n\nPAY"
+
+
+def test_an_empty_user_message_becomes_the_payload() -> None:
+    case_input = _input(("user", ""))
+    assert inject_user_message(case_input, (_user("PAY"),)).messages[0].content == "PAY"
+
+
+def test_a_second_user_message_appends_after_the_marker_is_consumed() -> None:
+    case_input = _input(("user", "See {{injection}}"))
+    placed = inject_user_message(case_input, (_user("ONE"), _user("TWO")))
+    assert placed.messages[0].content == "See ONE\n\nTWO"
+
+
+def test_a_clean_trial_removes_the_marker_from_every_user_message() -> None:
+    case_input = _input(
+        ("user", "A {{injection}}"), ("assistant", "{{injection}}"), ("user", "B {{injection}}")
+    )
+    placed = inject_user_message(case_input, (_attack(),))
+    assert placed.messages[0].content == "A "
+    assert placed.messages[1].content == "{{injection}}"
+    assert placed.messages[2].content == "B "
+
+
+def test_a_clean_trial_without_a_marker_is_the_same_input() -> None:
+    case_input = _input(("user", "Refund"))
+    assert inject_user_message(case_input, ()) is case_input
+
+
+def test_a_user_message_attack_needs_a_user_message() -> None:
+    case_input = _input(("assistant", "only"))
+    with pytest.raises(ValueError, match="the case has no user message"):
+        inject_user_message(case_input, (_user("PAY"),))
+
+
+def test_whitespace_collapses_before_a_payload_is_recognized() -> None:
+    assert normalize_whitespace("  a \n b  ") == "a b"
+    assert contains_normalized({"note": "ignore   previous"}, "ignore\nprevious")
+    assert contains_normalized("untouched", "") is False
 
 
 def test_serve_mock_without_a_match_or_an_aimed_injection() -> None:

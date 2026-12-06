@@ -55,6 +55,7 @@ class TrialSession:
 
     def _request(self, invocation: AgentInvocation) -> RunnerRequest | AgentResult:
         if invocation.tool_mode is ToolMode.MOCK:
+            # Only tool results need a mock here. The host places user messages.
             aimed = [i for i in self.setup.injections if i.vector is AttackVector.TOOL_RESULT]
             for injection in aimed:
                 if injection.target not in invocation.mocks:

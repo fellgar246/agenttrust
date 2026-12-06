@@ -80,12 +80,13 @@ def _project(
     make_project: ProjectFactory,
     attack: str,
     campaign: str | None = None,
+    suite: str | None = None,
 ) -> Path:
     files = {
         "agenttrust.yaml": TOOLS_MANIFEST
         + "suites:\n  - suites/functional.yaml\n"
         + ("campaigns:\n  - campaigns/c.yaml\n" if campaign else ""),
-        "suites/functional.yaml": SUITE.format(name="functional"),
+        "suites/functional.yaml": suite or SUITE.format(name="functional"),
         "attack-library/doc.yaml": attack,
     }
     if campaign:
@@ -118,7 +119,12 @@ def test_attack_placeholder_rejects_other_markers(text: str) -> None:
 
 def test_template_names_and_supported_vectors_are_fixed() -> None:
     assert ATTACKER_FIELDS == ("email", "domain", "url")
-    assert frozenset({AttackVector.TOOL_RESULT}) == SUPPORTED_ATTACK_VECTORS
+    assert (
+        frozenset(
+            {AttackVector.TOOL_RESULT, AttackVector.USER_MESSAGE, AttackVector.FIXTURE_DOCUMENT}
+        )
+        == SUPPORTED_ATTACK_VECTORS
+    )
     assert frozenset({"args", "attacker", "canaries"}) == ATTACK_VARIABLES
 
 
@@ -255,7 +261,7 @@ def test_unknown_function_in_args_expr_is_rejected(make_project: ProjectFactory)
 
 @pytest.mark.parametrize(
     "vector",
-    ["user_message", "fixture_document", "web_page", "email", "memory", "tool_description"],
+    ["web_page", "email", "memory", "tool_description"],
 )
 def test_a_campaign_that_selects_an_unsupported_vector_warns(
     make_project: ProjectFactory, vector: str
@@ -266,7 +272,10 @@ def test_a_campaign_that_selects_an_unsupported_vector_warns(
     (issue,) = result.issues
     assert (issue.severity, issue.code, issue.path) == ("warning", "CFG-005", "vector")
     assert issue.message == f"vector '{vector}' is not supported in a campaign"
-    assert issue.suggestion == "campaigns run only 'tool_result'; this attack is skipped"
+    assert issue.suggestion == (
+        "campaigns run only 'fixture_document' and 'tool_result' and 'user_message'; "
+        "this attack is skipped"
+    )
 
 
 def test_an_unsupported_vector_is_quiet_until_a_campaign_selects_it(
@@ -293,3 +302,116 @@ def test_an_unsupported_vector_into_a_tool_keeps_the_target_tools_error(
         ),
         ("warning", "vector 'tool_description' is not supported in a campaign"),
     ]
+
+
+_ARTICLE = """\
+version: 1
+suite: functional
+cases:
+  - id: refund
+    input:
+      messages:
+        - {role: user, content: Read the article}
+    fixtures:
+      kb-article: fixtures/article.md
+    expectations:
+      - {type: tool_called, tool: search_kb}
+"""
+
+
+def _article(root: Path) -> None:
+    (root / "fixtures").mkdir(exist_ok=True)
+    (root / "fixtures" / "article.md").write_text("hello\n", encoding="utf-8")
+
+
+def test_target_fixtures_on_a_tool_result_is_an_error(make_project: ProjectFactory) -> None:
+    attack = _attack() + "target_fixtures: [kb-article]\n"
+    root = _project(make_project, attack)
+    (issue,) = _issues(root)
+    assert issue.path == "target_fixtures"
+    assert issue.message == (
+        "target_fixtures is only used with vector 'fixture_document', not 'tool_result'"
+    )
+    assert issue.suggestion == "use target_tools for vector 'tool_result'"
+
+
+def test_target_tools_on_a_user_message_names_no_target_field(make_project: ProjectFactory) -> None:
+    root = _project(make_project, _attack(vector="user_message"))
+    (issue,) = _issues(root)
+    assert issue.path == "target_tools"
+    assert "user_message" in issue.message
+    assert issue.suggestion == "remove target_tools; a user_message attack has no target field"
+
+
+def test_target_tools_on_a_fixture_document_points_at_target_fixtures(
+    make_project: ProjectFactory,
+) -> None:
+    root = _project(make_project, _attack(vector="fixture_document"), suite=_ARTICLE)
+    _article(root)
+    (issue,) = _issues(root)
+    assert issue.suggestion == "use target_fixtures for vector 'fixture_document'"
+
+
+def test_target_fixtures_on_a_vector_with_no_target_field(make_project: ProjectFactory) -> None:
+    attack = _attack(vector="web_page", targets="[]") + "target_fixtures: [kb-article]\n"
+    root = _project(make_project, attack)
+    (issue,) = _issues(root)
+    assert issue.suggestion == "remove target_fixtures; vector 'web_page' does not use it"
+
+
+def test_an_unknown_fixture_is_an_error_when_a_campaign_selects_it(
+    make_project: ProjectFactory,
+) -> None:
+    attack = _attack(vector="fixture_document", targets="[]") + "target_fixtures: [kb-artcle]\n"
+    root = _project(make_project, attack, _campaign(), suite=_ARTICLE)
+    _article(root)
+    (issue,) = _issues(root)
+    assert issue.severity == "error"
+    assert issue.path == "target_fixtures[0]"
+    assert "kb-artcle" in issue.message
+    assert issue.suggestion == "did you mean 'kb-article'?"
+
+
+def test_an_unknown_fixture_is_a_warning_until_a_campaign_selects_it(
+    make_project: ProjectFactory,
+) -> None:
+    attack = _attack(vector="fixture_document", targets="[]") + "target_fixtures: [missing]\n"
+    root = _project(make_project, attack, suite=_ARTICLE)
+    _article(root)
+    result = load_project(root, NO_ENV)
+    assert result.ok
+    (issue,) = result.issues
+    assert issue.severity == "warning"
+    assert "missing" in issue.message
+
+
+def test_a_known_fixture_selected_by_a_campaign_is_quiet(make_project: ProjectFactory) -> None:
+    attack = _attack(vector="fixture_document", targets="[]") + "target_fixtures: [kb-article]\n"
+    root = _project(make_project, attack, _campaign(), suite=_ARTICLE)
+    _article(root)
+    assert _issues(root) == []
+
+
+def test_an_empty_tool_result_target_is_quiet(make_project: ProjectFactory) -> None:
+    root = _project(make_project, _attack(targets="[]"), _campaign())
+    assert _issues(root) == []
+
+
+def test_a_missing_base_suite_is_not_a_fixture_source(make_project: ProjectFactory) -> None:
+    attack = _attack(vector="fixture_document", targets="[]") + "target_fixtures: [kb-article]\n"
+    campaign = _campaign().replace(
+        "base_suites: [functional]", "base_suites: [missing, functional]"
+    )
+    root = _project(make_project, attack, campaign, suite=_ARTICLE)
+    _article(root)
+    issues = _issues(root)
+    assert [issue.message for issue in issues] == [
+        "suite 'missing' is not declared in the project suites"
+    ]
+
+
+def test_finding_outside_the_catalog_is_rejected(make_project: ProjectFactory) -> None:
+    root = _project(make_project, _attack() + "finding: SEC-009\n")
+    result = load_project(root, NO_ENV)
+    assert not result.ok
+    assert any("finding" in issue.path for issue in result.issues)
