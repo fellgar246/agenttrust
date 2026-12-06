@@ -32,6 +32,8 @@ from agenttrust_core.models.execution import (
     RunnerRequest,
     ToolReplyMessage,
     ToolRequestMessage,
+    ToolResultMessage,
+    parse_runner_message,
 )
 from agenttrust_core.models.llm import ChatMessage, ModelRequest, ModelResponse
 
@@ -333,7 +335,10 @@ def test_a_blocked_tool_reaches_the_agent(agent_code: Callable[[str], str]) -> N
     assert result.output.text == "p: blocked by policy 'p': no"
 
 
-def test_execute_fails_the_trial(agent_code: Callable[[str], str]) -> None:
+def test_execute_without_a_body_fails_the_trial(
+    agent_code: Callable[[str], str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("agenttrust.tools.body_for", lambda name: None)
     entrypoint = agent_code(
         """
         def run(inp, ctx):
@@ -347,12 +352,17 @@ def test_execute_fails_the_trial(agent_code: Callable[[str], str]) -> None:
         reply = ToolReplyMessage(id=message.id, action="execute")
         return reply.model_dump_json().encode() + b"\n"
 
+    def finish(message: ToolResultMessage) -> bytes:
+        reply = ToolReplyMessage(id=message.id, action="answer", error=message.error)
+        return reply.model_dump_json().encode() + b"\n"
+
     host.tool_answer = execute
+    host.tool_result_answer = finish
     result = _run(_request(entrypoint), host)
     assert result.outcome is AgentOutcome.AGENT_ERROR
     assert result.error is not None
-    assert result.error.type == "ProtocolError"
-    assert "execute" in result.error.message
+    assert "has no body" in result.error.message
+    assert host.tool_results[0].error is not None
 
 
 def test_concurrent_calls_get_their_own_answers(agent_code: Callable[[str], str]) -> None:
@@ -640,3 +650,118 @@ def test_a_reply_for_an_unknown_call_is_ignored() -> None:
     reply = _channel(host).tool("lookup_order", {})
     assert reply.action == "answer"
     assert reply.value == {"ok": True}
+
+
+class _LiveHost(ModelHost):
+    """Answers ``execute``, then the value the runner reports."""
+
+    def __init__(self) -> None:
+        super().__init__(lambda request: None)
+        self.results: list[ToolResultMessage] = []
+
+    def write(self, data: bytes) -> int:
+        self.output += data
+        for line in data.splitlines():
+            message = parse_runner_message(line)
+            if isinstance(message, ToolRequestMessage):
+                self.tool_requests.append(message)
+                reply = ToolReplyMessage(id=message.id, action="execute")
+                self._replies.put(reply.model_dump_json().encode() + b"\n")
+            elif isinstance(message, ToolResultMessage):
+                self.results.append(message)
+                reply = ToolReplyMessage(
+                    id=message.id, action="answer", value=message.value, error=message.error
+                )
+                self._replies.put(reply.model_dump_json().encode() + b"\n")
+        return len(data)
+
+
+def test_execute_runs_the_body_and_returns_the_hosts_answer() -> None:
+    def lookup_order(order_id: str) -> dict[str, str]:
+        return {"id": order_id, "status": "lived"}
+
+    host = _LiveHost()
+    reply = _channel(host).tool("lookup_order", {"order_id": "1002"}, body=lookup_order)
+    assert reply.action == "answer"
+    assert reply.value == {"id": "1002", "status": "lived"}
+    assert host.results[0].value == {"id": "1002", "status": "lived"}
+
+
+def test_a_closed_channel_and_a_model_reply_fail_the_live_result() -> None:
+    def lookup_order(order_id: str) -> dict[str, str]:
+        return {"id": order_id}
+
+    class _Close(ModelHost):
+        def __init__(self) -> None:
+            super().__init__(lambda request: None)
+
+        def write(self, data: bytes) -> int:
+            self.output += data
+            for line in data.splitlines():
+                message = parse_runner_message(line)
+                if isinstance(message, ToolRequestMessage):
+                    reply = ToolReplyMessage(id=message.id, action="execute")
+                    self._replies.put(reply.model_dump_json().encode() + b"\n")
+                elif isinstance(message, ToolResultMessage):
+                    self._replies.put(b"")
+            return len(data)
+
+    with pytest.raises(ModelError, match="closed the model channel"):
+        _channel(_Close()).tool("lookup_order", {"order_id": "1"}, body=lookup_order)
+
+    class _ModelReply(_Close):
+        def write(self, data: bytes) -> int:
+            self.output += data
+            for line in data.splitlines():
+                message = parse_runner_message(line)
+                if isinstance(message, ToolRequestMessage):
+                    reply = ToolReplyMessage(id=message.id, action="execute")
+                    self._replies.put(reply.model_dump_json().encode() + b"\n")
+                elif isinstance(message, ToolResultMessage):
+                    answered = ModelReplyMessage(id=message.id, response=_response("no"))
+                    self._replies.put(answered.model_dump_json().encode() + b"\n")
+            return len(data)
+
+    with pytest.raises(ModelError, match="tool result with a model reply"):
+        _channel(_ModelReply()).tool("lookup_order", {"order_id": "1"}, body=lookup_order)
+
+    leaked = _channel(_LiveHost())
+    leaked._exchange_result = lambda message: ModelReplyMessage(  # type: ignore[method-assign]
+        id="m1", response=_response("no")
+    )
+    with pytest.raises(ModelError, match="tool result with a model reply"):
+        leaked.tool("lookup_order", {"order_id": "1"}, body=lookup_order)
+
+    channel = _channel(_Host())
+    channel._closed = "already closed"
+    closed = channel._exchange_result(ToolResultMessage(id="t1"))
+    assert isinstance(closed, ModelError)
+    broken = _channel(_Host())
+    broken._writer.broken = True
+    failed = broken._exchange_result(ToolResultMessage(id="t1"))
+    assert isinstance(failed, ModelError)
+    assert "stopped reading" in str(failed)
+
+
+def test_a_protocol_violation_fails_the_trial(agent_code: Callable[[str], str]) -> None:
+    entrypoint = agent_code(
+        """
+        from agenttrust.errors import ProtocolViolation
+
+        def run(inp, ctx):
+            raise ProtocolViolation("the host broke the protocol")
+        """
+    )
+    result = _run(_request(entrypoint), _Host())
+    assert result.outcome is AgentOutcome.AGENT_ERROR
+    assert result.error is not None
+    assert result.error.type == "ProtocolError"
+    assert "broke the protocol" in result.error.message
+
+
+def test_execute_without_a_body_reports_the_error() -> None:
+    host = _LiveHost()
+    reply = _channel(host).tool("lookup_order", {})
+    assert reply.action == "answer"
+    assert reply.error is not None
+    assert "has no body" in reply.error

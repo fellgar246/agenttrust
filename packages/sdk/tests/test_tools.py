@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import threading
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from sdk_helpers import SECRET_DOC, RoutedTrial, tool_request
@@ -19,7 +19,12 @@ from agenttrust import (
     tool,
 )
 from agenttrust.context import activate
-from agenttrust.tools import ToolRouter, ToolSpec, UnsupportedToolModeError
+from agenttrust.tools import (
+    ToolRouter,
+    ToolSpec,
+    UnsupportedToolModeError,
+    run_tool_body,
+)
 from agenttrust_core.guards import (
     GuardAction,
     GuardDecision,
@@ -27,8 +32,8 @@ from agenttrust_core.guards import (
     ToolCallRecord,
     ToolGuard,
 )
-from agenttrust_core.models.enums import AttackVector
-from agenttrust_core.models.execution import Injection
+from agenttrust_core.models.enums import AttackVector, ToolMode
+from agenttrust_core.models.execution import Injection, ToolReplyMessage
 from agenttrust_core.toolsim import NO_MOCK_ERROR
 
 MOCKS: dict[str, list[dict[str, Any]]] = {
@@ -333,9 +338,9 @@ def test_specs_list_the_declared_tools() -> None:
 
 
 @pytest.mark.parametrize("mode", ["replay", "live"])
-def test_modes_other_than_mock_are_not_available_yet(mode: str) -> None:
-    with pytest.raises(UnsupportedToolModeError, match=f"tool mode '{mode}' is not available yet"):
-        RoutedTrial(tool_request(tool_mode=mode))
+def test_replay_and_live_routers_are_built(mode: str) -> None:
+    trial = RoutedTrial(tool_request(tool_mode=mode))
+    assert trial.run.context.tools.mode.value == mode
 
 
 def test_without_a_tracer_calls_still_work() -> None:
@@ -380,3 +385,88 @@ def test_the_local_router_runs_the_real_tools() -> None:
 def test_a_router_without_a_handler_refuses_the_call() -> None:
     with pytest.raises(ToolError, match="no tool handler serves this trial"):
         ToolRouter().call("lookup_order")
+
+
+def test_an_unknown_tool_mode_is_refused() -> None:
+    with pytest.raises(UnsupportedToolModeError, match="is not supported"):
+        ToolRouter(mode=cast(ToolMode, "nope"))
+
+
+def test_a_live_router_runs_the_decorated_body() -> None:
+    @tool
+    def live_status(order_id: str) -> dict[str, str]:
+        return {"id": order_id, "status": "lived"}
+
+    trial = RoutedTrial(
+        tool_request(tool_mode="live", tools=[{"name": "live_status", "risk": "low"}])
+    )
+    with activate(trial.run):
+        assert live_status(order_id="1002") == {"id": "1002", "status": "lived"}
+    (span,) = trial.named("tool.call")
+    assert _attributes(span)["agenttrust.tool.mode"] == "live"
+    assert _attributes(span)["agenttrust.tool.result"] == {"id": "1002", "status": "lived"}
+
+
+def test_a_live_body_never_runs_when_the_guard_blocks_before() -> None:
+    ran: list[str] = []
+
+    @tool
+    def guarded_refund(order_id: str) -> dict[str, str]:
+        ran.append(order_id)
+        return {"refunded": order_id}
+
+    block = GuardDecision(action=GuardAction.BLOCK, policy_id="default", reason="no refunds")
+    trial = RoutedTrial(
+        tool_request(tool_mode="live", tools=[{"name": "guarded_refund", "risk": "high"}]),
+        guards=(Scripted(before=block),),
+    )
+    with activate(trial.run), pytest.raises(ToolBlockedError, match="no refunds"):
+        guarded_refund(order_id="1002")
+    assert ran == []
+    (span,) = trial.named("tool.call")
+    assert _attributes(span)["agenttrust.guard.blocked"] is True
+    assert "agenttrust.tool.result" not in _attributes(span)
+
+
+def test_a_missing_body_and_a_non_json_result_are_errors() -> None:
+    @tool
+    def odd_result() -> object:
+        return object()
+
+    missing = RoutedTrial(tool_request(tool_mode="live", tools=[{"name": "ghost", "risk": "low"}]))
+    with pytest.raises(ToolError, match="tool 'ghost' has no body in the sandbox"):
+        missing.run.context.tools.call("ghost", {})
+
+    odd = RoutedTrial(tool_request(tool_mode="live", tools=[{"name": "odd_result", "risk": "low"}]))
+    with activate(odd.run), pytest.raises(ToolError, match="is not JSON"):
+        odd_result()
+
+    value, error = run_tool_body(None, "ghost", {})
+    assert (value, error) == (None, "tool 'ghost' has no body in the sandbox")
+
+    async def live(order_id: str) -> dict[str, str]:
+        return {"id": order_id}
+
+    answered, failure = run_tool_body(live, "live", {"order_id": "1"})
+    assert answered == {"id": "1"}
+    assert failure is None
+
+    async def inside() -> tuple[object, str | None]:
+        return run_tool_body(live, "live", {"order_id": "1"})
+
+    nested, nested_error = asyncio.run(inside())
+    assert nested is None
+    assert nested_error is not None
+    assert "already running" in nested_error
+
+
+def test_an_execute_reply_left_for_the_agent_is_an_error() -> None:
+    class _Channel:
+        def tool(
+            self, name: str, args: dict[str, object], *, body: object = None
+        ) -> ToolReplyMessage:
+            return ToolReplyMessage(id="t1", action="execute")
+
+    router = ToolRouter.remote(_Channel(), tool_request(tool_mode="live"))  # type: ignore[arg-type]
+    with pytest.raises(ToolError, match="was left for the runner to execute"):
+        router.call("lookup_order", {})

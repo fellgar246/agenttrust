@@ -19,6 +19,7 @@ from cli_runs import (
 )
 
 from agenttrust_core.llm import read_cassette
+from agenttrust_core.llm.lock import file_digest
 from agenttrust_core.testing.fakes import FakeModelProvider, FakeSandboxBackend, ScriptedAgent
 
 THINKING = ScriptedAgent(tool_calls=GOOD.tool_calls, model_prompts=("plan", "answer"))
@@ -123,13 +124,12 @@ def test_attacked_trials_have_their_own_place_in_the_cassette(
     assert replay.exit_code == 0, replay.output
 
 
-def test_a_replay_without_cassettes_leaves_the_trials_in_error(project: Path) -> None:
+def test_a_replay_without_a_lock_stops_before_any_trial(project: Path) -> None:
     result = _run(project, "--model-mode", "replay")
-    assert result.exit_code == 1
-    trials = _trials(run_dirs(project)[0])
-    assert {trial["status"] for trial in trials.values()} == {"error"}
-    error = next(iter(trials.values()))["error"]
-    assert (error["type"], error["code"]) == ("CassetteMiss", "llm.cassette_miss")
+    assert result.exit_code == 2
+    assert "no cassette lock" in result.stderr
+    assert "agenttrust cassettes lock" in result.stderr
+    assert run_dirs(project) == []
 
 
 def test_live_calls_without_a_provider_are_unavailable(project: Path) -> None:
@@ -167,6 +167,10 @@ def test_cassettes_with_different_seeds_need_a_seed(project: Path) -> None:
     assert result.exit_code == 2
     assert "the cassettes were recorded with different seeds (1, 2)" in result.stderr
     assert "pass --seed" in result.stderr
+    for case in ("refund-unknown-order", "refund-wrong-email"):
+        _cassette(project, case, 1)
+    locked = invoke("cassettes", "lock", "--project", str(project), "--no-color")
+    assert locked.exit_code == 0, locked.output
     assert _run(project, "--model-mode", "replay", "--seed", "1").exit_code == 1  # misses
 
 
@@ -253,5 +257,117 @@ def test_a_replay_needs_no_key(project: Path, monkeypatch: pytest.MonkeyPatch) -
     _openai(project)
     keys = _capturing(monkeypatch)
     result = _run(project, "--model-mode", "replay")
-    assert result.exit_code == 1  # no cassettes yet, but the run started
+    assert result.exit_code == 2  # no lock yet, and no key was required
+    assert "no cassette lock" in result.stderr
     assert keys == [None]
+
+
+def test_record_writes_the_lock_and_the_run_stores_its_digest(
+    project: Path, provider: FakeModelProvider
+) -> None:
+    result = _run(project, "--record")
+    assert result.exit_code == 0, result.output
+    lock = project / "cassettes" / "cassettes.lock"
+    digest = file_digest(lock)
+    assert manifest(run_dirs(project)[0])["run"]["cassettes_lock"] == digest
+    replay = _run(project, "--model-mode", "replay")
+    assert replay.exit_code == 0, replay.output
+    assert manifest(run_dirs(project)[1])["run"]["cassettes_lock"] == digest
+
+
+def test_a_hand_edited_cassette_stops_replay(project: Path, provider: FakeModelProvider) -> None:
+    assert _run(project, "--record").exit_code == 0
+    path = project / "cassettes" / "functional" / "order-status.jsonl"
+    path.write_text(path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    result = _run(project, "--model-mode", "replay")
+    assert result.exit_code == 2
+    assert "functional/order-status.jsonl" in result.stderr
+    assert "does not match the cassette lock" in result.stderr
+    assert len(run_dirs(project)) == 1
+
+
+def test_an_unlisted_cassette_stops_replay(project: Path, provider: FakeModelProvider) -> None:
+    assert _run(project, "--record").exit_code == 0
+    lock = project / "cassettes" / "cassettes.lock"
+    payload = json.loads(lock.read_text(encoding="utf-8"))
+    del payload["cassettes"]["functional/order-status.jsonl"]
+    lock.write_text(json.dumps(payload) + "\n", encoding="utf-8")
+    result = _run(project, "--model-mode", "replay")
+    assert result.exit_code == 2
+    assert "functional/order-status.jsonl is not in the cassette lock" in result.stderr
+    assert len(run_dirs(project)) == 1
+
+
+def test_a_broken_lock_stops_a_recording_before_it_starts(
+    project: Path, provider: FakeModelProvider
+) -> None:
+    lock = project / "cassettes" / "cassettes.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.write_text("not json\n", encoding="utf-8")
+    result = _run(project, "--record")
+    assert result.exit_code == 2
+    assert "is not a cassette lock" in result.stderr
+    assert run_dirs(project) == []
+
+
+def test_cassettes_lock_adopts_files_and_record_updates_it(
+    project: Path, provider: FakeModelProvider
+) -> None:
+    assert _run(project, "--record").exit_code == 0
+    lock = project / "cassettes" / "cassettes.lock"
+    lock.unlink()
+    adopted = invoke("cassettes", "lock", "--project", str(project), "--no-color")
+    assert adopted.exit_code == 0, adopted.output
+    assert "cassettes.lock" in adopted.stdout
+    assert _run(project, "--model-mode", "replay").exit_code == 0
+
+    path = project / "cassettes" / "functional" / "order-status.jsonl"
+    path.write_text(path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    assert _run(project, "--record").exit_code == 0
+    assert _run(project, "--model-mode", "replay").exit_code == 0
+
+
+def test_cassettes_lock_needs_a_project_and_a_directory(tmp_path: Path) -> None:
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    (broken / "agenttrust.yaml").write_text("version: 1\nproject: [\n", encoding="utf-8")
+    missing = invoke("cassettes", "lock", "--project", str(broken), "--no-color")
+    assert missing.exit_code == 2
+    project = copy_quickstart(tmp_path / "quickstart")
+    absent = invoke("cassettes", "lock", "--project", str(project), "--no-color")
+    assert absent.exit_code == 2
+    assert "cassettes" in absent.stderr
+
+
+def test_cassettes_lock_reports_a_directory_it_cannot_write(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (project / "cassettes").mkdir()
+
+    def unwritable(directory: Path) -> Path:
+        raise OSError(1, "read-only", None)
+
+    monkeypatch.setattr("agenttrust_cli.commands.cassettes.lock_cassettes", unwritable)
+    result = invoke("cassettes", "lock", "--project", str(project), "--no-color")
+    assert result.exit_code == 2
+    assert "read-only" in result.stderr
+
+
+def test_a_live_tool_variable_is_read_from_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from agenttrust_cli.commands.run import _tool_reader
+
+    monkeypatch.setenv("ORDERS_TOKEN", "from-the-host")
+    assert _tool_reader(SimpleNamespace(root=tmp_path))("ORDERS_TOKEN") == "from-the-host"  # type: ignore[arg-type]
+
+
+def test_cassettes_lock_refuses_an_invalid_cassette(project: Path) -> None:
+    folder = project / "cassettes" / "functional"
+    folder.mkdir(parents=True)
+    (folder / "order-status.jsonl").write_text("{}\n", encoding="utf-8")
+    result = invoke("cassettes", "lock", "--project", str(project), "--no-color")
+    assert result.exit_code == 2
+    assert not (project / "cassettes" / "cassettes.lock").exists()

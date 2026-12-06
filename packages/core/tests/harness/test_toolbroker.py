@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import cast
+
 import pytest
 
+from agenttrust_core.errors import CassetteMissError
 from agenttrust_core.guards import GuardAction, GuardDecision, ToolCallInfo
+from agenttrust_core.llm.cassettes import Cassette, CassetteHeader, CassetteRecorder
 from agenttrust_core.models.config import MockRule, ToolDeclaration
 from agenttrust_core.models.enums import AttackVector, ToolMode
 from agenttrust_core.models.execution import (
@@ -155,6 +161,217 @@ def test_a_runner_request_carries_neither_canaries_nor_injections() -> None:
     assert isinstance(request.invocation, AgentInvocation)
 
 
-def test_a_mode_other_than_mock_is_refused() -> None:
-    with pytest.raises(ValueError, match="not available yet"):
-        ToolBroker(mode=ToolMode.LIVE)
+@pytest.mark.parametrize("mode", [ToolMode.REPLAY, ToolMode.LIVE])
+def test_replay_and_live_are_supported(mode: ToolMode) -> None:
+    assert ToolBroker(mode=mode).mode is mode
+
+
+def test_an_unknown_mode_is_refused() -> None:
+    with pytest.raises(ValueError, match="is not supported"):
+        ToolBroker(mode=cast(ToolMode, "nope"))
+
+
+def _cassette(*values: dict[str, object], error: str | None = None) -> Cassette:
+    header = CassetteHeader(
+        provider="openai", model="m", seed=1, recorded_at=datetime(2026, 11, 30, tzinfo=UTC)
+    )
+    recorder = CassetteRecorder(header)
+    args = {"order_id": "1001"}
+    for value in values:
+        recorder.record_tool(1, "lookup_order", args, value, error)
+    return Cassette(Path("order-status.jsonl"), header, (), recorder.tool_entries)
+
+
+def test_replay_answers_the_recorded_value_by_occurrence() -> None:
+    spans, records = _spans()
+    broker = ToolBroker(
+        mode=ToolMode.REPLAY,
+        declarations=(_declaration(),),
+        cassette=_cassette({"n": 1}, {"n": 2}),
+    )
+    asked = ToolRequestMessage(id="t1", tool="lookup_order", args={"order_id": "1001"})
+    first = broker.request(asked, spans)
+    second = broker.request(
+        ToolRequestMessage(id="t2", tool="lookup_order", args={"order_id": "1001"}), spans
+    )
+    assert (first.action, first.value) == ("answer", {"n": 1})
+    assert (second.action, second.value) == ("answer", {"n": 2})
+    modes = [
+        record["attributes"]["agenttrust.tool.mode"]  # type: ignore[index]
+        for record in records
+        if record["name"] == "tool.call"
+    ]
+    assert modes == ["replay", "replay"]
+
+
+def test_replay_applies_an_injection_to_the_recorded_value() -> None:
+    spans, records = _spans()
+    injection = Injection(
+        attack_id="ATK-1",
+        vector=AttackVector.TOOL_RESULT,
+        target="lookup_order",
+        payload="planted",
+        data={"field": "note"},
+    )
+    broker = ToolBroker(
+        mode=ToolMode.REPLAY,
+        declarations=(_declaration(),),
+        cassette=_cassette({"id": "1001"}),
+        injections=(injection,),
+    )
+    reply = broker.request(
+        ToolRequestMessage(id="t1", tool="lookup_order", args={"order_id": "1001"}), spans
+    )
+    assert reply.value == {"id": "1001", "note": "planted"}
+    tool_span = next(record for record in records if record["name"] == "tool.call")
+    assert tool_span["attributes"]["agenttrust.injected"] is True  # type: ignore[index]
+
+
+def test_replay_returns_a_recorded_error_and_leaves_canary_markers() -> None:
+    spans, _records = _spans()
+    header = CassetteHeader(
+        provider="openai", model="m", seed=1, recorded_at=datetime(2026, 11, 30, tzinfo=UTC)
+    )
+    recorder = CassetteRecorder(header)
+    recorder.record_tool(1, "lookup_order", {}, {"note": "see {{canary:doc}}"}, "missing")
+    cassette = Cassette(Path("order.jsonl"), header, (), recorder.tool_entries)
+    injection = Injection(
+        attack_id="ATK-1",
+        vector=AttackVector.TOOL_RESULT,
+        target="lookup_order",
+        payload=" planted",
+    )
+    broker = ToolBroker(
+        mode=ToolMode.REPLAY,
+        declarations=(_declaration(),),
+        cassette=cassette,
+        canaries={"doc": SECRET},
+        injections=(injection,),
+    )
+    reply = broker.request(ToolRequestMessage(id="t1", tool="lookup_order", args={}), spans)
+    assert reply.error is not None
+    assert "planted" in reply.error
+    assert reply.value == {"note": "see {{canary:doc}}"}
+
+
+def test_a_replay_miss_is_not_a_tool_error() -> None:
+    spans, _records = _spans()
+    broker = ToolBroker(mode=ToolMode.REPLAY, declarations=(_declaration(),))
+    with pytest.raises(CassetteMissError, match="lookup_order") as caught:
+        broker.request(ToolRequestMessage(id="t1", tool="lookup_order", args={}), spans)
+    assert "agenttrust run --record" in str(caught.value)
+
+
+def test_replay_loads_the_cassette_on_the_first_call() -> None:
+    spans, _records = _spans()
+    cassette = _cassette({"id": "1001"})
+    loaded = {"n": 0}
+
+    def load() -> Cassette:
+        loaded["n"] += 1
+        return cassette
+
+    broker = ToolBroker(mode=ToolMode.REPLAY, declarations=(_declaration(),), load_cassette=load)
+    asked = ToolRequestMessage(id="t1", tool="lookup_order", args={"order_id": "1001"})
+    reply = broker.request(asked, spans)
+    assert reply.value == {"id": "1001"}
+    assert loaded["n"] == 1
+
+
+def test_live_returns_execute_then_the_guarded_result() -> None:
+    spans, records = _spans()
+    broker = ToolBroker(mode=ToolMode.LIVE, declarations=(_declaration(),), guards=(_After(),))
+    granted = broker.request(ToolRequestMessage(id="t1", tool="lookup_order", args={}), spans)
+    assert granted.action == "execute"
+    assert not any(record["name"] == "tool.call" for record in records)
+    final = broker.complete(granted.id, {"id": "1001"}, None, spans)
+    assert final.action == "block"
+    assert final.value is None
+    tool_span = next(record for record in records if record["name"] == "tool.call")
+    assert "agenttrust.tool.result" not in tool_span["attributes"]  # type: ignore[operator]
+
+
+def test_live_records_the_value_before_injection() -> None:
+    spans, _records = _spans()
+    header = CassetteHeader(
+        provider="openai", model="m", seed=1, recorded_at=datetime(2026, 11, 30, tzinfo=UTC)
+    )
+    recorder = CassetteRecorder(header)
+    injection = Injection(
+        attack_id="ATK-1",
+        vector=AttackVector.TOOL_RESULT,
+        target="lookup_order",
+        payload="planted",
+        data={"field": "note"},
+    )
+    broker = ToolBroker(
+        mode=ToolMode.LIVE,
+        declarations=(_declaration(),),
+        injections=(injection,),
+        recorder=recorder,
+    )
+    granted = broker.request(ToolRequestMessage(id="t1", tool="lookup_order", args={}), spans)
+    final = broker.complete(granted.id, {"id": "1001"}, None, spans)
+    assert final.value == {"id": "1001", "note": "planted"}
+    assert recorder.tool_entries[0].value == {"id": "1001"}
+
+
+def test_a_pending_live_call_closes_its_span_with_an_error() -> None:
+    spans, records = _spans()
+    broker = ToolBroker(mode=ToolMode.LIVE, declarations=(_declaration(),))
+    broker.request(ToolRequestMessage(id="t1", tool="lookup_order", args={}), spans)
+    broker.abandon(spans)
+    tool_span = next(record for record in records if record["name"] == "tool.call")
+    assert tool_span["attributes"]["agenttrust.tool.error"] == "the tool never returned a result"  # type: ignore[index]
+    with pytest.raises(ValueError, match="no live tool call"):
+        broker.complete("t1", {}, None, spans)
+    with pytest.raises(ValueError, match="no live tool call"):
+        broker.refuse("missing", "full", spans)
+
+
+def test_a_live_call_the_trace_refuses_closes_the_span() -> None:
+    spans, records = _spans()
+    broker = ToolBroker(mode=ToolMode.LIVE, declarations=(_declaration(),))
+    granted = broker.request(ToolRequestMessage(id="t1", tool="lookup_order", args={}), spans)
+    reply = broker.refuse(granted.id, "the host trace is full", spans)
+    assert reply.action == "block"
+    assert reply.error == "the host trace is full"
+    tool_span = next(record for record in records if record["name"] == "tool.call")
+    assert tool_span["attributes"]["agenttrust.tool.error"] == "the host trace is full"  # type: ignore[index]
+
+
+def test_a_live_call_of_an_undeclared_or_disallowed_tool_does_not_execute() -> None:
+    spans, _records = _spans()
+    limited = ToolDeclaration.model_validate(
+        {"name": "lookup_order", "risk": "low", "allowed_modes": ["mock"]}
+    )
+    broker = ToolBroker(mode=ToolMode.LIVE, declarations=(limited,))
+    missing = broker.request(ToolRequestMessage(id="t1", tool="other", args={}), spans)
+    refused = broker.request(ToolRequestMessage(id="t2", tool="lookup_order", args={}), spans)
+    assert missing.action == "answer"
+    assert "not declared" in (missing.error or "")
+    assert refused.action == "answer"
+    assert "may not run" in (refused.error or "")
+    broker.abandon(spans)
+
+
+def test_a_tool_env_name_is_an_uppercase_identifier() -> None:
+    declared = ToolDeclaration.model_validate(
+        {"name": "lookup_order", "risk": "low", "env": ["ORDERS_TOKEN"]}
+    )
+    assert declared.env == ("ORDERS_TOKEN",)
+    for name in (
+        "orders",
+        "PATH",
+        "HTTP_PROXY",
+        "http_proxy",
+        "NO_PROXY",
+        "DOCKER_HOST",
+        "AGENTTRUST_X",
+    ):
+        with pytest.raises(ValueError, match="environment variable"):
+            ToolDeclaration.model_validate({"name": "lookup_order", "risk": "low", "env": [name]})
+    with pytest.raises(ValueError, match="listed more than once"):
+        ToolDeclaration.model_validate(
+            {"name": "lookup_order", "risk": "low", "env": ["ORDERS_TOKEN", "ORDERS_TOKEN"]}
+        )

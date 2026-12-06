@@ -155,7 +155,7 @@
             }
           ],
           "default": null,
-          "description": "Overrides `defaults.tool_mode` for this case."
+          "description": "Overrides the suite default for this case.\n\nThe suite default is `replay` when the suite name has `regression` as a\nhyphen-separated segment, or when the suite file's `tags` contain `regression`;\notherwise it is `defaults.tool_mode`."
         }
       },
       "title": "CaseTools",
@@ -662,6 +662,15 @@
       "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
       "title": "Suite",
       "type": "string"
+    },
+    "tags": {
+      "default": [],
+      "description": "Suite tags. A tag `regression` makes the suite replay its tools by default.",
+      "items": {
+        "type": "string"
+      },
+      "title": "Tags",
+      "type": "array"
     },
     "version": {
       "const": 1,

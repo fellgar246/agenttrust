@@ -23,6 +23,7 @@ from agenttrust_core.harness import (
     plan_run,
     suite_versions,
 )
+from agenttrust_core.harness.planning import last_failed_filter
 from agenttrust_core.models.domain import Score, Trial, TrialRecord
 from agenttrust_core.models.enums import RiskLevel, Severity, ToolMode, TrialStatus
 from agenttrust_core.models.ids import is_valid_id, new_id
@@ -346,6 +347,47 @@ def test_cases_from_keeps_failures_and_successful_attacks() -> None:
         }
     )
     assert CaseFilter().cases_from(records[:2]) is None
+
+
+def test_last_failed_keeps_a_selection_that_matches_no_suite(project: LoadedProject) -> None:
+    selection = CaseFilter(tags=frozenset({"no-such-tag"}))
+    kept, reason = last_failed_filter(selection, project, None)  # type: ignore[arg-type]
+    assert (kept, reason) == (selection, None)
+
+
+def test_a_suite_named_regression_replays_its_tools(project: LoadedProject) -> None:
+    cases = materialize_cases(project, "regression")
+    assert cases[0].tool_mode is ToolMode.REPLAY
+
+
+def test_tool_mode_follows_the_case_then_a_regression_suite_then_the_default(
+    make_project: ProjectFactory,
+) -> None:
+    tagged = (
+        "version: 1\nsuite: billing\ntags: [regression]\ncases:\n"
+        + _case("own", extra="    tools: {mode: mock}\n")
+        + _case("plain")
+    )
+    named = _suite("support-regression", [_case("plain")])
+    nightly = _suite("billing-nightly", [_case("plain")])
+    manifest = MANIFEST_WITH_SUITES.replace(
+        "  - suites/smoke.yaml\n  - suites/regression.yaml\n",
+        "  - suites/tagged.yaml\n  - suites/named.yaml\n  - suites/nightly.yaml\n",
+    )
+    root = make_project(
+        {
+            "agenttrust.yaml": manifest,
+            "suites/tagged.yaml": tagged,
+            "suites/named.yaml": named,
+            "suites/nightly.yaml": nightly,
+        }
+    )
+    project = _load(root)
+    own, plain = materialize_cases(project, "billing")
+    assert own.tool_mode is ToolMode.MOCK
+    assert plain.tool_mode is ToolMode.REPLAY
+    assert materialize_cases(project, "support-regression")[0].tool_mode is ToolMode.REPLAY
+    assert materialize_cases(project, "billing-nightly")[0].tool_mode is ToolMode.MOCK
 
 
 def test_cases_from_intersects_the_requested_cases() -> None:

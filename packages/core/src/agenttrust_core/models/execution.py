@@ -10,11 +10,14 @@ one ``RunnerRequest`` line on the runner's standard input, then ``RunnerMessage`
 protocol, so whatever the agent prints cannot break it. A ``model_request`` asks the
 host for a model completion; a ``tool_request`` asks it to serve a tool. The host
 answers with a ``model_reply`` or a ``tool_reply`` on the runner's standard input.
-Canaries and injections stay on the host. A ``tool_result`` is reserved for a later
-live-tool reply and the host does not ask for one.
+Canaries and injections stay on the host. A live tool answers ``execute``; the runner
+runs the tool's body and reports it with ``tool_result``, and the host then answers
+``answer`` or ``block`` as it would for a mock.
 
-None of them carries secret values or environment variables: the agent reaches models
-through the platform gateway with a short-lived token.
+``TrialSetup.tool_env`` holds the host variables a live tool declared. It is excluded
+from serialization and from ``repr``. Only that trial's sandbox process receives them.
+Nothing else here carries a secret: the agent reaches models through the platform
+gateway.
 """
 
 from __future__ import annotations
@@ -133,6 +136,8 @@ class TrialSetup(ATModel):
     injections: tuple[Injection, ...] = ()
     unsafe_local: bool = False
     """The user allowed the ``none`` profile (no isolation) with ``--unsafe-local``."""
+    tool_env: Mapping[str, str] = Field(default_factory=dict, exclude=True, repr=False)
+    """Host variables for the live tools of this trial. Never serialized or shown."""
 
 
 class AgentInvocation(ATModel):
@@ -294,9 +299,9 @@ class ToolRequestMessage(ATModel):
 class ToolReplyMessage(ATModel):
     """The host's answer to a ``tool_request``.
 
-    ``answer`` is the mock's value or its error. ``block`` carries the guard's message
+    ``answer`` is the tool's value or its error. ``block`` carries the guard's message
     in ``error``, and ``policy_id`` when a policy decided it; the tool was not served.
-    ``execute`` is reserved for a later live tool; this host never sends it.
+    ``execute`` tells the runner to run the tool's body and report it with ``tool_result``.
     """
 
     kind: Literal["tool_reply"] = "tool_reply"
@@ -308,7 +313,7 @@ class ToolReplyMessage(ATModel):
 
 
 class ToolResultMessage(ATModel):
-    """The runner's report after an ``execute`` reply. The host does not send ``execute``."""
+    """The runner's report after an ``execute`` reply: the body's value, or its error text."""
 
     kind: Literal["tool_result"] = "tool_result"
     id: _RequestId

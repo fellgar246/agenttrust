@@ -48,6 +48,12 @@ def stored_baseline_warnings(
         warnings.append(f"baseline is {days} days old; consider a fresh baseline")
     if _resolved_model_differs(baseline, candidate):
         warnings.append("the model resolved to a different version")
+    base_lock = baseline.run.cassettes_lock
+    candidate_lock = candidate.run.cassettes_lock
+    if base_lock is not None and candidate_lock is not None and base_lock != candidate_lock:
+        warnings.append("baseline and candidate replayed different cassettes")
+    elif (base_lock is None) != (candidate_lock is None):
+        warnings.append("only one of baseline and candidate replayed from cassettes")
     return tuple(warnings)
 
 

@@ -16,6 +16,7 @@ Every trial gets a new container, never reused, run through the ``docker`` comma
 
 from __future__ import annotations
 
+import os
 import secrets
 import subprocess
 import tempfile
@@ -51,6 +52,7 @@ __all__ = [
     "DockerSession",
     "container_command",
     "container_environment",
+    "docker_client_environment",
 ]
 
 RUNNER_IMAGE: Final = f"agenttrust-runner:{__version__}"
@@ -90,6 +92,17 @@ def container_environment(setup: TrialSetup) -> dict[str, str]:
         "PYTHONPATH": _PROJECT,
         "AGENTTRUST_SANDBOX": setup.profile.value,
     }
+
+
+def docker_client_environment(setup: TrialSetup) -> dict[str, str] | None:
+    """The environment of the ``docker run`` client, or ``None`` to inherit it.
+
+    A live tool's variables go to the container by name only (``--env NAME``), so their
+    values never appear on the docker command line. The client reads them from here.
+    """
+    if not setup.tool_env:
+        return None
+    return {**os.environ, **setup.tool_env}
 
 
 def container_command(
@@ -156,6 +169,8 @@ def container_command(
         environment.update(extra_env)
     for key, value in environment.items():
         command += ["--env", f"{key}={value}"]
+    for key in sorted(setup.tool_env):  # the value comes from the client's environment
+        command += ["--env", key]
     if dns is not None:
         command += ["--dns", dns]
     for host in hosts:
@@ -315,7 +330,11 @@ class DockerSession(TrialSession):
         )
         try:
             process = subprocess.Popen(  # noqa: S603 - fixed command, no shell
-                command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+                command,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=docker_client_environment(self.setup),
             )
         except OSError as error:
             self._finish_egress()

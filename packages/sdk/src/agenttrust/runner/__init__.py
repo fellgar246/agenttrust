@@ -46,7 +46,7 @@ from agenttrust.context import TrialRun, activate, enter_runner_process
 from agenttrust.contract import JsonValue
 from agenttrust.errors import ProtocolViolation, ToolArgumentsError
 from agenttrust.model import ModelError
-from agenttrust.tools import ToolRouter, UnsupportedToolModeError
+from agenttrust.tools import ToolRouter, UnsupportedToolModeError, run_tool_body
 from agenttrust.tracing import MESSAGE_LIMIT_CHARS, Span, Tracer
 from agenttrust_core.models.domain import ErrorInfo
 from agenttrust_core.models.execution import (
@@ -60,6 +60,7 @@ from agenttrust_core.models.execution import (
     SpanMessage,
     ToolReplyMessage,
     ToolRequestMessage,
+    ToolResultMessage,
     parse_host_reply,
 )
 from agenttrust_core.models.llm import ModelRequest, ModelResponse
@@ -113,7 +114,12 @@ class ProtocolWriter:
     def send(
         self,
         message: (
-            ReadyMessage | SpanMessage | ModelRequestMessage | ToolRequestMessage | ResultMessage
+            ReadyMessage
+            | SpanMessage
+            | ModelRequestMessage
+            | ToolRequestMessage
+            | ToolResultMessage
+            | ResultMessage
         ),
     ) -> None:
         line = message.model_dump_json().encode("utf-8") + b"\n"
@@ -194,8 +200,14 @@ class HostChannel:
             raise outcome
         return outcome
 
-    def tool(self, name: str, args: dict[str, JsonValue]) -> ToolReplyMessage:
-        """Send a ``tool_request`` and return the host's reply."""
+    def tool(
+        self, name: str, args: dict[str, JsonValue], *, body: Callable[..., Any] | None = None
+    ) -> ToolReplyMessage:
+        """Send a ``tool_request`` and return the host's reply.
+
+        An ``execute`` reply runs ``body`` in this process and reports the result. The
+        host then answers ``answer`` or ``block``, which is what the agent sees.
+        """
         reply = self._exchange(
             ToolRequestMessage(id="pending", tool=name, args=args, parent_span_id=self._parent())
         )
@@ -203,7 +215,15 @@ class HostChannel:
             raise reply
         if not isinstance(reply, ToolReplyMessage):
             raise self._channel_error("the platform answered a tool request with a model reply")
-        return reply
+        if reply.action != "execute":
+            return reply
+        value, error = run_tool_body(body, name, args)
+        final = self._exchange_result(ToolResultMessage(id=reply.id, value=value, error=error))
+        if isinstance(final, ModelError):
+            raise final
+        if not isinstance(final, ToolReplyMessage):
+            raise self._channel_error("the platform answered a tool result with a model reply")
+        return final
 
     def _parent(self) -> str | None:
         if self._tracer is None:
@@ -254,6 +274,25 @@ class HostChannel:
             return self._channel_error("the platform stopped reading the protocol")
         waiter.done.wait()
         return waiter.outcome
+
+    def _exchange_result(self, message: ToolResultMessage) -> ToolReplyMessage | ModelError:
+        """Send a ``tool_result`` and wait for the host's final reply, on the same id."""
+        waiter = _Waiter()
+        with self._lock:
+            if self._closed is not None:
+                return self._channel_error(self._closed)
+            self._pending[message.id] = waiter
+        self._writer.send(message)
+        if self._writer.broken:
+            self._forget(message.id)
+            return self._channel_error("the platform stopped reading the protocol")
+        waiter.done.wait()
+        outcome = waiter.outcome
+        if isinstance(outcome, ToolReplyMessage):
+            return outcome
+        if isinstance(outcome, ModelError):
+            return outcome
+        return self._channel_error("the platform answered a tool result with a model reply")
 
     def _forget(self, request_id: str) -> None:
         with self._lock:

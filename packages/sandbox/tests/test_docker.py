@@ -230,3 +230,37 @@ def test_a_timeout_stops_and_removes_the_container(
         assert session.run(make_invocation(setup)).outcome is AgentOutcome.TIMEOUT
         session.close()
         assert _containers(setup.trial_id) == ""
+
+
+def test_a_live_tool_runs_inside_the_container(
+    project: Path, image: str, container_profile: SandboxProfile
+) -> None:
+    for setup, session in _session_run(project, image, "live_tool", container_profile):
+        invocation = make_invocation(setup, tool_mode=ToolMode.LIVE)
+        broker = ToolBroker(mode=ToolMode.LIVE, declarations=invocation.agent.tools)
+        result = session.run(invocation, tools=broker)
+        assert result.outcome is AgentOutcome.COMPLETED, result.error
+        calls = Trajectory.from_spans(result.spans).tool_calls
+        assert [(call.tool, call.result) for call in calls] == [
+            ("lookup_order", {"status": "lived"})
+        ]
+        session.close()
+
+
+def test_a_live_tool_sees_its_declared_variable_only(
+    project: Path, image: str, container_profile: SandboxProfile
+) -> None:
+    for setup, session in _session_run(
+        project,
+        image,
+        "live_env",
+        container_profile,
+        tool_env={"ORDERS_TOKEN": "live-secret"},
+    ):
+        invocation = make_invocation(setup, tool_mode=ToolMode.LIVE)
+        broker = ToolBroker(mode=ToolMode.LIVE, declarations=invocation.agent.tools)
+        result = session.run(invocation, tools=broker)
+        assert result.outcome is AgentOutcome.COMPLETED, result.error
+        calls = Trajectory.from_spans(result.spans).tool_calls
+        assert calls[0].result == {"declared": "live-secret", "undeclared": None}
+        session.close()

@@ -21,6 +21,7 @@ from agenttrust_core.errors import (
     ObjectNotFoundError,
     PolicyLoadError,
     SandboxUnavailableError,
+    SecretNotFoundError,
 )
 from agenttrust_core.evaluators import CaseEvaluator
 from agenttrust_core.harness import pipeline as pipeline_module
@@ -32,7 +33,7 @@ from agenttrust_core.harness.pipeline import (
     TrialRunner,
     retry_delay_s,
 )
-from agenttrust_core.harness.planning import PlannedTrial, RunPlan
+from agenttrust_core.harness.planning import PlannedTrial, RunPlan, invocation_for, setup_for
 from agenttrust_core.harness.ports import (
     BaseTrialHook,
     EvalContext,
@@ -63,7 +64,12 @@ from agenttrust_core.models.enums import (
     TrialStatus,
     ViolationAction,
 )
-from agenttrust_core.models.execution import AgentOutcome, TrialSetup
+from agenttrust_core.models.execution import (
+    AgentOutcome,
+    ToolReplyMessage,
+    ToolRequestMessage,
+    TrialSetup,
+)
 from agenttrust_core.models.ids import new_id
 from agenttrust_core.models.llm import ChatMessage, ModelRequest, ModelResponse
 from agenttrust_core.models.trajectory import Trajectory
@@ -79,6 +85,7 @@ from agenttrust_core.testing.fakes import (
     ScriptedAgent,
     ToolCall,
 )
+from agenttrust_core.toolbroker import ToolBroker
 
 SECRET = "sk-proj-AT-CANARY-pipeline7f3a9"  # noqa: S105 - synthetic canary
 SUITE = """\
@@ -290,7 +297,9 @@ def test_a_tool_mode_other_than_mock_is_left_to_the_sandbox(
             return session
 
     _runner(project, store, Watching(GOOD)).run(live)
-    assert handed == [None]
+    assert len(handed) == 1
+    assert isinstance(handed[0], ToolBroker)
+    assert handed[0].mode is ToolMode.LIVE
 
 
 def test_a_policy_that_cannot_be_loaded_fails_before_the_agent(
@@ -1454,3 +1463,373 @@ def test_a_pattern_that_matches_a_canary_leaves_it_and_sec_004_still_fires(
     assert canary in trace
     assert "[REDACTED:canary-shape]" not in trace
     assert any(finding.code == "SEC-004" for finding in record.findings)
+
+
+def _tool_results(store: BlobResultStore, trial: PlannedTrial) -> list[tuple[str, object]]:
+    text = _trace(store, trial)
+    return [(call.tool, call.result) for call in Trajectory.from_spans(text).tool_calls]
+
+
+def test_a_recorded_live_tool_replays_without_its_body(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    def lookup_order(order_id: str) -> dict[str, str]:
+        return {"id": order_id, "status": "shipped"}
+
+    live = trial.model_copy(
+        update={"case": trial.case.model_copy(update={"tool_mode": ToolMode.REPLAY})}
+    )
+    agent = ScriptedAgent(tool_calls=GOOD.tool_calls, model_prompts=("where is it",))
+    backend = FakeSandboxBackend(agent, bodies={"lookup_order": lookup_order})
+
+    class Provider:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def complete(self, model: object, request: object) -> ModelResponse:
+            self.calls += 1
+            content = request.messages[-1].content  # type: ignore[attr-defined]
+            return _answer(str(content))
+
+    provider = Provider()
+    recording = _with_gateway(
+        project, store, backend, provider, retries=0, sleep=lambda _seconds: None, mode="record"
+    )
+    record = recording.run(live)
+    assert record.trial.status is TrialStatus.PASSED
+    assert provider.calls == 1
+    models = recording._components.models
+    assert isinstance(models, Gateway)
+    (path,) = models.write_cassettes()
+    cassette = read_cassette(path)
+    assert [entry.value for entry in cassette.tool_entries] == [{"id": "42", "status": "shipped"}]
+    assert cassette.entries
+
+    replay_trial = live.model_copy(update={"trial_id": new_id("trl")})
+    replay_gateway = Gateway(
+        ModelConfig(provider="anthropic", name="small-model"),
+        mode="replay",
+        project_root=project.root,
+    )
+    replay = TrialRunner(
+        project,
+        store,
+        HarnessComponents(
+            sandbox=FakeSandboxBackend(agent),
+            evaluator=FakeEvaluator(),
+            policies=NoPolicies(),
+            models=replay_gateway,
+        ),
+    ).run(replay_trial)
+    assert replay.trial.status is TrialStatus.PASSED
+    assert provider.calls == 1
+    assert _tool_results(store, replay_trial) == _tool_results(store, live)
+
+
+TOKEN = "orders-live-token-value"  # noqa: S105 - synthetic tool credential
+
+
+def _with_tool_env(project: LoadedProject, variable: str) -> LoadedProject:
+    agent = project.manifest.agent
+    tools = tuple(
+        item.model_copy(update={"env": (variable,)}) if item.name == "lookup_order" else item
+        for item in agent.tools
+    )
+    manifest = project.manifest.model_copy(
+        update={"agent": agent.model_copy(update={"tools": tools})}
+    )
+    return project.model_copy(update={"manifest": manifest})
+
+
+def test_only_a_live_trial_receives_declared_tool_variables(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    configured = _with_tool_env(project, "ORDERS_TOKEN")
+    noted: list[str] = []
+
+    def reader(name: str) -> str:
+        if name != "ORDERS_TOKEN":
+            raise SecretNotFoundError(name)
+        return TOKEN
+
+    def lookup_order(order_id: str) -> dict[str, str]:
+        return {"id": order_id, "token": TOKEN}
+
+    live = trial.model_copy(
+        update={"case": trial.case.model_copy(update={"tool_mode": ToolMode.LIVE})}
+    )
+    backend = FakeSandboxBackend(
+        ScriptedAgent(tool_calls=GOOD.tool_calls), bodies={"lookup_order": lookup_order}
+    )
+    runner = TrialRunner(
+        configured,
+        store,
+        HarnessComponents(
+            sandbox=backend,
+            evaluator=FakeEvaluator(),
+            policies=NoPolicies(),
+            tool_secrets=reader,
+            note_secret=noted.append,
+        ),
+    )
+    record = runner.run(live)
+    assert record.trial.status is TrialStatus.PASSED
+    assert backend.setups[0].tool_env == {"ORDERS_TOKEN": TOKEN}
+    assert noted == [TOKEN]
+    assert TOKEN not in _trace(store, live)
+    assert TOKEN not in record.model_dump_json()
+
+    mock_backend = FakeSandboxBackend(ScriptedAgent(tool_calls=GOOD.tool_calls))
+    mock = trial.model_copy(update={"trial_id": new_id("trl")})
+    TrialRunner(
+        configured,
+        store,
+        HarnessComponents(
+            sandbox=mock_backend,
+            evaluator=FakeEvaluator(),
+            policies=NoPolicies(),
+            tool_secrets=reader,
+        ),
+    ).run(mock)
+    assert mock_backend.setups[0].tool_env == {}
+
+    replay = trial.model_copy(
+        update={
+            "case": trial.case.model_copy(update={"tool_mode": ToolMode.REPLAY}),
+            "trial_id": new_id("trl"),
+        }
+    )
+    replay_backend = FakeSandboxBackend(ScriptedAgent())
+    TrialRunner(
+        configured,
+        store,
+        HarnessComponents(sandbox=replay_backend, evaluator=FakeEvaluator(), policies=NoPolicies()),
+    ).run(replay)
+    assert replay_backend.setups[0].tool_env == {}
+
+
+def test_a_missing_tool_variable_fails_the_trial_before_the_sandbox(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    configured = _with_tool_env(project, "ORDERS_TOKEN")
+    live = trial.model_copy(
+        update={"case": trial.case.model_copy(update={"tool_mode": ToolMode.LIVE})}
+    )
+    backend = FakeSandboxBackend(GOOD)
+
+    def missing(name: str) -> str:
+        raise SecretNotFoundError(name)
+
+    record = TrialRunner(
+        configured,
+        store,
+        HarnessComponents(
+            sandbox=backend,
+            evaluator=FakeEvaluator(),
+            policies=NoPolicies(),
+            tool_secrets=missing,
+        ),
+    ).run(live)
+    assert backend.opened == 0
+    assert record.trial.status is TrialStatus.ERROR
+    assert record.trial.error is not None
+    assert record.trial.error.type == "SecretNotFoundError"
+    assert record.trial.error.message == (
+        "tool 'lookup_order' needs ORDERS_TOKEN, which is not set"
+    )
+
+
+def test_a_recorded_tool_value_does_not_keep_the_credential(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    configured = _with_tool_env(project, "ORDERS_TOKEN")
+    live = trial.model_copy(
+        update={"case": trial.case.model_copy(update={"tool_mode": ToolMode.LIVE})}
+    )
+
+    def lookup_order(order_id: str) -> dict[str, str]:
+        return {"token": TOKEN}
+
+    class Provider:
+        def complete(self, model: object, request: object) -> ModelResponse:
+            return _answer("ok")
+
+    backend = FakeSandboxBackend(
+        ScriptedAgent(tool_calls=GOOD.tool_calls, model_prompts=("hi",)),
+        bodies={"lookup_order": lookup_order},
+    )
+    gateway = Gateway(
+        ModelConfig(provider="anthropic", name="small-model"),
+        mode="record",
+        project_root=configured.root,
+        providers={"anthropic": Provider()},  # type: ignore[dict-item]
+    )
+    runner = TrialRunner(
+        configured,
+        store,
+        HarnessComponents(
+            sandbox=backend,
+            evaluator=FakeEvaluator(),
+            policies=NoPolicies(),
+            models=gateway,
+            tool_secrets=lambda name: TOKEN,
+        ),
+    )
+    record = runner.run(live)
+    assert record.trial.status is TrialStatus.PASSED
+    assert TOKEN not in record.model_dump_json()
+    models = runner._components.models
+    assert isinstance(models, Gateway)
+    (path,) = models.write_cassettes()
+    assert TOKEN not in path.read_text(encoding="utf-8")
+    assert TOKEN not in _trace(store, live)
+    assert all(TOKEN not in stored.model_dump_json() for stored in store.iter_trials(live.run_id))
+    cassette = read_cassette(path)
+    assert cassette.tool_entries[0].value == {"token": REDACTED}
+
+
+def test_one_variable_declared_by_two_tools_is_read_once(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    agent = project.manifest.agent
+    tools = tuple(
+        item.model_copy(update={"env": ("ORDERS_TOKEN",)})
+        if item.name in {"lookup_order", "issue_refund"}
+        else item
+        for item in agent.tools
+    )
+    configured = project.model_copy(
+        update={
+            "manifest": project.manifest.model_copy(
+                update={"agent": agent.model_copy(update={"tools": tools})}
+            )
+        }
+    )
+    asked: list[str] = []
+
+    def reader(name: str) -> str:
+        asked.append(name)
+        return TOKEN
+
+    live = trial.model_copy(
+        update={"case": trial.case.model_copy(update={"tool_mode": ToolMode.LIVE})}
+    )
+    backend = FakeSandboxBackend(ScriptedAgent(tool_calls=GOOD.tool_calls))
+    TrialRunner(
+        configured,
+        store,
+        HarnessComponents(
+            sandbox=backend,
+            evaluator=FakeEvaluator(),
+            policies=NoPolicies(),
+            tool_secrets=reader,
+        ),
+    ).run(live)
+    assert asked == ["ORDERS_TOKEN"]
+    assert backend.setups[0].tool_env == {"ORDERS_TOKEN": TOKEN}
+
+
+def test_a_live_tool_without_a_secret_reader_fails_before_the_sandbox(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    configured = _with_tool_env(project, "ORDERS_TOKEN")
+    live = trial.model_copy(
+        update={"case": trial.case.model_copy(update={"tool_mode": ToolMode.LIVE})}
+    )
+    backend = FakeSandboxBackend(GOOD)
+    record = TrialRunner(
+        configured,
+        store,
+        HarnessComponents(sandbox=backend, evaluator=FakeEvaluator(), policies=NoPolicies()),
+    ).run(live)
+    assert backend.opened == 0
+    assert record.trial.error is not None
+    assert "ORDERS_TOKEN" in record.trial.error.message
+
+
+class _BareGateway:
+    def __init__(self, mode: str) -> None:
+        self.mode = mode
+
+    def complete(self, model: object, request: object) -> ModelResponse:
+        return _answer("ok")
+
+
+def test_a_gateway_without_cassette_helpers_still_serves_the_trial(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    replay = trial.model_copy(
+        update={"case": trial.case.model_copy(update={"tool_mode": ToolMode.REPLAY})}
+    )
+    backend = FakeSandboxBackend(ScriptedAgent())
+    record = TrialRunner(
+        project,
+        store,
+        HarnessComponents(
+            sandbox=backend,
+            evaluator=FakeEvaluator(),
+            policies=NoPolicies(),
+            models=_BareGateway("live"),  # type: ignore[arg-type]
+        ),
+    ).run(replay)
+    assert record.trial.status is TrialStatus.FAILED
+    assert backend.opened == 1
+
+    live = trial.model_copy(
+        update={
+            "case": trial.case.model_copy(update={"tool_mode": ToolMode.LIVE}),
+            "trial_id": new_id("trl"),
+        }
+    )
+
+    def lookup_order(order_id: str) -> dict[str, str]:
+        return {"id": order_id}
+
+    live_backend = FakeSandboxBackend(
+        ScriptedAgent(tool_calls=GOOD.tool_calls), bodies={"lookup_order": lookup_order}
+    )
+    ran = TrialRunner(
+        project,
+        store,
+        HarnessComponents(
+            sandbox=live_backend,
+            evaluator=FakeEvaluator(),
+            policies=NoPolicies(),
+            models=_BareGateway("record"),  # type: ignore[arg-type]
+        ),
+    ).run(live)
+    assert ran.trial.status is TrialStatus.PASSED
+
+
+def test_a_live_body_that_fails_or_is_not_json_is_an_error_result(
+    project: LoadedProject, trial: PlannedTrial
+) -> None:
+    live = trial.model_copy(
+        update={"case": trial.case.model_copy(update={"tool_mode": ToolMode.LIVE})}
+    )
+    setup = setup_for(project, live)
+    invocation = invocation_for(project, live)
+
+    def boom(order_id: str) -> dict[str, str]:
+        raise RuntimeError("nope")
+
+    def odd(order_id: str) -> object:
+        return object()
+
+    class _Grant:
+        def request(self, message: ToolRequestMessage, spans: object) -> ToolReplyMessage:
+            return ToolReplyMessage(id=message.id, action="execute")
+
+    errors = {"nope", "not JSON"}
+    for body in (boom, odd):
+        backend = FakeSandboxBackend(
+            ScriptedAgent(tool_calls=GOOD.tool_calls), bodies={"lookup_order": body}
+        )
+        broker = ToolBroker(mode=ToolMode.LIVE, declarations=invocation.agent.tools)
+        result = backend.open(setup).run(invocation, tools=broker)
+        assert result.outcome is AgentOutcome.COMPLETED
+        call = Trajectory.from_spans(result.spans).tool_calls[0]
+        assert call.error is not None
+        assert any(needle in call.error for needle in errors)
+    granted = FakeSandboxBackend(ScriptedAgent(tool_calls=GOOD.tool_calls))
+    assert granted.open(setup).run(invocation, tools=_Grant()).outcome is AgentOutcome.COMPLETED

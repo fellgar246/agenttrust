@@ -19,6 +19,7 @@ __all__ = [
     "BenchmarkResultAlreadyExistsError",
     "BenchmarkResultNotFoundError",
     "CassetteError",
+    "CassetteLockError",
     "CassetteMissError",
     "CompareError",
     "ConfigError",
@@ -285,8 +286,14 @@ class CassetteError(AgentTrustError):
     code = "llm.cassette_invalid"
 
 
+class CassetteLockError(CassetteError):
+    """A replay cannot start: the cassette lock is missing or does not match a cassette."""
+
+    code = "llm.cassette_lock"
+
+
 class CassetteMissError(AgentTrustError):
-    """A replayed model call is not in the case's cassette: record it again."""
+    """A replayed model or tool call is not in the case's cassette: record it again."""
 
     code = "llm.cassette_miss"
 

@@ -33,12 +33,38 @@ from agenttrust_core.testing.fakes import (
 GIT = shutil.which("git")
 
 
+_LOCK_A = "sha256:" + "ab" * 32
+_LOCK_B = "sha256:" + "cd" * 32
+
+
+def _with_lock(manifest: RunManifest, digest: str | None) -> RunManifest:
+    run = manifest.run.model_copy(update={"cassettes_lock": digest})
+    return manifest.model_copy(update={"run": run})
+
+
 def test_an_old_baseline_is_warned_and_a_week_is_not() -> None:
     baseline = make_run((), started_at=datetime(2026, 1, 1, tzinfo=UTC))[0]
     candidate = make_run((), started_at=datetime(2026, 1, 11, tzinfo=UTC))[0]
     warnings = stored_baseline_warnings(baseline, candidate, max_age_days=7)
     assert warnings == ("baseline is 10 days old; consider a fresh baseline",)
     assert stored_baseline_warnings(baseline, candidate, max_age_days=10) == ()
+
+
+def test_different_cassette_locks_are_warned() -> None:
+    baseline = make_run(())[0]
+    candidate = make_run(())[0]
+    different = stored_baseline_warnings(
+        _with_lock(baseline, _LOCK_A), _with_lock(candidate, _LOCK_B), max_age_days=365
+    )
+    assert different == ("baseline and candidate replayed different cassettes",)
+    one_sided = stored_baseline_warnings(_with_lock(baseline, _LOCK_A), candidate, max_age_days=365)
+    assert one_sided == ("only one of baseline and candidate replayed from cassettes",)
+    assert (
+        stored_baseline_warnings(
+            _with_lock(baseline, _LOCK_A), _with_lock(candidate, _LOCK_A), max_age_days=365
+        )
+        == ()
+    )
 
 
 def test_a_fresh_baseline_repeats_the_candidates_plan(make_project: ProjectFactory) -> None:

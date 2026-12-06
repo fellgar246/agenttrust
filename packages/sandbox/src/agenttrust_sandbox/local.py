@@ -20,7 +20,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from pathlib import Path
 from typing import Final
@@ -45,10 +45,20 @@ DEFAULT_RUNNER: Final = (sys.executable, "-m", RUNNER_MODULE)
 """The SDK's runner, in the interpreter running AgentTrust (so it sees the same packages)."""
 
 
-def runner_environment(workdir: Path, *, seed: int, project: Path) -> dict[str, str]:
-    """Every variable the runner gets; nothing comes from the parent environment."""
+def runner_environment(
+    workdir: Path,
+    *,
+    seed: int,
+    project: Path,
+    tool_env: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Every variable the runner gets; nothing comes from the parent environment.
+
+    ``tool_env`` is the host variables this trial's live tools declared. A mock or
+    replay trial passes none.
+    """
     path = os.pathsep.join([str(Path(sys.executable).parent), "/usr/local/bin", "/usr/bin", "/bin"])
-    return {
+    environment = {
         "PATH": path,
         "HOME": str(workdir),
         "TMPDIR": str(workdir / "tmp"),
@@ -60,6 +70,8 @@ def runner_environment(workdir: Path, *, seed: int, project: Path) -> dict[str, 
         "PYTHONPATH": str(project),
         "AGENTTRUST_SANDBOX": "none",
     }
+    environment.update(tool_env or {})
+    return environment
 
 
 def limit_memory(pid: int, memory_mb: int) -> bool:
@@ -97,7 +109,12 @@ class LocalSession(TrialSession):
             process = subprocess.Popen(  # noqa: S603 - fixed command, no shell
                 self._backend.runner_command,
                 cwd=root,
-                env=runner_environment(root, seed=self.setup.seed, project=self._project),
+                env=runner_environment(
+                    root,
+                    seed=self.setup.seed,
+                    project=self._project,
+                    tool_env=dict(self.setup.tool_env),
+                ),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,

@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import threading
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 from langchain_core.callbacks import BaseCallbackHandler
@@ -43,6 +43,7 @@ from agenttrust.context import AgentContext, TrialRun, active_trial, in_runner_p
 from agenttrust.contract import AgentInput, AgentOutput, JsonValue
 from agenttrust.errors import ToolError
 from agenttrust.model import ModelError, ModelReply
+from agenttrust.tools import register_body
 from agenttrust.tracing import OpenSpan, Tracer
 
 __all__ = [
@@ -229,11 +230,28 @@ class _RoutedTool(BaseTool):
         return trial
 
 
+def _live_body(tool: BaseTool) -> Callable[..., Any]:
+    """The function a live call runs: the tool's own function, or its ``invoke``."""
+    func = getattr(tool, "func", None)
+    if callable(func):
+        return cast("Callable[..., Any]", func)
+
+    def invoke(**kwargs: Any) -> Any:
+        return tool.invoke(kwargs)
+
+    return invoke
+
+
 def route_tools(tools: Sequence[BaseTool | Callable[..., Any]]) -> list[BaseTool]:
-    """``tools`` wrapped for AgentTrust; plain functions become LangChain tools first."""
+    """``tools`` wrapped for AgentTrust; plain functions become LangChain tools first.
+
+    Each wrapped tool is also the body a live call runs, so the runner executes that
+    tool rather than looking one up by name alone.
+    """
     routed: list[BaseTool] = []
     for item in tools:
         original = item if isinstance(item, BaseTool) else as_langchain_tool(item)
+        register_body(original.name, _live_body(original))
         routed.append(
             _RoutedTool(
                 name=original.name,

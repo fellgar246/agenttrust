@@ -1,31 +1,40 @@
 """The tool router: every tool call of a trial goes through it.
 
 Inside a sandbox the router asks the host (``tool_request``) and turns the reply into
-the tool result. The host checks the declaration, runs the guards and serves the mock.
-In-process, without a host, the same broker runs here so tests can call tools directly;
-its spans are still host spans. Outside AgentTrust, ``ToolRouter.local()`` runs the
-real bodies of the decorated tools.
+the tool result. The host checks the declaration, runs the guards and serves a mock,
+a cassette or a request to run the tool's body. In-process, without a host, the same
+broker runs here so tests can call tools directly; its spans are still host spans.
+Outside AgentTrust, ``ToolRouter.local()`` runs the real bodies of the decorated tools.
 
-A refused, failed or stopped call reaches the agent as a ``ToolError`` (a stop as a
-``ToolBlockedError``).
+A live call runs the body the router was given: the ``@tool`` function of that name,
+or a body registered for a wrapped tool. A missing body and a result that is not JSON
+are error results. A refused, failed or stopped call reaches the agent as a
+``ToolError`` (a stop as a ``ToolBlockedError``).
 """
 
 from __future__ import annotations
 
+import asyncio
 import inspect
-from collections.abc import Mapping, Sequence
+import threading
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Final, Protocol
 
 from agenttrust._json_values import NotJsonError, json_value
 from agenttrust.contract import JsonValue
 from agenttrust.decorators import ToolInfo, registered_tools
-from agenttrust.errors import ProtocolViolation, ToolArgumentsError, ToolBlockedError, ToolError
+from agenttrust.errors import ToolArgumentsError, ToolBlockedError, ToolError
 from agenttrust_core.guards import ToolCallRecord, ToolGuard
 from agenttrust_core.models.config import ToolDeclaration
 from agenttrust_core.models.enums import ToolMode
-from agenttrust_core.models.execution import Injection, RunnerRequest, ToolReplyMessage
+from agenttrust_core.models.execution import (
+    Injection,
+    RunnerRequest,
+    ToolReplyMessage,
+    ToolRequestMessage,
+)
 from agenttrust_core.toolbroker import SUPPORTED_MODES, ToolBroker
 from agenttrust_core.tracing.spans import HostSpans
 
@@ -36,12 +45,84 @@ if TYPE_CHECKING:
 class _ToolChannel(Protocol):
     """The runner's channel to the host, as the router uses it."""
 
-    def tool(self, name: str, args: dict[str, JsonValue]) -> ToolReplyMessage:
-        """Send a ``tool_request`` and return the host's reply."""
+    def tool(
+        self, name: str, args: dict[str, JsonValue], *, body: Callable[..., Any] | None = None
+    ) -> ToolReplyMessage:
+        """Send a ``tool_request`` and return the host's reply.
+
+        ``body`` is the tool's real function. The channel runs it when the host answers
+        ``execute``, then reports the result.
+        """
         ...
 
 
-__all__ = ["SUPPORTED_MODES", "ToolRouter", "ToolSpec", "UnsupportedToolModeError"]
+__all__ = [
+    "SUPPORTED_MODES",
+    "ToolRouter",
+    "ToolSpec",
+    "UnsupportedToolModeError",
+    "body_for",
+    "register_body",
+    "run_tool_body",
+]
+
+_BODIES: dict[str, Callable[..., Any]] = {}
+_BODIES_LOCK: Final = threading.Lock()
+
+
+def register_body(name: str, body: Callable[..., Any]) -> None:
+    """Remember ``body`` as the live implementation of the tool ``name``.
+
+    A wrapped tool (a LangGraph tool, for example) registers the function it wraps.
+    An ``@tool`` function is found without this.
+    """
+    with _BODIES_LOCK:
+        _BODIES[name] = body
+
+
+def body_for(name: str) -> Callable[..., Any] | None:
+    """The live body of ``name``: a registered body, else the ``@tool`` function."""
+    with _BODIES_LOCK:
+        body = _BODIES.get(name)
+    if body is not None:
+        return body
+    info = registered_tools().get(name)
+    return None if info is None else info.function
+
+
+def run_tool_body(
+    body: Callable[..., Any] | None, name: str, args: Mapping[str, JsonValue]
+) -> tuple[JsonValue, str | None]:
+    """Run ``body`` and return ``(value, error)``. A failure is an error result, not a crash.
+
+    A missing body says so. A result that is not JSON is an error result. A coroutine
+    is run to completion when no event loop is already running.
+    """
+    if body is None:
+        return None, f"tool '{name}' has no body in the sandbox"
+    try:
+        result = body(**dict(args))
+        if inspect.isawaitable(result):
+            result = _await(result)
+        return json_value(result, what=f"the result of tool '{name}'"), None
+    except NotJsonError as error:
+        return None, f"the result of tool '{name}' is not JSON: {error}"
+    except Exception as error:
+        text = str(error).strip() or type(error).__name__
+        return None, text
+
+
+def _await(result: Any) -> Any:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(result)
+    result.close()
+    return _raise_running_loop()
+
+
+def _raise_running_loop() -> Any:
+    raise RuntimeError("the tool is a coroutine and an event loop is already running")
 
 
 class UnsupportedToolModeError(ValueError):
@@ -68,7 +149,7 @@ class ToolRouter:
         tracer: Tracer | None = None,
     ) -> None:
         if mode not in SUPPORTED_MODES:
-            raise UnsupportedToolModeError(f"tool mode '{mode}' is not available yet; use 'mock'")
+            raise UnsupportedToolModeError(f"tool mode '{mode}' is not supported")
         self.mode = mode
         self._declarations = {declaration.name: declaration for declaration in declarations}
         self._tracer = tracer
@@ -76,6 +157,7 @@ class ToolRouter:
         self._broker: ToolBroker | None = None
         self._spans: HostSpans | None = None
         self._channel: _ToolChannel | None = None
+        self._calls = 0
 
     @classmethod
     def for_request(
@@ -87,10 +169,10 @@ class ToolRouter:
         canaries: Mapping[str, str] | None = None,
         injections: Sequence[Injection] = (),
     ) -> ToolRouter:
-        """An in-process router. The host's broker serves the trial's mocks and guards.
+        """An in-process router. The host's broker serves the trial, including a live body.
 
         Raises:
-            UnsupportedToolModeError: the trial's tool mode is not available yet.
+            UnsupportedToolModeError: the trial's tool mode is not supported.
         """
         invocation = request.invocation
         router = cls(mode=invocation.tool_mode, declarations=invocation.agent.tools, tracer=tracer)
@@ -207,8 +289,9 @@ class ToolRouter:
         return info
 
     def _route(self, name: str, args: dict[str, JsonValue]) -> JsonValue:
+        body = body_for(name)
         if self._channel is not None:
-            return _from_reply(name, self._channel.tool(name, args))
+            return _from_reply(name, self._channel.tool(name, args, body=body))
         if self._broker is None or self._spans is None:
             raise ToolError(name, "no tool handler serves this trial")
         parent = None
@@ -216,20 +299,23 @@ class ToolRouter:
             current = self._tracer.current()
             if current is not None:
                 parent = current.span_id
-        outcome = self._broker.outcome(name, args, self._spans, parent)
-        if outcome.blocked:
-            raise ToolBlockedError(name, outcome.error or "blocked", outcome.policy_id)
-        if outcome.error is not None:
-            raise ToolError(name, outcome.error)
-        return outcome.value
+        self._calls += 1
+        reply = self._broker.request(
+            ToolRequestMessage(id=f"t{self._calls}", tool=name, args=args, parent_span_id=parent),
+            self._spans,
+        )
+        if reply.action == "execute":
+            value, error = run_tool_body(body, name, args)
+            reply = self._broker.complete(reply.id, value, error, self._spans)
+        return _from_reply(name, reply)
 
 
 def _from_reply(name: str, reply: ToolReplyMessage) -> JsonValue:
-    """The tool result the agent sees. ``execute`` never returns: the channel refuses it."""
+    """The tool result the agent sees."""
     if reply.action == "block":
         raise ToolBlockedError(name, reply.error or "blocked", reply.policy_id)
     if reply.action == "execute":
-        raise ProtocolViolation(f"the host asked the runner to execute tool '{name}'")
+        raise ToolError(name, f"tool '{name}' was left for the runner to execute")
     if reply.error is not None:
         raise ToolError(name, reply.error)
     return reply.value

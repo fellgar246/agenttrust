@@ -63,7 +63,12 @@ class MockRule(ATModel):
 
 class CaseTools(ATModel):
     mode: ToolMode | None = None
-    """Overrides ``defaults.tool_mode`` for this case."""
+    """Overrides the suite default for this case.
+
+    The suite default is ``replay`` when the suite name has ``regression`` as a
+    hyphen-separated segment, or when the suite file's ``tags`` contain ``regression``;
+    otherwise it is ``defaults.tool_mode``.
+    """
     mocks: dict[ToolName, tuple[MockRule, ...]] = Field(default_factory=dict)
 
 
@@ -171,6 +176,8 @@ class SuiteFile(ATModel):
     version: SchemaVersion
     suite: Slug
     description: Annotated[str | None, HashExclude()] = None
+    tags: tuple[str, ...] = ()
+    """Suite tags. A tag ``regression`` makes the suite replay its tools by default."""
     cases: NonEmptyTuple[CaseSpec]
 
     @model_validator(mode="after")

@@ -5,7 +5,7 @@ from __future__ import annotations
 import secrets
 import signal
 import threading
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from decimal import Decimal
@@ -26,7 +26,12 @@ from agenttrust_cli.projects import open_project, print_issues, resolve_mode
 from agenttrust_cli.summary import render_summary
 from agenttrust_core.config import ValidateReport
 from agenttrust_core.config.project import LoadedProject
-from agenttrust_core.errors import CassetteError, HarnessError, SecretNotFoundError
+from agenttrust_core.errors import (
+    CassetteError,
+    CassetteLockError,
+    HarnessError,
+    SecretNotFoundError,
+)
 from agenttrust_core.harness import (
     CaseFilter,
     HarnessComponents,
@@ -35,7 +40,7 @@ from agenttrust_core.harness import (
     execute_run,
 )
 from agenttrust_core.harness.environment import ci_provider, git_info
-from agenttrust_core.harness.planning import last_failed_filter
+from agenttrust_core.harness.planning import last_failed_filter, plan_run
 from agenttrust_core.llm import (
     PROVIDER_KEYS,
     Gateway,
@@ -43,9 +48,17 @@ from agenttrust_core.llm import (
     cassette_seeds,
     default_providers,
 )
+from agenttrust_core.llm.lock import check_lock, update_lock, verify_lock
 from agenttrust_core.logging import get_logger
 from agenttrust_core.models.domain import RunManifest, TrialRecord
-from agenttrust_core.models.enums import ModelMode, RunStatus, RunTrigger, SandboxProfile, Severity
+from agenttrust_core.models.enums import (
+    ModelMode,
+    RunStatus,
+    RunTrigger,
+    SandboxProfile,
+    Severity,
+    ToolMode,
+)
 from agenttrust_core.providers.local import EnvSecretStore
 from agenttrust_core.redaction import Redactor
 from agenttrust_core.reporting import (
@@ -56,6 +69,7 @@ from agenttrust_core.reporting import (
     write_reports,
 )
 from agenttrust_core.store import ResultStore, open_local_store
+from agenttrust_core.store.base import RunUpdate
 from agenttrust_core.store.layout import artifact_key, store_root
 
 __all__ = [
@@ -362,6 +376,30 @@ def cassette_seed(
     return secrets.randbits(63) if mode == "record" else None
 
 
+def _cassettes_to_replay(plan: RunPlan, *, model_replay: bool) -> tuple[str, ...]:
+    """Cassette paths a replay will read, relative to the cassettes directory."""
+    found: list[str] = []
+    seen: set[str] = set()
+    for trial in plan.trials:
+        if model_replay or trial.case.tool_mode is ToolMode.REPLAY:
+            relative = f"{trial.suite}/{trial.case.id}.jsonl"
+            if relative not in seen:
+                seen.add(relative)
+                found.append(relative)
+    return tuple(found)
+
+
+def _tool_reader(loaded: LoadedProject) -> Callable[[str], str]:
+    """Read a live tool's host variable from the environment, then from ``.env``."""
+    dotenv = loaded.root / ".env"
+    store = EnvSecretStore(dotenv_path=dotenv if dotenv.is_file() else None)
+
+    def read(name: str) -> str:
+        return store.get(name).get_secret_value()
+
+    return read
+
+
 def provider_key(loaded: LoadedProject, mode: GatewayMode, errors: Console) -> str | None:
     """The API key of the agent's model provider, from the environment or ``.env``.
 
@@ -483,7 +521,12 @@ def execute(
     )
 
     gateway = model_gateway(loaded, models, seed, key)
-    components = replace(_load_components(loaded, errors), models=gateway)
+    components = replace(
+        _load_components(loaded, errors),
+        models=gateway,
+        tool_secrets=_tool_reader(loaded),
+        note_secret=redactor.add,
+    )
     try:
         store = open_local_store(root)
     except OSError as error:
@@ -525,6 +568,26 @@ def execute(
                 ),
             ),
         )
+    if plan is None:
+        try:
+            plan = plan_run(
+                loaded, filter=options.filter, seed=options.seed, git=git_info(loaded.root)
+            )
+        except HarnessError as error:
+            raise cannot_start(errors, error) from None
+    # Recording replaces the cassettes, so a replay case runs live and is not checked.
+    relatives: tuple[str, ...] = ()
+    if models != "record":
+        relatives = _cassettes_to_replay(plan, model_replay=models == "replay")
+    directory = loaded.root / loaded.manifest.defaults.cassettes
+    try:
+        if relatives:
+            digest = verify_lock(directory, relatives)
+            options = options.model_copy(update={"cassettes_lock": digest})
+        elif models == "record":
+            check_lock(directory)  # a broken lock stops the recording before it spends
+    except CassetteLockError as error:
+        raise fail(errors, str(error)) from None
     signals = SignalStop(threading.Event(), errors)
     progress = RunLog()
     with capture_log() as run_log:
@@ -535,6 +598,15 @@ def execute(
         run_id = progress.run_id
         if run_id is None:  # interrupted before the run was created: nothing to report
             raise typer.Exit(_exit_code(None, signals))
+        recorded: tuple[Path, ...] = ()
+        if models == "record":
+            try:
+                recorded = gateway.write_cassettes()
+                digest = update_lock(directory, recorded)
+            except OSError as error:
+                raise unwritable(errors, error, root) from None
+            manifest = store.update_run(run_id, RunUpdate(cassettes_lock=digest))
+            log.info("cassettes written: %d", len(recorded))
         budget_note = models == "replay" and (
             options.budget_usd is not None or options.budget_tokens is not None
         )
@@ -553,12 +625,6 @@ def execute(
             )
         except OSError as error:
             raise unwritable(errors, error, root) from None
-        if models == "record":
-            try:
-                cassettes = gateway.write_cassettes()
-            except OSError as error:
-                raise unwritable(errors, error, root) from None
-            log.info("cassettes written: %d", len(cassettes))
 
     html = None
     if ReportFormat.HTML in formats:
@@ -568,5 +634,5 @@ def execute(
     render_summary(built, console, report_path=html)
     if models == "record":
         folder = display_path(loaded.root / loaded.manifest.defaults.cassettes)
-        console.print(text("run.cassettes_written", count=len(cassettes), path=folder))
+        console.print(text("run.cassettes_written", count=len(recorded), path=folder))
     raise typer.Exit(_exit_code(manifest, signals))

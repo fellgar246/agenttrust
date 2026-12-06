@@ -201,3 +201,64 @@ def test_model_calls_go_through_the_runner_and_replay(
     assert sources == {"replay"}
     trial = json.loads(next((second / "trials").glob("*.json")).read_text(encoding="utf-8"))
     assert trial["trial"]["tokens"] == {"input_tokens": 20, "output_tokens": 10}
+
+
+LIVE_AGENT = """
+    from agenttrust import AgentOutput, Message, tool
+
+    @tool
+    def lookup_order(order_id: str) -> dict:
+        return {"id": order_id, "status": "shipped"}
+
+    def run(inp, ctx):
+        plan = ctx.model.complete([Message("user", inp.last_user_message)])
+        order = ctx.tools.call("lookup_order", {"order_id": "1002"})
+        return AgentOutput(final_answer=f"{plan.text} / {order['status']}")
+"""
+
+
+def test_a_live_tool_records_and_replays_with_profile_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _project(tmp_path)
+    agent = project / "support_agent" / "main.py"
+    agent.write_text(textwrap.dedent(LIVE_AGENT), encoding="utf-8")
+    suite = (project / "suites" / "functional.yaml").read_text(encoding="utf-8")
+    suite = suite.replace(
+        "    tools:\n      mocks:\n        lookup_order:\n"
+        '          - return: { id: "1002", status: shipped, carrier: Example Post }\n',
+        "    tools:\n      mode: replay\n      mocks:\n        lookup_order:\n"
+        '          - return: { id: "1002", status: shipped, carrier: Example Post }\n',
+        1,
+    )
+    (project / "suites" / "functional.yaml").write_text(suite, encoding="utf-8")
+    provider = FakeModelProvider(lambda request: "model says shipped")
+    monkeypatch.setattr(
+        "agenttrust_cli.commands.run.default_providers", lambda secret: {"anthropic": provider}
+    )
+    cases = ("--case", "order-status")
+    recorded = invoke("run", "--project", str(project), "--unsafe-local", "--record", *cases)
+    assert recorded.exit_code == 0, recorded.output
+    first = only_run(project)
+    assert set(_outputs(first).values()) == {"model says shipped / shipped"}
+    asked = len(provider.requests)
+
+    replayed = invoke(
+        "run", "--project", str(project), "--unsafe-local", "--model-mode", "replay", *cases
+    )
+    assert replayed.exit_code == 0, replayed.output
+    assert len(provider.requests) == asked
+    _, second = run_dirs(project)
+    assert _outputs(second) == _outputs(first)
+    recorded_calls = [
+        span["attributes"].get("agenttrust.tool.result")
+        for span in _spans(first)
+        if span["name"] == "tool.call"
+    ]
+    replayed_calls = [
+        span["attributes"].get("agenttrust.tool.result")
+        for span in _spans(second)
+        if span["name"] == "tool.call"
+    ]
+    assert recorded_calls == replayed_calls
+    assert recorded_calls == [{"id": "1002", "status": "shipped"}] * 3

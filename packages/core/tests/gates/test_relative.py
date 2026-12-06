@@ -154,6 +154,29 @@ def test_a_stored_baseline_that_is_old_warns_and_a_fresh_one_does_not(tmp_path: 
     assert checked.result is GateResult.PASS
 
 
+def test_a_gate_warns_when_cassette_locks_differ(tmp_path: Path) -> None:
+    first = "sha256:" + "ab" * 32
+    second = "sha256:" + "cd" * 32
+    baseline, baseline_trials = make_run(_cases(TrialStatus.PASSED), started_at=_NEW)
+    candidate, candidate_trials = make_run(_cases(TrialStatus.PASSED), started_at=_NEW)
+    baseline = baseline.model_copy(
+        update={"run": baseline.run.model_copy(update={"cassettes_lock": first})}
+    )
+    candidate = candidate.model_copy(
+        update={"run": candidate.run.model_copy(update={"cassettes_lock": second})}
+    )
+    store = persist(tmp_path, (baseline, baseline_trials), (candidate, candidate_trials))
+    project = project_for(_gate(baseline=f"run:{baseline.run.id}"))
+    decision = check_gate(store, project, "production", candidate.run.id, _FAST)
+    assert "baseline and candidate replayed different cassettes" in decision.warnings
+
+    plain, plain_trials = make_run(_cases(TrialStatus.PASSED), started_at=_NEW)
+    store = persist(tmp_path / "one", (baseline, baseline_trials), (plain, plain_trials))
+    project = project_for(_gate(baseline=f"run:{baseline.run.id}"))
+    one = check_gate(store, project, "production", plain.run.id, _FAST)
+    assert "only one of baseline and candidate replayed from cassettes" in one.warnings
+
+
 def test_a_plugin_metric_without_a_direction_cannot_use_a_baseline(tmp_path: Path) -> None:
     baseline, baseline_trials = make_run(_cases(TrialStatus.PASSED))
     candidate, candidate_trials = make_run(_cases(TrialStatus.PASSED))

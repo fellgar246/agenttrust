@@ -29,7 +29,7 @@ from agenttrust_core.harness.planning import (
     plan_run,
 )
 from agenttrust_core.logging import get_logger
-from agenttrust_core.models.base import ATModel, Money
+from agenttrust_core.models.base import ATModel, Money, Sha256Digest
 from agenttrust_core.models.domain import Run, RunManifest, SuiteVersionRef, TrialRecord
 from agenttrust_core.models.enums import RunStatus, RunStopReason, RunTrigger, TrialStatus
 from agenttrust_core.models.ids import RunId
@@ -73,6 +73,8 @@ class RunOptions(ATModel):
     """Extra tries after a retryable platform error. Each try opens a new sandbox session."""
     last_failed: bool = False
     """Plan only cases that failed, or whose attack succeeded, in the last completed run."""
+    cassettes_lock: Sha256Digest | None = None
+    """Digest of the cassette lock a replay checked before the run started."""
 
 
 class RunObserver(Protocol):
@@ -141,6 +143,7 @@ def start_run(
         gate_versions=dict(hashes.gates),
         sandbox_profile=project.manifest.sandbox.profile,
         seed=plan.seed,
+        cassettes_lock=options.cassettes_lock,
         status=RunStatus.RUNNING,
         trigger=options.trigger,
         baseline_of=options.baseline_of,

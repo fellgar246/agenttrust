@@ -475,6 +475,15 @@
           "default": null,
           "title": "Description"
         },
+        "env": {
+          "default": [],
+          "description": "Host variables a live call of this tool needs. Names only; values stay on the host.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Env",
+          "type": "array"
+        },
         "input_schema": {
           "anyOf": [
             {

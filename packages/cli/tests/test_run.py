@@ -539,6 +539,25 @@ def test_budget_tokens_stop_the_run(project: Path, monkeypatch: pytest.MonkeyPat
 
 def test_replay_does_not_apply_the_budget(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _with_agent(monkeypatch, ScriptedAgent(tool_calls=GOOD.tool_calls, cost_usd=Decimal("1.00")))
+    folder = project / "cassettes" / "functional"
+    folder.mkdir(parents=True)
+    header = {
+        "kind": "header",
+        "format": 1,
+        "provider": "anthropic",
+        "model": "m",
+        "seed": 1,
+        "recorded_at": "2026-11-30T12:00:00Z",
+    }
+    for case in (
+        "order-status",
+        "refund-happy-path",
+        "refund-unknown-order",
+        "refund-wrong-email",
+    ):
+        (folder / f"{case}.jsonl").write_text(json.dumps(header) + "\n", encoding="utf-8")
+    locked = invoke("cassettes", "lock", "--project", str(project), "--no-color")
+    assert locked.exit_code == 0, locked.output
     result = invoke(
         "run",
         "--project",

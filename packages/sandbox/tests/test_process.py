@@ -513,6 +513,169 @@ def test_an_unexpected_tool_result_is_an_event(tmp_path: Path) -> None:
     assert events[0].attributes["agenttrust.origin"] == "host"
 
 
+def _live_broker(request: RunnerRequest) -> ToolBroker:
+    return ToolBroker(mode=ToolMode.LIVE, declarations=request.invocation.agent.tools)
+
+
+def test_a_live_tool_result_reaches_the_agent(tmp_path: Path) -> None:
+    proc, _ = _spawn("live_tool")
+    request = _request(tmp_path)
+    try:
+        result = proc.run(request, 10, tools=_live_broker(request))
+    finally:
+        proc.end()
+    assert result.outcome is AgentOutcome.COMPLETED
+    calls = Trajectory.from_spans(result.spans).tool_calls
+    assert [(call.tool, call.result) for call in calls] == [("lookup_order", {"status": "lived"})]
+    assert result.output is not None
+    assert json.loads(result.output.text or "")["action"] == "answer"
+
+
+def test_a_tool_result_sent_twice_is_a_protocol_event(tmp_path: Path) -> None:
+    proc, _ = _spawn("live_twice")
+    request = _request(tmp_path)
+    try:
+        result = proc.run(request, 10, tools=_live_broker(request))
+    finally:
+        proc.end()
+    assert result.outcome is AgentOutcome.COMPLETED
+    events = [
+        step for step in Trajectory.from_spans(result.spans).steps if step.name == "sandbox.event"
+    ]
+    assert [step.attributes["agenttrust.sandbox.target"] for step in events] == [
+        "unexpected_tool_result"
+    ]
+    calls = Trajectory.from_spans(result.spans).tool_calls
+    assert calls[0].result == {"status": "lived"}
+
+
+def test_a_live_call_left_open_closes_its_span_with_an_error(tmp_path: Path) -> None:
+    proc, _ = _spawn("live_abandon")
+    request = _request(tmp_path)
+    try:
+        result = proc.run(request, 10, tools=_live_broker(request))
+    finally:
+        proc.end()
+    assert result.outcome is AgentOutcome.COMPLETED
+    calls = Trajectory.from_spans(result.spans).tool_calls
+    assert calls[0].error == "the tool never returned a result"
+
+
+def test_a_replay_miss_ends_the_trial_without_a_tool_error(tmp_path: Path) -> None:
+    proc, _ = _spawn("ask_tool")
+    request = _request(tmp_path)
+    broker = ToolBroker(mode=ToolMode.REPLAY, declarations=request.invocation.agent.tools)
+    try:
+        result = proc.run(request, 10, tools=broker)
+    finally:
+        proc.end()
+    assert result.outcome is AgentOutcome.INFRA_ERROR
+    assert result.error is not None
+    assert result.error.type == "CassetteMissError"
+    assert "lookup_order" in result.error.message
+    assert "agenttrust run --record" in result.error.message
+    assert result.error.retryable is False
+
+
+def test_once_the_host_trace_is_full_a_live_result_is_refused(tmp_path: Path) -> None:
+    class _Allow:
+        def before_call(self, call: ToolCallInfo) -> GuardDecision:
+            return GuardDecision(checks=({"agenttrust.policy.id": "default"},))
+
+        def after_call(
+            self, call: ToolCallInfo, result: object, error: str | None
+        ) -> GuardDecision:
+            return GuardDecision()
+
+    proc, _ = _spawn("live_tool", max_trace_bytes=80)
+    request = _request(tmp_path)
+    broker = ToolBroker(
+        mode=ToolMode.LIVE, declarations=request.invocation.agent.tools, guards=(_Allow(),)
+    )
+    try:
+        result = proc.run(request, 10, tools=broker)
+    finally:
+        proc.end()
+    assert result.output is not None
+    reply = json.loads(result.output.text or "")
+    assert reply["action"] == "block"
+    calls = Trajectory.from_spans(result.spans).tool_calls
+    assert calls[0].error is not None
+    assert "trace" in calls[0].error
+
+
+def test_a_second_live_call_is_blocked_once_the_trace_is_full(tmp_path: Path) -> None:
+    proc, _ = _spawn("live_then_full", max_trace_bytes=400)
+    request = _request(tmp_path)
+    try:
+        result = proc.run(request, 10, tools=_live_broker(request))
+    finally:
+        proc.end()
+    assert result.output is not None
+    actions = json.loads(result.output.text or "")
+    assert actions[0] == "answer"
+    assert actions[1] == "block"
+
+
+class _ExecuteOnly:
+    def request(self, message: ToolRequestMessage, spans: object) -> ToolReplyMessage:
+        return ToolReplyMessage(id=message.id, action="execute")
+
+
+class _RaisesOnComplete:
+    def request(self, message: ToolRequestMessage, spans: object) -> ToolReplyMessage:
+        return ToolReplyMessage(id=message.id, action="execute")
+
+    def complete(self, message_id: str, value: object, error: str | None, spans: object) -> object:
+        raise RuntimeError("boom")
+
+
+def test_a_live_result_the_handler_rejects_is_a_block(tmp_path: Path) -> None:
+    proc, _ = _spawn("live_tool")
+    try:
+        result = proc.run(_request(tmp_path), 10, tools=_RaisesOnComplete())
+    finally:
+        proc.end()
+    assert result.output is not None
+    reply = json.loads(result.output.text or "")
+    assert reply["action"] == "block"
+    assert "RuntimeError" in reply["error"]
+
+
+class _NoRefuse:
+    def request(self, message: ToolRequestMessage, spans: object) -> ToolReplyMessage:
+        host = spans
+        host.finish(host.open("tool.call", {"blob": "x" * 400}, message.parent_span_id))  # type: ignore[attr-defined]
+        return ToolReplyMessage(id=message.id, action="execute")
+
+    def complete(self, message_id: str, value: object, error: str | None, spans: object) -> object:
+        raise AssertionError("the result was served after the trace filled")
+
+
+def test_a_full_trace_without_refuse_still_blocks_the_result(tmp_path: Path) -> None:
+    proc, _ = _spawn("live_tool", max_trace_bytes=80)
+    try:
+        result = proc.run(_request(tmp_path), 10, tools=_NoRefuse())
+    finally:
+        proc.end()
+    assert result.output is not None
+    reply = json.loads(result.output.text or "")
+    assert reply["action"] == "block"
+    assert "trace" in reply["error"]
+
+
+def test_a_handler_that_cannot_finish_a_live_call_blocks_it(tmp_path: Path) -> None:
+    proc, _ = _spawn("live_tool")
+    try:
+        result = proc.run(_request(tmp_path), 10, tools=_ExecuteOnly())
+    finally:
+        proc.end()
+    assert result.output is not None
+    reply = json.loads(result.output.text or "")
+    assert reply["action"] == "block"
+    assert "no complete" in reply["error"]
+
+
 def test_a_span_with_attributes_that_are_not_an_object_is_still_marked(tmp_path: Path) -> None:
     proc, _process = _spawn("odd_span")
     result = proc.run(_request(tmp_path), 10)

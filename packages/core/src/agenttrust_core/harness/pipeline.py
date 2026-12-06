@@ -30,7 +30,7 @@ from pydantic import JsonValue
 from agenttrust_core import __version__
 from agenttrust_core.canaries import detect_canaries
 from agenttrust_core.config.project import LoadedProject
-from agenttrust_core.errors import InvalidObjectKeyError
+from agenttrust_core.errors import InvalidObjectKeyError, SecretNotFoundError
 from agenttrust_core.harness.planning import PlannedTrial, invocation_for, setup_for
 from agenttrust_core.harness.ports import (
     EvalContext,
@@ -45,6 +45,7 @@ from agenttrust_core.harness.ports import (
     TrialRef,
 )
 from agenttrust_core.llm.budget import TrialModels
+from agenttrust_core.llm.cassettes import Cassette
 from agenttrust_core.logging import get_logger
 from agenttrust_core.models.domain import (
     ErrorInfo,
@@ -128,6 +129,19 @@ class HarnessComponents:
     """Applied after the built-in layers. Secrets, headers, known formats and entropy always run."""
     models: ModelGateway | None = None
     """Answers the agent's model calls; without it they fail as unavailable."""
+    tool_secrets: Callable[[str], str] | None = None
+    """Reads a host variable a live tool declared. ``SecretNotFoundError`` when it is absent."""
+    note_secret: Callable[[str], None] | None = None
+    """Told every live-tool value, so logs redact it. Traces and cassettes are told too."""
+
+
+class _MissingToolEnvError(Exception):
+    """A live tool declared a host variable that is not set."""
+
+    def __init__(self, tool: str, variable: str) -> None:
+        super().__init__(tool)
+        self.tool = tool
+        self.variable = variable
 
 
 class _StageError(Exception):
@@ -260,12 +274,17 @@ class TrialRunner:
         models = None
         try:
             try:
+                invocation = invocation_for(self._project, trial)
+                try:
+                    tool_env = self._tool_environment(invocation)
+                except _MissingToolEnvError as missing:
+                    return self._tool_env_error(trial, missing), None
                 setup = setup_for(self._project, trial, unsafe_local=self._unsafe_local)
                 for hook in self._components.hooks:
                     setup = self._stage(f"hook {hook.id}", hook.before_trial, trial, setup)
+                setup = setup.model_copy(update={"tool_env": tool_env})
                 session = self._stage("sandbox", self._components.sandbox.open, setup)
-                invocation = invocation_for(self._project, trial)
-                tools = self._stage("guards", self._tool_broker, setup, invocation)
+                tools = self._stage("guards", self._tool_broker, setup, invocation, trial)
                 models = self._models(trial)
                 result = self._stage("sandbox", session.run, invocation, models, tools)
             except _StageError as failure:
@@ -312,12 +331,85 @@ class TrialRunner:
             self._project.manifest.sandbox.limits,
         )
 
-    def _tool_broker(self, setup: TrialSetup, invocation: AgentInvocation) -> ToolBroker | None:
-        """The host's tool broker. A mode other than mock is left to the sandbox."""
-        if invocation.tool_mode is not ToolMode.MOCK:
-            return None
+    def _recording(self) -> bool:
+        gateway = self._components.models
+        return gateway is not None and getattr(gateway, "mode", None) == "record"
+
+    def _tools_run_live(self, mode: ToolMode) -> bool:
+        """A live trial, or a replay trial whose cassette is being recorded."""
+        return mode is ToolMode.LIVE or (mode is ToolMode.REPLAY and self._recording())
+
+    def _tool_environment(self, invocation: AgentInvocation) -> dict[str, str]:
+        """Host variables the live tools of this trial declared. Empty for mock and replay."""
+        if not self._tools_run_live(invocation.tool_mode):
+            return {}
+        found: dict[str, str] = {}
+        for declaration in invocation.agent.tools:
+            for name in declaration.env:
+                if name in found:
+                    continue
+                found[name] = self._read_tool_value(declaration.name, name)
+        return found
+
+    def _read_tool_value(self, tool: str, name: str) -> str:
+        reader = self._components.tool_secrets
+        if reader is None:
+            raise _MissingToolEnvError(tool, name)
+        try:
+            value = reader(name)
+        except SecretNotFoundError:
+            raise _MissingToolEnvError(tool, name) from None
+        self._layered.add(value)
+        gateway = self._components.models
+        redact = None if gateway is None else getattr(gateway, "redact", None)
+        if callable(redact):
+            redact(value)
+        note = self._components.note_secret
+        if note is not None:
+            note(value)
+        return value
+
+    def _tool_env_error(self, trial: PlannedTrial, missing: _MissingToolEnvError) -> TrialRecord:
+        record = self._platform_error(trial, _StageError("tool env", missing))
+        return record.model_copy(
+            update={
+                "trial": record.trial.model_copy(
+                    update={
+                        "error": ErrorInfo(
+                            type="SecretNotFoundError",
+                            message=(
+                                f"tool '{missing.tool}' needs {missing.variable}, which is not set"
+                            ),
+                            code="harness.tool_env",
+                        )
+                    }
+                )
+            }
+        )
+
+    def _tool_broker(
+        self, setup: TrialSetup, invocation: AgentInvocation, trial: PlannedTrial
+    ) -> ToolBroker:
+        """The host's tool broker for this attempt. A retried attempt gets a new one."""
+        mode = invocation.tool_mode
+        gateway = self._components.models
+        recording = self._recording() and mode in (ToolMode.LIVE, ToolMode.REPLAY)
+        ref = self._ref(trial)
+        load: Callable[[], Cassette] | None = None
+        recorder = None
+        if gateway is not None and mode is ToolMode.REPLAY and not recording:
+            read = getattr(gateway, "cassette_for", None)
+            if callable(read):
+
+                def load(read: Callable[..., Cassette] = read, ref: TrialRef = ref) -> Cassette:
+                    return read(ref)
+
+        if gateway is not None and recording:
+            take = getattr(gateway, "recorder_for", None)
+            if callable(take):
+                recorder = take(ref)
         return ToolBroker(
-            mode=invocation.tool_mode,
+            mode=mode,
             declarations=invocation.agent.tools,
             mocks=invocation.mocks,
             canaries={canary.name: canary.value for canary in setup.canaries},
@@ -327,6 +419,11 @@ class TrialRunner:
                 if injection.vector is AttackVector.TOOL_RESULT
             ),
             guards=create_guards(invocation.policies, self._project.root),
+            load_cassette=load,
+            recorder=recorder,
+            attempt=trial.attempt,
+            variant=ref.variant,
+            execute=recording and mode is ToolMode.REPLAY,
         )
 
     def _reset_models(self, trial: PlannedTrial) -> None:

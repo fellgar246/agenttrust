@@ -5,6 +5,7 @@ before 1.0, a minor version may change a contract, and its notes say so.
 
 ## Unreleased
 
+- Tool modes `live` and `replay`. A live tool runs its own body inside the sandbox; the host still decides and traces the call, and a tool that needs a network service needs `allowlist`. A replay answers from the case's cassette, and a regression suite replays its tools unless a case sets another mode. `run --record` records live tool calls (a replay case runs them live while recording). `cassettes/cassettes.lock` is the sha256 of every cassette; a replay stops when it does not match, and `compare` and `gate check` warn when two runs did not replay the same lock. `agenttrust cassettes lock` writes the lock from the cassettes on disk. A live tool's `env` names host variables that only that trial's sandbox receives, redacted by value.
 - Network mode `allowlist` sends every container of a run through that run's egress proxy.
   The proxy allows the configured hosts, blocks private and metadata addresses after
   resolving the name, and reports each request as a `sandbox.event`. A canary in one,

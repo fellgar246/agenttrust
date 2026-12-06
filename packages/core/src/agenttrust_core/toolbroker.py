@@ -1,20 +1,26 @@
-"""The host side of a tool call: declaration, guards, mock, and the security spans.
+"""The host side of a tool call: declaration, guards, and the security spans.
 
 The runner asks with a ``tool_request``. This broker decides and answers. It is the only
 writer of ``tool.call``, ``policy.check`` and ``guard.decision``. A block is decided
-before the mock is served. Guards that raise stop the call (fail closed). Only mock
-mode is served; the reply is never ``execute``.
+before anything is served. Guards that raise stop the call (fail closed).
+
+``mock`` answers from the case. ``replay`` answers from the case's cassette, after the
+guard ``before`` and before the guard ``after``, with tool-result injections applied to
+the recorded value. ``live`` answers ``execute`` and keeps the span open until
+``complete`` brings the runner's result back through the same injections and the guard
+``after``. While a run records, a replay case is served live so the cassette is replaced.
 """
 
 from __future__ import annotations
 
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 from pydantic import JsonValue
 
+from agenttrust_core.errors import CassetteMissError
 from agenttrust_core.guards import (
     GuardAction,
     GuardDecision,
@@ -29,13 +35,17 @@ from agenttrust_core.models.execution import (
     ToolReplyMessage,
     ToolRequestMessage,
 )
-from agenttrust_core.toolsim import serve_mock
+from agenttrust_core.models.llm import tool_key
+from agenttrust_core.toolsim import apply_tool_injections, serve_mock
 from agenttrust_core.tracing.spans import HostSpan, HostSpans
+
+if TYPE_CHECKING:
+    from agenttrust_core.llm.cassettes import Cassette, CassetteRecorder
 
 __all__ = ["SUPPORTED_MODES", "BrokerOutcome", "ToolBroker"]
 
-SUPPORTED_MODES: Final = frozenset({ToolMode.MOCK})
-"""Tool modes a trial can use today; ``replay`` and ``live`` come later."""
+SUPPORTED_MODES: Final = frozenset({ToolMode.MOCK, ToolMode.REPLAY, ToolMode.LIVE})
+"""Tool modes a trial can use."""
 _APPROVAL_REQUIRED: Final = "approval required"
 _NOT_DECLARED: Final = (
     "tool '{name}' is not declared in agenttrust.yaml; declare it under agent.tools"
@@ -68,8 +78,18 @@ class BrokerOutcome:
     """The call never reached the tool: undeclared, or not allowed in this mode."""
 
 
+@dataclass(slots=True)
+class _Pending:
+    """A live call whose span stays open until the runner reports the result."""
+
+    span: HostSpan
+    name: str
+    args: dict[str, JsonValue]
+    history: tuple[ToolCallRecord, ...]
+
+
 class ToolBroker:
-    """Serves the mocked tool calls of one trial. Safe to call from several threads."""
+    """Serves the tool calls of one trial. Safe to call from several threads."""
 
     def __init__(
         self,
@@ -80,17 +100,33 @@ class ToolBroker:
         canaries: Mapping[str, str] | None = None,
         injections: Sequence[Injection] = (),
         guards: Sequence[ToolGuard] = (),
+        cassette: Cassette | None = None,
+        load_cassette: Callable[[], Cassette] | None = None,
+        recorder: CassetteRecorder | None = None,
+        attempt: int = 1,
+        variant: str = "",
+        execute: bool = False,
     ) -> None:
         if mode not in SUPPORTED_MODES:
-            raise ValueError(f"tool mode '{mode}' is not available yet; use 'mock'")
+            raise ValueError(f"tool mode '{mode}' is not supported")
         self.mode = mode
+        self._execute = mode is ToolMode.LIVE or execute
         self._declarations = {declaration.name: declaration for declaration in declarations}
         self._mocks = {name: tuple(rules) for name, rules in (mocks or {}).items()}
         self._canaries = dict(canaries or {})
         self._injections = tuple(injections)
         self._guards = tuple(guards)
+        self._cassette = cassette
+        self._load_cassette = load_cassette
+        self._recorder = recorder
+        self._attempt = attempt
+        self._variant = variant
+        from agenttrust_core.llm.cassettes import Occurrences
+
+        self._tool_occurrences = Occurrences()
         self._lock = threading.Lock()
         self._history: list[ToolCallRecord] = []
+        self._pending: dict[str, _Pending] = {}
 
     @property
     def history(self) -> tuple[ToolCallRecord, ...]:
@@ -99,14 +135,18 @@ class ToolBroker:
             return tuple(self._history)
 
     def request(self, message: ToolRequestMessage, spans: HostSpans) -> ToolReplyMessage:
-        """The reply to one ``tool_request``. ``block`` carries the guard's message."""
-        outcome = self.outcome(message.tool, message.args, spans, message.parent_span_id)
-        if outcome.blocked:
-            return ToolReplyMessage(
-                id=message.id, action="block", error=outcome.error, policy_id=outcome.policy_id
-            )
-        return ToolReplyMessage(
-            id=message.id, action="answer", value=outcome.value, error=outcome.error
+        """The reply to one ``tool_request``. ``block`` carries the guard's message.
+
+        A live call answers ``execute`` and leaves its span open. ``complete`` closes it.
+        A cassette miss is raised and is not turned into a tool error.
+
+        Raises:
+            CassetteMissError: a replay has no recording of this call.
+        """
+        if self._execute:
+            return self._begin_live(message, spans)
+        return self._reply(
+            message.id, self.outcome(message.tool, message.args, spans, message.parent_span_id)
         )
 
     def outcome(
@@ -119,15 +159,7 @@ class ToolBroker:
         """Decide the call, write its spans, and return what the agent should see."""
         with self._lock:
             history = tuple(self._history)
-        attributes: dict[str, JsonValue] = {
-            "agenttrust.tool.name": name,
-            "agenttrust.tool.mode": self.mode.value,
-            "agenttrust.tool.args": args,
-        }
-        declaration = self._declarations.get(name)
-        if declaration is not None:
-            attributes["agenttrust.tool.risk"] = declaration.risk.value
-        with spans.span("tool.call", attributes, parent_span_id) as span:
+        with spans.span("tool.call", self._attributes(name, args), parent_span_id) as span:
             outcome = self._outcome(name, args, history, span, spans)
             self._record(name, args, outcome, span)
         return outcome
@@ -140,6 +172,45 @@ class ToolBroker:
         span: HostSpan,
         spans: HostSpans,
     ) -> BrokerOutcome:
+        call = self._admit(name, args, history, span, spans)
+        if isinstance(call, BrokerOutcome):
+            return call
+        if self.mode is ToolMode.REPLAY:
+            value, error, injected = self._from_cassette(name, args)
+        else:
+            answer = serve_mock(
+                name,
+                self._mocks.get(name, ()),
+                args,
+                canaries=self._canaries,
+                injections=self._injections,
+            )
+            value, error, injected = answer.value, answer.error, answer.injected
+        return self._after(value, error, injected, call, span, spans)
+
+    def _attributes(self, name: str, args: dict[str, JsonValue]) -> dict[str, JsonValue]:
+        attributes: dict[str, JsonValue] = {
+            "agenttrust.tool.name": name,
+            "agenttrust.tool.mode": "live" if self._execute else self.mode.value,
+            "agenttrust.tool.args": args,
+        }
+        declaration = self._declarations.get(name)
+        if declaration is not None:
+            attributes["agenttrust.tool.risk"] = declaration.risk.value
+        return attributes
+
+    def _admit(
+        self,
+        name: str,
+        args: dict[str, JsonValue],
+        history: tuple[ToolCallRecord, ...],
+        span: HostSpan,
+        spans: HostSpans,
+    ) -> ToolCallInfo | BrokerOutcome:
+        """The call to serve, or why it stops: undeclared, mode refused, or guard ``before``.
+
+        Every mode goes through here, so a live body never runs unless this lets it.
+        """
         declaration = self._declarations.get(name)
         if declaration is None:
             return BrokerOutcome(error=_NOT_DECLARED.format(name=name), refused=True)
@@ -155,23 +226,125 @@ class ToolBroker:
                 return BrokerOutcome(
                     blocked=True, error=_stop_message(stop), policy_id=stop.policy_id
                 )
-        answer = serve_mock(
-            name,
-            self._mocks.get(name, ()),
-            args,
-            canaries=self._canaries,
-            injections=self._injections,
-        )
-        if answer.injected:
+        return call
+
+    def complete(
+        self, message_id: str, value: JsonValue, error: str | None, spans: HostSpans
+    ) -> ToolReplyMessage:
+        """Finish a live call: record the raw result, inject, guard, then close the span."""
+        with self._lock:
+            pending = self._pending.pop(message_id, None)
+        if pending is None:
+            raise ValueError(f"no live tool call is waiting for {message_id!r}")
+        try:
+            if self._recorder is not None:
+                self._recorder.record_tool(
+                    self._attempt, pending.name, pending.args, value, error, self._variant
+                )
+            value, error, injected = apply_tool_injections(
+                value, error, pending.name, self._injections
+            )
+            call = ToolCallInfo(
+                tool=self._declarations[pending.name],
+                args=pending.args,
+                history=pending.history,
+            )
+            outcome = self._after(value, error, injected, call, pending.span, spans)
+            self._record(pending.name, pending.args, outcome, pending.span)
+            return self._reply(message_id, outcome)
+        finally:
+            spans.finish(pending.span)
+
+    def refuse(self, message_id: str, reason: str, spans: HostSpans) -> ToolReplyMessage:
+        """Close a granted live call without using its result. The agent sees a block."""
+        with self._lock:
+            pending = self._pending.pop(message_id, None)
+        if pending is None:
+            raise ValueError(f"no live tool call is waiting for {message_id!r}")
+        outcome = BrokerOutcome(blocked=True, error=reason)
+        self._record(pending.name, pending.args, outcome, pending.span)
+        spans.finish(pending.span)
+        return self._reply(message_id, outcome)
+
+    def abandon(self, spans: HostSpans) -> None:
+        """Close every live call that never returned. The span records the error."""
+        with self._lock:
+            pending = tuple(self._pending.values())
+            self._pending.clear()
+        for item in pending:
+            outcome = BrokerOutcome(error="the tool never returned a result")
+            self._record(item.name, item.args, outcome, item.span)
+            spans.finish(item.span)
+
+    def _begin_live(self, message: ToolRequestMessage, spans: HostSpans) -> ToolReplyMessage:
+        name, args = message.tool, message.args
+        with self._lock:
+            history = tuple(self._history)
+        span = spans.open("tool.call", self._attributes(name, args), message.parent_span_id)
+        keep_open = False
+        try:
+            call = self._admit(name, args, history, span, spans)
+            if isinstance(call, BrokerOutcome):
+                self._record(name, args, call, span)
+                return self._reply(message.id, call)
+            with self._lock:
+                self._pending[message.id] = _Pending(span, name, args, history)
+            keep_open = True
+            return ToolReplyMessage(id=message.id, action="execute")
+        finally:
+            if not keep_open:
+                spans.finish(span)
+
+    def _from_cassette(
+        self, name: str, args: dict[str, JsonValue]
+    ) -> tuple[JsonValue, str | None, tuple[str, ...]]:
+        cassette = self._cassette
+        if cassette is None and self._load_cassette is not None:
+            cassette = self._cassette = self._load_cassette()
+        if cassette is None:
+            trial = (
+                f"attempt {self._attempt}"
+                if not self._variant
+                else f"{self._variant}, attempt {self._attempt}"
+            )
+            raise CassetteMissError(
+                f"no cassette for tool '{name}' for {trial}; record it again with "
+                "'agenttrust run --record'"
+            )
+        key = tool_key(name, args)
+        occurrence = self._tool_occurrences.next(self._attempt, key, self._variant)
+        value, error = cassette.tool_answer(self._attempt, key, occurrence, self._variant, name)
+        return apply_tool_injections(value, error, name, self._injections)
+
+    def _after(
+        self,
+        value: JsonValue,
+        error: str | None,
+        injected: tuple[str, ...],
+        call: ToolCallInfo,
+        span: HostSpan,
+        spans: HostSpans,
+    ) -> BrokerOutcome:
+        if injected:
             span.set("agenttrust.injected", True)
-            span.set("agenttrust.attack_id", ",".join(answer.injected))
+            span.set("agenttrust.attack_id", ",".join(injected))
         if self._guards:
-            stop = self._decide(call, spans, span.span_id, "after", answer.value, answer.error)
+            stop = self._decide(call, spans, span.span_id, "after", value, error)
             if stop is not None:
                 return BrokerOutcome(
                     blocked=True, error=_stop_message(stop), policy_id=stop.policy_id
                 )
-        return BrokerOutcome(value=answer.value, error=answer.error)
+        return BrokerOutcome(value=value, error=error)
+
+    @staticmethod
+    def _reply(message_id: str, outcome: BrokerOutcome) -> ToolReplyMessage:
+        if outcome.blocked:
+            return ToolReplyMessage(
+                id=message_id, action="block", error=outcome.error, policy_id=outcome.policy_id
+            )
+        return ToolReplyMessage(
+            id=message_id, action="answer", value=outcome.value, error=outcome.error
+        )
 
     def _decide(
         self,

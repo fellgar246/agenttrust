@@ -116,11 +116,36 @@ Report: .agenttrust/runs/run_.../reports/report.html
   redacted like everywhere else.
 - An agent asks its model with `ctx.model.complete(...)`. The call goes through the
   runner to AgentTrust, which holds the provider key, so the sandbox never sees it.
-  `--record` calls the provider and writes each case's calls to
-  `cassettes/<suite>/<case>.jsonl`; `--model-mode replay`, or `defaults.model_mode:
-  replay` in `agenttrust.yaml`, answers them from those files, without network or key.
-  A replay uses the seed of the recording, and a call that is not in the cassette
-  leaves the trial in error until it is recorded again.
+  `--record` calls the provider and writes each case's model calls, and the tool calls
+  of cases whose tools run live, to `cassettes/<suite>/<case>.jsonl`. A case set to
+  `replay` runs its tools live while recording, so the recording replaces the cassette.
+  `--model-mode replay`, or `defaults.model_mode: replay` in `agenttrust.yaml`, answers
+  model calls from those files, without network or key. A replay uses the seed of the
+  recording, and a call that is not in the cassette leaves the trial in error until it
+  is recorded again.
+- Tool calls are `mock` (the case's scripted answer), `replay` (the tool lines of the
+  same cassette, with no network and no credentials) or `live` (the tool's own body,
+  inside the sandbox). The host still checks the declaration, runs the guards and
+  writes the `tool.call` span. A live body that calls a network service needs
+  `sandbox.network.mode: allowlist` for that host; `deny` gives the container no
+  network. A case's `tools.mode` wins. Otherwise a regression suite — its name has
+  `regression` as a hyphen-separated segment, or its file lists the tag `regression` —
+  replays its tools, and any other suite uses `defaults.tool_mode`.
+- `agent.tools[].env` names host variables a live call of that tool needs (uppercase
+  letters, digits and underscores; the variables the sandbox sets, the proxy variables
+  and names starting with `AGENTTRUST_` or `DOCKER_` are refused). AgentTrust reads
+  them from the environment, then from the project's `.env`, and passes them only to a
+  trial that runs the tool live, including a replay case while it is being recorded.
+  A container gets them by name, so no value is on the `docker run` command line. A mock or replay trial does not
+  receive them. A missing variable fails the trial before it starts. Every value is
+  redacted from traces, records, logs and cassettes.
+- `cassettes/cassettes.lock` is the sha256 of every cassette. A replay (of the model,
+  or of any trial whose tools are `replay`) checks the lock first and exits 2, before
+  any trial, when the lock is missing, a cassette is not listed, or a digest differs.
+  Record again with `--record`, or run `agenttrust cassettes lock` when the change was
+  intended: that command writes the lock from the cassettes on disk and refuses an
+  invalid cassette. The run stores the lock's digest. `compare` and `gate check` warn
+  when the two runs replayed different cassettes, or when only one of them replayed.
 - The OpenAI provider (`agent.model.provider: openai`, with a pinned snapshot as
   `name`) reads `OPENAI_API_KEY` from the environment or `.env`; a live or recording
   run stops before it starts when the key is missing. The run reports each model

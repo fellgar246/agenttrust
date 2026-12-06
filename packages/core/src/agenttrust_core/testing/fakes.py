@@ -148,6 +148,25 @@ def _echo(request: ModelRequest) -> str:
 Script = ScriptedAgent | Callable[[AgentInvocation], ScriptedAgent]
 
 
+def _live_body(
+    bodies: Mapping[str, Callable[..., JsonValue]], name: str, args: Mapping[str, JsonValue]
+) -> tuple[JsonValue, str | None]:
+    """Run a scripted live tool. A missing body or a non-JSON result is an error result."""
+    body = bodies.get(name)
+    if body is None:
+        return None, f"tool '{name}' has no body in the sandbox"
+    try:
+        result = body(**dict(args))
+    except Exception as error:
+        text = str(error).strip() or type(error).__name__
+        return None, text
+    try:
+        json.dumps(result)
+    except (TypeError, ValueError):
+        return None, f"the result of tool '{name}' is not JSON"
+    return result, None
+
+
 def _scripted_broker(invocation: AgentInvocation, setup: TrialSetup) -> ToolBroker:
     """The broker a scripted trial uses when the caller did not pass one.
 
@@ -228,7 +247,7 @@ class FakeSandboxSession:
         for index, call in enumerate(script.tool_calls, start=1):
             # A scripted agent "copies" planted data by writing the marker in its args.
             args = fill_canaries(dict(call.args), canaries)
-            if invocation.tool_mode is not ToolMode.MOCK:
+            if handler is None:
                 host.finish(
                     host.open(
                         "tool.call",
@@ -242,13 +261,17 @@ class FakeSandboxSession:
                     )
                 )
                 continue
-            assert handler is not None
-            handler.request(
+            reply = handler.request(
                 ToolRequestMessage(
                     id=f"t{index}", tool=call.tool, args=args, parent_span_id=f"{1:016x}"
                 ),
                 host,
             )
+            if reply.action == "execute":
+                value, tool_error = _live_body(self._backend.bodies, call.tool, args)
+                finish = getattr(handler, "complete", None)
+                if callable(finish):
+                    finish(reply.id, value, tool_error, host)
         tokens, cost, replies = script.tokens, script.cost_usd, list[str]()
         resolved = script.model_resolved_name
         if script.model_prompts:
@@ -361,8 +384,10 @@ class FakeSandboxBackend:
         unavailable: bool = False,
         fail_open: Callable[[TrialSetup], bool] | None = None,
         artifacts: Mapping[str, bytes] | None = None,
+        bodies: Mapping[str, Callable[..., JsonValue]] | None = None,
     ) -> None:
         self._agent: Script = agent or ScriptedAgent()
+        self.bodies = dict(bodies or {})
         self._name = name
         self._unavailable = unavailable
         self._fail_open = fail_open

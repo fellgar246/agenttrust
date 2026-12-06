@@ -145,6 +145,29 @@ class Gateway:
             self._recorder(trial).record(trial.attempt, key, request, response, trial.variant)
         return response
 
+    def cassette_for(self, trial: TrialRef) -> Cassette:
+        """The cassette of this case, loaded once and shared with the tool broker."""
+        case = (trial.suite, trial.case_id)
+        with self._lock:
+            cassette = self._cassettes.get(case)
+        if cassette is not None:
+            return cassette
+        path = cassette_path(self._root, self._directory, *case)
+        loaded = read_cassette(path)
+        with self._lock:
+            return self._cassettes.setdefault(case, loaded)
+
+    def recorder_for(self, trial: TrialRef) -> CassetteRecorder:
+        """The recorder of this case, shared with the tool broker."""
+        return self._recorder(trial)
+
+    def redact(self, *values: str) -> None:
+        """Redact exact values from every cassette this gateway writes."""
+        if self._secrets is None:
+            self._secrets = Redactor(values)
+            return
+        self._secrets.add(*values)
+
     def reset(self, trial: TrialRef) -> None:
         """Drop this trial's recorded calls and replay counts, so a retry starts clean."""
         case = (trial.suite, trial.case_id)
@@ -163,7 +186,13 @@ class Gateway:
         written: list[Path] = []
         for (suite, case_id), recorder in sorted(recorded.items()):
             path = cassette_path(self._root, self._directory, suite, case_id)
-            write_cassette(path, recorder.header, recorder.entries, secrets=self._secrets)
+            write_cassette(
+                path,
+                recorder.header,
+                recorder.entries,
+                tool_entries=recorder.tool_entries,
+                secrets=self._secrets,
+            )
             written.append(path)
         return tuple(written)
 

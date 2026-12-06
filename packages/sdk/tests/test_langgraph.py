@@ -30,6 +30,7 @@ from agenttrust.adapters.langgraph import (
 from agenttrust.context import TrialRun, activate
 from agenttrust.model import ModelClient
 from agenttrust.runner import ProtocolWriter, RequestError, prepare_trial, run_trial
+from agenttrust.tools import ToolRouter
 from agenttrust.tracing import Tracer
 from agenttrust_core.models.domain import TokenUsage
 from agenttrust_core.models.execution import (
@@ -265,6 +266,28 @@ def test_plain_functions_become_routed_tools() -> None:
     assert routed.name == "lookup"
     assert routed.invoke({"order_id": "3"}) == "order 3"
     assert asyncio.run(routed.ainvoke({"order_id": "4"})) == "order 4"
+
+
+def test_a_live_call_runs_the_tool_route_tools_wrapped() -> None:
+    from langchain_core.tools import BaseTool
+
+    route_tools([_real_lookup])
+    request = tool_request(tool_mode="live", tools=[{"name": "_real_lookup", "risk": "low"}])
+    assert ToolRouter.for_request(request).call("_real_lookup", {"order_id": "5"}) == {
+        "id": "5",
+        "status": "delivered",
+    }
+
+    class Bare(BaseTool):
+        name: str = "bare_tool"
+        description: str = "A tool with no function of its own."
+
+        def _run(self, **kwargs: Any) -> dict[str, bool]:
+            return {"ok": True}
+
+    route_tools([Bare()])
+    bare = tool_request(tool_mode="live", tools=[{"name": "bare_tool", "risk": "low"}])
+    assert ToolRouter.for_request(bare).call("bare_tool", {}) == {"ok": True}
 
 
 def test_a_routed_tool_in_the_runner_without_a_trial_fails_closed(

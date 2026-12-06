@@ -32,6 +32,7 @@ from agenttrust_sandbox.container import (
     DockerBackend,
     container_command,
     container_environment,
+    docker_client_environment,
 )
 from agenttrust_sandbox.snapshot import RunSnapshots
 
@@ -144,6 +145,20 @@ def test_an_allowlist_command_uses_the_proxy_and_no_resolver(tmp_path: Path) -> 
     environment = [command[i + 1] for i, part in enumerate(command) if part == "--env"]
     assert "HTTP_PROXY=http://trial:token@agenttrust-proxy:3128" in environment
     assert "NO_PROXY=" in environment
+
+
+def test_a_live_tool_variable_is_passed_by_name_only(tmp_path: Path) -> None:
+    setup = make_setup(tmp_path, profile=SandboxProfile.STANDARD).model_copy(
+        update={"tool_env": {"ORDERS_TOKEN": "live-secret"}}
+    )
+    command = container_command(setup, name="n", project=tmp_path, fixtures=tmp_path)
+    assert not any("live-secret" in part for part in command)
+    environment = [command[i + 1] for i, part in enumerate(command) if part == "--env"]
+    assert "ORDERS_TOKEN" in environment
+    client = docker_client_environment(setup)
+    assert client is not None
+    assert client["ORDERS_TOKEN"] == "live-secret"  # noqa: S105 - a test value
+    assert docker_client_environment(make_setup(tmp_path)) is None
 
 
 def test_strict_adds_gvisor(tmp_path: Path) -> None:

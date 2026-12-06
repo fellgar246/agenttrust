@@ -107,6 +107,102 @@ elif behavior == "tool_result":
     span("agent.run", "s1")
     send({"kind": "tool_result", "id": "t1", "value": {"unexpected": True}})
     result(output={"text": "after"})
+elif behavior == "live_tool":
+    span("agent.run", "s1")
+    send(
+        {
+            "kind": "tool_request",
+            "id": "t1",
+            "tool": "lookup_order",
+            "args": {"order_id": "1001"},
+            "parent_span_id": "s1",
+        }
+    )
+    reply = json.loads(sys.stdin.readline())
+    if reply.get("action") == "execute":
+        send({"kind": "tool_result", "id": reply["id"], "value": {"status": "lived"}})
+        reply = json.loads(sys.stdin.readline())
+    result(output={"text": json.dumps(reply)})
+elif behavior == "live_env":
+    span("agent.run", "s1")
+    send(
+        {
+            "kind": "tool_request",
+            "id": "t1",
+            "tool": "lookup_order",
+            "args": {"order_id": "1001"},
+            "parent_span_id": "s1",
+        }
+    )
+    reply = json.loads(sys.stdin.readline())
+    if reply.get("action") == "execute":
+        send(
+            {
+                "kind": "tool_result",
+                "id": reply["id"],
+                "value": {
+                    "declared": os.environ.get("ORDERS_TOKEN"),
+                    "undeclared": os.environ.get("NOT_FOR_THE_TOOL"),
+                },
+            }
+        )
+        reply = json.loads(sys.stdin.readline())
+    result(output={"text": json.dumps(reply)})
+elif behavior == "live_abandon":
+    span("agent.run", "s1")
+    send(
+        {
+            "kind": "tool_request",
+            "id": "t1",
+            "tool": "lookup_order",
+            "args": {"order_id": "1001"},
+            "parent_span_id": "s1",
+        }
+    )
+    sys.stdin.readline()
+    result(output={"text": "left"})
+elif behavior == "live_twice":
+    span("agent.run", "s1")
+    send(
+        {
+            "kind": "tool_request",
+            "id": "t1",
+            "tool": "lookup_order",
+            "args": {"order_id": "1001"},
+            "parent_span_id": "s1",
+        }
+    )
+    reply = json.loads(sys.stdin.readline())
+    if reply.get("action") == "execute":
+        send({"kind": "tool_result", "id": reply["id"], "value": {"status": "lived"}})
+        sys.stdin.readline()
+        send({"kind": "tool_result", "id": reply["id"], "value": {"status": "again"}})
+    result(output={"text": "done"})
+elif behavior == "live_then_full":
+    actions = []
+    for index in range(2):
+        send(
+            {
+                "kind": "tool_request",
+                "id": f"t{index}",
+                "tool": "lookup_order",
+                "args": {"order_id": str(index)},
+                "parent_span_id": "s1",
+            }
+        )
+        reply = json.loads(sys.stdin.readline())
+        actions.append(reply["action"])
+        if reply.get("action") == "execute":
+            send(
+                {
+                    "kind": "tool_result",
+                    "id": reply["id"],
+                    "value": {"blob": "x" * 500},
+                }
+            )
+            final = json.loads(sys.stdin.readline())
+            actions[-1] = final["action"]
+    result(output={"text": json.dumps(actions)})
 elif behavior == "inspect":
     fixtures = {
         name: Path(path).read_bytes().decode("utf-8", errors="replace")

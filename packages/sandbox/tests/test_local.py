@@ -240,14 +240,12 @@ def test_one_project_copy_per_run(project: Path, temp_root: Path) -> None:
 # ---------------------------------------------------------------- refusals
 
 
-def test_tool_modes_other_than_mock_are_not_available(project: Path, temp_root: Path) -> None:
+def test_replay_and_live_are_accepted_by_the_session(project: Path, temp_root: Path) -> None:
     backend = _backend(project, temp_root, "complete")
     setup = _setup(project)
     session = backend.open(setup)
     result = session.run(make_invocation(setup, tool_mode=ToolMode.REPLAY))
-    assert result.outcome is AgentOutcome.INFRA_ERROR
-    assert result.error is not None
-    assert result.error.type == "UnsupportedToolMode"
+    assert result.outcome is AgentOutcome.COMPLETED, result.error
     backend.close()
 
 

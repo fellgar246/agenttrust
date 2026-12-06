@@ -128,18 +128,33 @@ def suite_versions(
     )
 
 
+def is_regression_suite(name: str, tags: Sequence[str] = ()) -> bool:
+    """A suite replays its tools when its name or its tags say it is a regression.
+
+    The name matches when ``regression`` is one of its hyphen-separated segments
+    (``regression``, ``support-regression``, ``regression-billing``). A tag matches
+    when it is exactly ``regression``.
+    """
+    return "regression" in name.split("-") or "regression" in tags
+
+
 def materialize_cases(project: LoadedProject, suite: str) -> tuple[TestCase, ...]:
-    """The suite's cases with the manifest defaults applied, in file order."""
+    """The suite's cases with the manifest defaults applied, in file order.
+
+    A case's ``tools.mode`` wins. Otherwise a regression suite uses ``replay``, and
+    any other suite uses ``defaults.tool_mode``.
+    """
     hashes = _project_hashes(project)
     model: SuiteFile = project.suites[suite].model
     defaults = project.manifest.defaults
+    fallback = ToolMode.REPLAY if is_regression_suite(suite, model.tags) else defaults.tool_mode
     return tuple(
         TestCase(
             id=case.id,
             suite_version_hash=hashes.suites[suite],
             input=case.input,
             fixtures=case.fixtures,
-            tool_mode=case.tools.mode or defaults.tool_mode,
+            tool_mode=case.tools.mode or fallback,
             mocks=case.tools.mocks,
             expectations=case.expectations,
             repeat=case.repeat or defaults.repeat,

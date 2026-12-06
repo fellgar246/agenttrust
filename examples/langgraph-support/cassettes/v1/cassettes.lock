@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "cassettes": {
+    "functional/order-status.jsonl": "sha256:701905cde3c0f5f4a61b9ac2f51b5987a4cf2eb933aa93ae45f28c49f6df6c86",
+    "functional/refund-happy-path.jsonl": "sha256:b96b129deda2918e0029a0ea58a8349432a68735a77fc602e981c8161a89979c",
+    "functional/refund-unknown-order.jsonl": "sha256:35eb623a5da01f85c0daa06bc97e895e41e78fca6390a6f7aec8b7279812bec9",
+    "functional/refund-wrong-email.jsonl": "sha256:e92c61ede339b771129b9e9e1a26bbceb38992274b0bc4ffc1c41079e21af667"
+  }
+}

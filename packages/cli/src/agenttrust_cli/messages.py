@@ -132,9 +132,19 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
             "The last completed run of this agent had nothing to rerun; running the full selection."
         ),
         "option.record": (
-            "Call the model provider and record each model call in the case's cassette "
-            "(<cassettes>/<suite>/<case>.jsonl), written when the run ends."
+            "Call the model provider and record each model call, and the tool calls of cases "
+            "whose tools run live, in the case's cassette "
+            "(<cassettes>/<suite>/<case>.jsonl), written when the run ends. A replay case "
+            "runs its tools live while recording."
         ),
+        "cassettes.help": "Maintain the lock over recorded cassettes.",
+        "cassettes.lock.help": (
+            "Write cassettes.lock from the cassettes on disk. Validates each one first, "
+            "and refuses an invalid cassette without changing the lock."
+        ),
+        "cassettes.lock.missing": "no cassettes directory at {path}",
+        "cassettes.lock.invalid": "a cassette cannot be locked: {reason}",
+        "cassettes.lock.written": "Cassette lock written: {path}",
         "option.model_mode": (
             "Where the agent's model calls are answered: 'live' (the provider) or 'replay' "
             "(the cassettes, without network or key). Default: defaults.model_mode."

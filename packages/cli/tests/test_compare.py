@@ -137,6 +137,52 @@ def test_an_old_stored_baseline_is_warned(tmp_path: Path) -> None:
     )
     assert code == 0, output
     assert "baseline is 10 days old; consider a fresh baseline" in output
+
+
+def test_compare_warns_when_cassette_locks_differ(tmp_path: Path) -> None:
+    first = "sha256:" + "ab" * 32
+    second = "sha256:" + "cd" * 32
+    baseline = make_run((_spec("alpha"),))
+    candidate = make_run((_spec("alpha"),))
+    baseline = (
+        baseline[0].model_copy(
+            update={"run": baseline[0].run.model_copy(update={"cassettes_lock": first})}
+        ),
+        baseline[1],
+    )
+    candidate = (
+        candidate[0].model_copy(
+            update={"run": candidate[0].run.model_copy(update={"cassettes_lock": second})}
+        ),
+        candidate[1],
+    )
+    project = _project(tmp_path)
+    persist(project, baseline, candidate)
+    code, output = _invoke(
+        "compare",
+        "--project",
+        str(project),
+        "--no-color",
+        baseline[0].run.id,
+        candidate[0].run.id,
+    )
+    assert code == 0, output
+    assert "baseline and candidate replayed different cassettes" in output
+
+    only = make_run((_spec("alpha"),))
+    only = (
+        only[0].model_copy(
+            update={"run": only[0].run.model_copy(update={"cassettes_lock": first})}
+        ),
+        only[1],
+    )
+    other = make_run((_spec("alpha"),))
+    persist(project, only, other)
+    code, output = _invoke(
+        "compare", "--project", str(project), "--no-color", only[0].run.id, other[0].run.id
+    )
+    assert code == 0, output
+    assert "only one of baseline and candidate replayed from cassettes" in output
     code, output = _invoke(
         "compare",
         "--project",

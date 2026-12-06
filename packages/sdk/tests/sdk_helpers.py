@@ -24,6 +24,7 @@ from agenttrust_core.models.execution import (
     RunnerRequest,
     SpanMessage,
     ToolRequestMessage,
+    ToolResultMessage,
     parse_runner_message,
 )
 from agenttrust_core.models.ids import new_id
@@ -190,10 +191,12 @@ class ModelHost:
     ) -> None:
         self.answer = answer
         self.tool_answer: Callable[[ToolRequestMessage], bytes | None] | None = None
+        self.tool_result_answer: Callable[[ToolResultMessage], bytes | None] | None = None
         self.batch = batch
         self.output = bytearray()
         self.requests: list[ModelRequestMessage] = []
         self.tool_requests: list[ToolRequestMessage] = []
+        self.tool_results: list[ToolResultMessage] = []
         self._pending: list[ModelRequestMessage] = []
         self._replies: queue.Queue[bytes] = queue.Queue()
 
@@ -208,6 +211,11 @@ class ModelHost:
             elif isinstance(message, ToolRequestMessage) and self.tool_answer is not None:
                 self.tool_requests.append(message)
                 reply = self.tool_answer(message)
+                if reply is not None:
+                    self._replies.put(reply)
+            elif isinstance(message, ToolResultMessage) and self.tool_result_answer is not None:
+                self.tool_results.append(message)
+                reply = self.tool_result_answer(message)
                 if reply is not None:
                     self._replies.put(reply)
         if len(self._pending) >= self.batch:

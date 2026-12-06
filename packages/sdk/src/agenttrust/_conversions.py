@@ -71,7 +71,7 @@ def trial_run(
     false when the host records ``llm.call`` itself.
 
     Raises:
-        UnsupportedToolModeError: the trial's tool mode is not available yet.
+        UnsupportedToolModeError: the trial's tool mode is not supported.
     """
     router = tools or ToolRouter.for_request(
         request, tracer=tracer, guards=guards, canaries=canaries, injections=injections

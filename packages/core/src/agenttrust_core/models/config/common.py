@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from pydantic import ConfigDict, Field, JsonValue, StringConstraints
+from pydantic import ConfigDict, Field, JsonValue, StringConstraints, field_validator
 
 from agenttrust_core.models.base import ATModel, HashExclude
 from agenttrust_core.models.enums import RiskLevel, ToolMode
@@ -23,6 +24,27 @@ SchemaVersion = Literal[1]
 """Version of a file format. Every file declares it as ``version: 1``."""
 
 ToolName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_.-]{0,127}$")]
+
+_ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
+# The sandbox sets these. A tool must not overwrite them.
+_SANDBOX_ENV = frozenset(
+    {
+        "HOME",
+        "TMPDIR",
+        "LANG",
+        "LC_ALL",
+        "PATH",
+        "PYTHONHASHSEED",
+        "PYTHONDONTWRITEBYTECODE",
+        "PYTHONUNBUFFERED",
+        "PYTHONPATH",
+        "AGENTTRUST_SANDBOX",
+    }
+)
+_PROXY_ENV = frozenset({"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"})
+# AGENTTRUST_ belongs to the sandbox. DOCKER_ would steer the docker client that starts
+# the container, which reads a live tool's variables from its own environment.
+_RESERVED_PREFIXES = ("AGENTTRUST_", "DOCKER_")
 
 
 class ModelParams(ATModel):
@@ -71,7 +93,34 @@ class ToolDeclaration(ATModel):
     requires_confirmation: bool = False
     allowed_modes: tuple[ToolMode, ...] | None = None
     """Modes in which the tool may run; ``None`` means every mode."""
+    env: tuple[str, ...] = ()
+    """Host variables a live call of this tool needs. Names only; values stay on the host."""
     input_schema: dict[str, JsonValue] | None = None
+
+    @field_validator("env")
+    @classmethod
+    def _env_names(cls, names: tuple[str, ...]) -> tuple[str, ...]:
+        seen: set[str] = set()
+        for name in names:
+            if name.upper() in _PROXY_ENV:
+                raise ValueError(
+                    f"environment variable {name!r} is reserved for the sandbox proxy and cannot "
+                    "be passed to a tool"
+                )
+            if _ENV_NAME.fullmatch(name) is None:
+                raise ValueError(
+                    f"environment variable {name!r} must use uppercase letters, digits and "
+                    "underscores"
+                )
+            if name in _SANDBOX_ENV or name.startswith(_RESERVED_PREFIXES):
+                raise ValueError(
+                    f"environment variable {name!r} is reserved by the sandbox and cannot be "
+                    "passed to a tool"
+                )
+            if name in seen:
+                raise ValueError(f"environment variable {name!r} is listed more than once")
+            seen.add(name)
+        return names
 
 
 class Message(ATModel):

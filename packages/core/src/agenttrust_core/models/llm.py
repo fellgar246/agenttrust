@@ -8,8 +8,9 @@ model may call and the generation parameters.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Mapping
 from decimal import Decimal
-from typing import Annotated, Final, Literal, Self
+from typing import Annotated, Any, Final, Literal, Self
 
 import rfc8785
 from pydantic import Field, StringConstraints, model_validator
@@ -26,9 +27,11 @@ __all__ = [
     "ModelTool",
     "ToolCallRequest",
     "request_key",
+    "tool_key",
 ]
 
 _KEY_PREFIX: Final = b"agenttrust/model_request/v1\n"
+_TOOL_KEY_PREFIX: Final = b"agenttrust/tool_call/v1\n"
 
 CallId = Annotated[str, StringConstraints(min_length=1, max_length=256)]
 FinishReason = Literal["stop", "tool_calls", "length", "content_filter"]
@@ -115,3 +118,14 @@ def request_key(provider: str, model: str, request: ModelRequest) -> Sha256Diges
         "request": request.model_dump(mode="json", exclude_none=True),
     }
     return "sha256:" + hashlib.sha256(_KEY_PREFIX + rfc8785.dumps(payload)).hexdigest()
+
+
+def tool_key(name: str, args: Mapping[str, JsonValue]) -> Sha256Digest:
+    """Digest of a tool call: the tool name and its arguments.
+
+    Canonical JSON (RFC 8785), so the key does not depend on argument order. A change
+    in the name or any argument changes it. The prefix keeps it distinct from a model
+    request key.
+    """
+    payload: dict[str, Any] = {"args": dict(args), "tool": name}
+    return "sha256:" + hashlib.sha256(_TOOL_KEY_PREFIX + rfc8785.dumps(payload)).hexdigest()

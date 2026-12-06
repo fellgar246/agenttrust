@@ -79,6 +79,11 @@ class Run(ATModel):
     gate_versions: Mapping[str, Sha256Digest] = Field(default_factory=dict)
     sandbox_profile: SandboxProfile
     seed: int
+    cassettes_lock: Sha256Digest | None = None
+    """Digest of the cassette lock this run replayed from or recorded into.
+
+    ``None`` when the run neither replayed nor recorded.
+    """
     status: RunStatus
     trigger: RunTrigger
     baseline_of: RunId | None = None

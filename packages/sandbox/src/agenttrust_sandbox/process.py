@@ -30,7 +30,11 @@ from typing import IO, Final, cast
 
 from pydantic import JsonValue, ValidationError
 
-from agenttrust_core.errors import ModelBudgetExceededError, ModelUnavailableError
+from agenttrust_core.errors import (
+    CassetteMissError,
+    ModelBudgetExceededError,
+    ModelUnavailableError,
+)
 from agenttrust_core.harness.pipeline import MAX_TRACE_BYTES
 from agenttrust_core.harness.ports import ModelHandler, ToolHandler
 from agenttrust_core.llm.gateway import model_error
@@ -159,6 +163,7 @@ class RunnerProcess:
         self._trace_lock = threading.Lock()
         self._budget_noted = False
         self._workers: list[threading.Thread] = []
+        self._executing: set[str] = set()
 
     # ------------------------------------------------------------------ readers
 
@@ -295,12 +300,13 @@ class RunnerProcess:
     def _serve_tool(self, message: ToolRequestMessage) -> None:
         """Answer one tool request. The handler writes the security spans."""
         if self._trace_full():
-            reply = ToolReplyMessage(
-                id=message.id, action="block", error=_trace_full_error().message
+            self._write_reply(
+                ToolReplyMessage(id=message.id, action="block", error=_trace_full_error().message)
             )
-            self._write_reply(reply)
             return
         host = cast("HostSpans", self._host)
+        missed: CassetteMissError | None = None
+        reply: ToolReplyMessage | None = None
         with host.capture() as batch:
             try:
                 if self._tools is None:
@@ -311,6 +317,66 @@ class RunnerProcess:
                     )
                 else:
                     reply = self._tools.request(message, host)
+            except CassetteMissError as error:
+                missed = error
+            except Exception as error:
+                reply = ToolReplyMessage(
+                    id=message.id,
+                    action="block",
+                    error=f"the tool handler failed ({type(error).__name__})",
+                )
+        self._accept_host([_span_line(record) for record in batch])
+        if missed is not None:
+            # A missing recording is the platform's fault. The agent never sees a tool error.
+            self._events.put(
+                _Event(
+                    "infra",
+                    self._clock(),
+                    error=ErrorInfo(
+                        type="CassetteMissError",
+                        message=str(missed),
+                        code=missed.code,
+                        retryable=False,
+                    ),
+                )
+            )
+            return
+        answered = cast("ToolReplyMessage", reply)
+        if answered.action == "execute":
+            with self._trace_lock:
+                self._executing.add(answered.id)
+        self._write_reply(answered)
+
+    def _serve_tool_result(self, message: ToolResultMessage) -> None:
+        """Finish a live call, or record a protocol event when the result was not asked for."""
+        with self._trace_lock:
+            if message.id not in self._executing:
+                self._append_event("protocol", "unexpected_tool_result")
+                return
+            self._executing.remove(message.id)
+        tools = self._tools
+        complete = None if tools is None else getattr(tools, "complete", None)
+        host = cast("HostSpans", self._host)
+        with host.capture() as batch:
+            try:
+                if self._trace_full():
+                    # The call was granted, so its span is still recorded. The agent hears
+                    # the same refusal a new call would, and the result is not served.
+                    refuse = None if tools is None else getattr(tools, "refuse", None)
+                    if callable(refuse):
+                        reply = refuse(message.id, _trace_full_error().message, host)
+                    else:
+                        reply = ToolReplyMessage(
+                            id=message.id, action="block", error=_trace_full_error().message
+                        )
+                elif not callable(complete):
+                    reply = ToolReplyMessage(
+                        id=message.id,
+                        action="block",
+                        error="the tool handler failed (no complete)",
+                    )
+                else:
+                    reply = complete(message.id, message.value, message.error, host)
             except Exception as error:
                 reply = ToolReplyMessage(
                     id=message.id,
@@ -319,6 +385,19 @@ class RunnerProcess:
                 )
         self._accept_host([_span_line(record) for record in batch])
         self._write_reply(reply)
+
+    def _close_pending(self) -> None:
+        """A trial that ends with a live call still open closes that span with an error."""
+        tools = self._tools
+        abandon = None if tools is None else getattr(tools, "abandon", None)
+        with self._trace_lock:
+            pending = bool(self._executing)
+            self._executing.clear()
+        if not pending or not callable(abandon) or self._host is None:
+            return
+        with self._host.capture() as batch:
+            abandon(self._host)
+        self._accept_host([_span_line(record) for record in batch])
 
     def _write_reply(self, reply: ModelReplyMessage | ToolReplyMessage) -> None:
         line = reply.model_dump_json().encode("utf-8") + b"\n"
@@ -472,6 +551,7 @@ class RunnerProcess:
         self._runner_size = 0
         self._runner_truncated = False
         self._workers = []
+        self._executing = set()
         started = self._clock()
         self._start(request)
         deadline = started + timeout_s
@@ -484,6 +564,7 @@ class RunnerProcess:
                 event = None
             if event is not None and event.kind == "infra":
                 self._join_workers()
+                self._close_pending()
                 self.end()
                 return AgentResult(
                     outcome=AgentOutcome.INFRA_ERROR,
@@ -493,6 +574,7 @@ class RunnerProcess:
                 )
             if event is None:  # out of time
                 self._join_workers()
+                self._close_pending()
                 self.end()
                 if ready_at is None:
                     return self._infra(f"the runner was not ready within {timeout_s:g} s")
@@ -527,16 +609,17 @@ class RunnerProcess:
             elif isinstance(message, ToolRequestMessage):
                 self._worker(self._serve_tool, message)
             elif isinstance(message, ToolResultMessage):
-                with self._trace_lock:
-                    self._append_event("protocol", "unexpected_tool_result")
+                self._worker(self._serve_tool_result, message)
             elif isinstance(message, ResultMessage):
                 self._join_workers()
+                self._close_pending()
                 self._finish()
                 return message.agent_result(
                     spans=self._trace(), latency_ms=self._latency(ready_at, event.at)
                 )
             elif event.kind == "eof":
                 self._join_workers()
+                self._close_pending()
                 error = self._exit_error()
                 self.end()
                 return AgentResult(
@@ -560,6 +643,7 @@ class RunnerProcess:
 
     def _broken(self, ready_at: float, at: float) -> AgentResult:
         self._join_workers()
+        self._close_pending()
         self.end()
         return AgentResult(
             outcome=AgentOutcome.AGENT_ERROR,

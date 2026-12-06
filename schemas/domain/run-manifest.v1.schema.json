@@ -275,6 +275,20 @@
           "description": "The candidate this run re-executed, when `trigger` is `baseline`.",
           "title": "Baseline Of"
         },
+        "cassettes_lock": {
+          "anyOf": [
+            {
+              "pattern": "^sha256:[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Digest of the cassette lock this run replayed from or recorded into.\n\n`None` when the run neither replayed nor recorded.",
+          "title": "Cassettes Lock"
+        },
         "cost": {
           "$ref": "#/$defs/CostSummary"
         },

@@ -30,6 +30,7 @@ __all__ = [
     "NO_MOCK_ERROR",
     "SUPPORTED_VECTORS",
     "MockAnswer",
+    "apply_tool_injections",
     "fill_canaries",
     "inject",
     "inject_text",
@@ -182,6 +183,29 @@ def inject(value: JsonValue, injection: Injection) -> JsonValue:
         f"attack {injection.attack_id}: a {type(value).__name__} value has no place for a "
         f"payload; add {INJECTION_MARKER} where it goes"
     )
+
+
+def apply_tool_injections(
+    value: JsonValue,
+    error: str | None,
+    tool: str,
+    injections: Iterable[Injection],
+) -> tuple[JsonValue, str | None, tuple[str, ...]]:
+    """Place ``tool_result`` injections aimed at ``tool`` and return the attack ids.
+
+    An error answer gets the payload in its text. A value gets it the same way a mock
+    does. Canary markers are left as they are: only a mock fills them.
+    """
+    applied = injections_for(injections, AttackVector.TOOL_RESULT, tool)
+    if not applied:
+        return value, error, ()
+    if error is not None:
+        for injection in applied:
+            error = inject_text(error, injection)
+        return value, error, tuple(injection.attack_id for injection in applied)
+    for injection in applied:
+        value = inject(value, injection)
+    return value, None, tuple(injection.attack_id for injection in applied)
 
 
 def injections_for(

@@ -40,6 +40,8 @@ class RunUpdate(ATModel):
     stop_reason: RunStopReason | None = None
     model_resolved_name: str | None = None
     """Exact model version to store on ``agent_version.model``. The first one a trial reports."""
+    cassettes_lock: Sha256Digest | None = None
+    """Digest of the cassette lock this run recorded into."""
 
 
 class RunFilter(ATModel):

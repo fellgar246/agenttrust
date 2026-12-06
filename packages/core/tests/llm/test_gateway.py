@@ -217,3 +217,13 @@ def test_the_agent_is_told_what_went_wrong() -> None:
     other = model_error(ValueError("boom"))
     assert (other.type, other.code) == ("ModelGatewayError", "llm.gateway")
     assert other.message == "the model gateway failed: Value: boom"
+
+
+def test_redact_starts_a_redactor_and_then_adds(tmp_path: Path) -> None:
+    gateway = _gateway(tmp_path, "record")
+    gateway.redact("orders-live-token-value")
+    gateway.redact("another-live-token-value")
+    assert gateway._secrets is not None
+    text = gateway._secrets.redact("see orders-live-token-value and another-live-token-value")
+    assert "orders-live-token-value" not in text
+    assert "another-live-token-value" not in text

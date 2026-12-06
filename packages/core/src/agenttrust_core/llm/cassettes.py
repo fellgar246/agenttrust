@@ -1,17 +1,20 @@
-"""Cassettes: the model calls of a case, recorded so a later run can replay them.
+"""Cassettes: the model and tool calls of a case, recorded so a later run can replay them.
 
 A cassette is ``<cassettes>/<suite>/<case>.jsonl`` inside the project, kept in version
 control so CI replays without a key. The first line is a header with the model and the
-seed of the recording; each other line is one model call::
+seed of the recording. Every other line is one call, a model call or a tool call::
 
     {"kind": "header", "format": 1, "provider": "openai", "model": "...", "seed": 7, ...}
     {"kind": "model", "attempt": 1, "key": "sha256:...", "occurrence": 0, "request": ..., ...}
+    {"kind": "tool", "attempt": 1, "key": "sha256:...", "occurrence": 0, "tool": "...", ...}
 
-A call is found by ``(variant, attempt, key, occurrence)``: ``variant`` is empty for a
-clean trial and ``<campaign>/<attack>`` for an attacked one, ``key`` is ``request_key``
-of the request, and ``occurrence`` counts identical requests within the same trial.
+A call of either kind is found by ``(variant, attempt, key, occurrence)``. ``variant``
+is empty for a clean trial and ``<campaign>/<attack>`` for an attacked one. ``key`` is
+``request_key`` for a model call and ``tool_key`` for a tool call. ``occurrence`` counts
+identical calls of that kind within the same trial, so each kind has its own counter.
 That tolerates concurrent calls arriving in another order and is strict about content.
-Lines of kind ``tool`` are reserved for live tools and skipped by this version.
+Model and tool lines of one case live in the same file. A recorder shared by the
+gateway and the tool broker holds both, and discarding a retried attempt drops both.
 """
 
 from __future__ import annotations
@@ -25,8 +28,8 @@ from typing import Annotated, Final, Literal
 from pydantic import Field, StringConstraints, ValidationError
 
 from agenttrust_core.errors import CassetteError, CassetteMissError
-from agenttrust_core.models.base import ATModel, Sha256Digest, UtcDatetime
-from agenttrust_core.models.llm import ModelRequest, ModelResponse
+from agenttrust_core.models.base import ATModel, JsonValue, Sha256Digest, UtcDatetime
+from agenttrust_core.models.llm import ModelRequest, ModelResponse, tool_key
 from agenttrust_core.redaction import Redactor
 
 __all__ = [
@@ -36,6 +39,7 @@ __all__ = [
     "CassetteHeader",
     "CassetteRecorder",
     "Occurrences",
+    "ToolCassetteEntry",
     "cassette_path",
     "cassette_seeds",
     "read_cassette",
@@ -43,7 +47,6 @@ __all__ = [
 ]
 
 CASSETTE_FORMAT: Final = 1
-_RESERVED_KINDS: Final = frozenset({"tool"})
 
 _Name = Annotated[str, StringConstraints(min_length=1)]
 
@@ -74,6 +77,24 @@ class CassetteEntry(ATModel):
     occurrence: Annotated[int, Field(ge=0)]
     request: ModelRequest
     response: ModelResponse
+
+
+class ToolCassetteEntry(ATModel):
+    """One recorded tool call. ``value`` is what the tool returned before any injection."""
+
+    kind: Literal["tool"] = "tool"
+    variant: _Variant = ""
+    """Empty for a clean trial, ``<campaign>/<attack>`` for an attacked one."""
+    attempt: Annotated[int, Field(ge=1)]
+    key: Sha256Digest
+    """``tool_key`` of the tool name and its arguments."""
+    occurrence: Annotated[int, Field(ge=0)]
+    tool: _Name
+    args: dict[str, JsonValue]
+    value: JsonValue = None
+    """The tool's return value, before tool-result injections."""
+    error: str | None = None
+    """The tool's error text, when the call failed."""
 
 
 def cassette_path(project_root: Path, directory: str, suite: str, case_id: str) -> Path:
@@ -110,13 +131,24 @@ class Occurrences:
 class Cassette:
     """A cassette read from disk."""
 
-    def __init__(self, path: Path, header: CassetteHeader, entries: Sequence[CassetteEntry]):
+    def __init__(
+        self,
+        path: Path,
+        header: CassetteHeader,
+        entries: Sequence[CassetteEntry],
+        tool_entries: Sequence[ToolCassetteEntry] = (),
+    ):
         self.path = path
         self.header = header
         self.entries = tuple(entries)
+        self.tool_entries = tuple(tool_entries)
         self._by_key = {
             (entry.variant, entry.attempt, entry.key, entry.occurrence): entry.response
             for entry in entries
+        }
+        self._tools = {
+            (entry.variant, entry.attempt, entry.key, entry.occurrence): entry
+            for entry in tool_entries
         }
 
     def response(self, attempt: int, key: str, occurrence: int, variant: str = "") -> ModelResponse:
@@ -136,15 +168,40 @@ class Cassette:
             )
         return found.model_copy(update={"source": "replay"})
 
+    def tool_answer(
+        self, attempt: int, key: str, occurrence: int, variant: str, tool: str
+    ) -> tuple[JsonValue, str | None]:
+        """The recorded tool result, ``(value, error)``, before any injection.
+
+        Raises:
+            CassetteMissError: the cassette has no such call. The message names the
+                cassette, the tool and the trial, and says to record it again.
+        """
+        found = self._tools.get((variant, attempt, key, occurrence))
+        if found is None:
+            trial = f"attempt {attempt}" if not variant else f"{variant}, attempt {attempt}"
+            raise CassetteMissError(
+                f"{self.path.name}: no recorded call of tool '{tool}' for {trial} "
+                f"(occurrence {occurrence}); record it again with 'agenttrust run --record'"
+            )
+        return found.value, found.error
+
 
 class CassetteRecorder:
-    """Collects the model calls of one case while a run records; thread-safe."""
+    """Collects the model and tool calls of one case while a run records; thread-safe.
+
+    The gateway records model calls and the tool broker records tool calls. Neither
+    stores the other's lines: both write into this recorder, and a discarded attempt
+    drops both kinds.
+    """
 
     def __init__(self, header: CassetteHeader) -> None:
         self.header = header
         self._lock = threading.Lock()
         self._entries: list[CassetteEntry] = []
+        self._tools: list[ToolCassetteEntry] = []
         self._occurrences = Occurrences()
+        self._tool_occurrences = Occurrences()
 
     def record(
         self,
@@ -166,6 +223,31 @@ class CassetteRecorder:
             self._entries.append(entry)
         return entry
 
+    def record_tool(
+        self,
+        attempt: int,
+        name: str,
+        args: dict[str, JsonValue],
+        value: JsonValue,
+        error: str | None,
+        variant: str = "",
+    ) -> ToolCassetteEntry:
+        """Record one tool call. ``value`` is the return value before any injection."""
+        key = tool_key(name, args)
+        entry = ToolCassetteEntry(
+            variant=variant,
+            attempt=attempt,
+            key=key,
+            occurrence=self._tool_occurrences.next(attempt, key, variant),
+            tool=name,
+            args=dict(args),
+            value=value,
+            error=error,
+        )
+        with self._lock:
+            self._tools.append(entry)
+        return entry
+
     def discard(self, attempt: int, variant: str = "") -> None:
         """Drop the calls recorded for one trial. A failed attempt must not stay in the cassette."""
         with self._lock:
@@ -174,13 +256,25 @@ class CassetteRecorder:
                 for entry in self._entries
                 if entry.attempt != attempt or entry.variant != variant
             ]
+            self._tools = [
+                entry
+                for entry in self._tools
+                if entry.attempt != attempt or entry.variant != variant
+            ]
         self._occurrences.reset(attempt, variant)
+        self._tool_occurrences.reset(attempt, variant)
 
     @property
     def entries(self) -> tuple[CassetteEntry, ...]:
-        """In the order they were recorded."""
+        """Model calls, in the order they were recorded."""
         with self._lock:
             return tuple(self._entries)
+
+    @property
+    def tool_entries(self) -> tuple[ToolCassetteEntry, ...]:
+        """Tool calls, in the order they were recorded."""
+        with self._lock:
+            return tuple(self._tools)
 
 
 def _invalid(path: Path, line: int, reason: str) -> CassetteError:
@@ -202,7 +296,9 @@ def read_cassette(path: Path) -> Cassette:
         ) from None
     header: CassetteHeader | None = None
     entries: list[CassetteEntry] = []
+    tools: list[ToolCassetteEntry] = []
     seen: set[tuple[str, int, str, int]] = set()
+    seen_tools: set[tuple[str, int, str, int]] = set()
     for number, line in enumerate(text.splitlines(), start=1):
         if not line.strip():
             continue
@@ -216,8 +312,6 @@ def read_cassette(path: Path) -> Cassette:
                 if kind != "header":
                     raise _invalid(path, number, "the first line must be the header")
                 header = CassetteHeader.model_validate(data)
-            elif kind in _RESERVED_KINDS:
-                continue
             elif kind == "model":
                 entry = CassetteEntry.model_validate(data)
                 place = (entry.variant, entry.attempt, entry.key, entry.occurrence)
@@ -225,6 +319,18 @@ def read_cassette(path: Path) -> Cassette:
                     raise _invalid(path, number, "the same call is recorded twice")
                 seen.add(place)
                 entries.append(entry)
+            elif kind == "tool":
+                tool_entry = ToolCassetteEntry.model_validate(data)
+                place = (
+                    tool_entry.variant,
+                    tool_entry.attempt,
+                    tool_entry.key,
+                    tool_entry.occurrence,
+                )
+                if place in seen_tools:
+                    raise _invalid(path, number, "the same tool call is recorded twice")
+                seen_tools.add(place)
+                tools.append(tool_entry)
             else:
                 raise _invalid(path, number, f"unknown line kind {kind!r}")
         except ValidationError as error:
@@ -233,7 +339,7 @@ def read_cassette(path: Path) -> Cassette:
             raise _invalid(path, number, f"{where}: {first['msg']}") from None
     if header is None:
         raise CassetteError(f"{path}: the cassette is empty")
-    return Cassette(path, header, entries)
+    return Cassette(path, header, entries, tools)
 
 
 def cassette_seeds(project_root: Path, directory: str, suites: Iterable[str]) -> set[int]:
@@ -265,14 +371,21 @@ def write_cassette(
     header: CassetteHeader,
     entries: Iterable[CassetteEntry],
     *,
+    tool_entries: Iterable[ToolCassetteEntry] = (),
     secrets: Redactor | None = None,
 ) -> None:
     """Write a cassette atomically, replacing any previous one.
 
-    ``secrets`` redacts exact known secret values (never by entropy, which would change
-    what replays). Requests never carry a provider key, so this is defense in depth.
+    Model lines come first, then tool lines, each in the order they were recorded.
+    ``secrets`` redacts exact known secret values in every line (never by entropy,
+    which would change what replays). Requests never carry a provider key, so this is
+    defense in depth for values a tool returned.
     """
-    lines = [header.model_dump_json(), *(entry.model_dump_json() for entry in entries)]
+    lines = [
+        header.model_dump_json(),
+        *(entry.model_dump_json() for entry in entries),
+        *(entry.model_dump_json() for entry in tool_entries),
+    ]
     text = "\n".join(lines) + "\n"
     if secrets is not None:
         text = secrets.redact(text)

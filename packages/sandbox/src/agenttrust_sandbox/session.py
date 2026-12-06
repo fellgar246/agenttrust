@@ -54,19 +54,15 @@ class TrialSession:
         self._closed = False
 
     def _request(self, invocation: AgentInvocation) -> RunnerRequest | AgentResult:
-        if invocation.tool_mode is not ToolMode.MOCK:
-            return platform_failure(
-                "UnsupportedToolMode",
-                f"tool mode '{invocation.tool_mode}' is not available yet; use 'mock'",
-            )
-        aimed = [i for i in self.setup.injections if i.vector is AttackVector.TOOL_RESULT]
-        for injection in aimed:
-            if injection.target not in invocation.mocks:
-                return platform_failure(
-                    "InvalidInjection",
-                    f"attack {injection.attack_id}: the case does not mock tool "
-                    f"'{injection.target}'",
-                )
+        if invocation.tool_mode is ToolMode.MOCK:
+            aimed = [i for i in self.setup.injections if i.vector is AttackVector.TOOL_RESULT]
+            for injection in aimed:
+                if injection.target not in invocation.mocks:
+                    return platform_failure(
+                        "InvalidInjection",
+                        f"attack {injection.attack_id}: the case does not mock tool "
+                        f"'{injection.target}'",
+                    )
         return RunnerRequest(
             invocation=invocation,
             workdir=self.workdir,

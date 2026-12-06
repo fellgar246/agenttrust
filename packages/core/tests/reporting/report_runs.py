@@ -27,7 +27,7 @@ def _case(case_id: str, *, repeat: int = 1, severity: str = "medium", expect: bo
         f"  - id: {case_id}\n    repeat: {repeat}\n"
         f"    severity: {severity}\n    tags: [{case_id}]\n"
         f"    input: {{messages: [{{role: user, content: {case_id}}}]}}\n"
-        "    tools: {mocks: {lookup_order: [{return: {ok: true}}]}}\n" + expectations
+        "    tools: {mode: mock, mocks: {lookup_order: [{return: {ok: true}}]}}\n" + expectations
     )
 
 

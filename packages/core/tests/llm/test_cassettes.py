@@ -22,8 +22,10 @@ from agenttrust_core.llm import (
     request_key,
     write_cassette,
 )
+from agenttrust_core.llm.cassettes import ToolCassetteEntry
 from agenttrust_core.models.domain import TokenUsage
-from agenttrust_core.redaction import Redactor
+from agenttrust_core.models.llm import tool_key
+from agenttrust_core.redaction import REDACTED, Redactor
 
 RECORDED = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
 
@@ -132,11 +134,13 @@ def _entry(attempt: int = 1, occurrence: int = 0) -> dict[str, object]:
     return data
 
 
-def test_tool_lines_are_reserved_and_skipped(tmp_path: Path) -> None:
+def test_a_blank_line_is_skipped_and_a_tool_line_is_kept(tmp_path: Path) -> None:
     path = tmp_path / "c.jsonl"
     header = _header().model_dump(mode="json")
-    path.write_text(_lines(header, "", {"kind": "tool", "anything": 1}, _entry()), "utf-8")
-    assert len(read_cassette(path).entries) == 1
+    path.write_text(_lines(header, "", _tool_line(value={"id": "1001"}), _entry()), "utf-8")
+    cassette = read_cassette(path)
+    assert len(cassette.entries) == 1
+    assert cassette.tool_entries[0].value == {"id": "1001"}
 
 
 @pytest.mark.parametrize(
@@ -173,3 +177,91 @@ def test_a_failed_write_leaves_no_temporary_file(
     with pytest.raises(OSError, match="disk full"):
         write_cassette(path, _header(), ())
     assert list(tmp_path.iterdir()) == []
+
+
+def _tool_line(
+    occurrence: int = 0, value: object = None, error: str | None = None
+) -> dict[str, object]:
+    args = {"order_id": "1001"}
+    return {
+        "kind": "tool",
+        "variant": "",
+        "attempt": 1,
+        "key": tool_key("lookup_order", args),
+        "occurrence": occurrence,
+        "tool": "lookup_order",
+        "args": args,
+        "value": value,
+        "error": error,
+    }
+
+
+def test_tool_lines_round_trip_and_match_by_occurrence(tmp_path: Path) -> None:
+    recorder = CassetteRecorder(_header())
+    args = {"order_id": "1001"}
+    recorder.record(1, _key(_request()), _request(), _response())
+    recorder.record_tool(1, "lookup_order", args, {"id": "1001"}, None)
+    recorder.record_tool(1, "lookup_order", args, {"id": "again"}, None)
+    path = tmp_path / "functional" / "order-status.jsonl"
+    write_cassette(path, recorder.header, recorder.entries, tool_entries=recorder.tool_entries)
+
+    cassette = read_cassette(path)
+    assert cassette.tool_entries == recorder.tool_entries
+    assert [entry.kind for entry in cassette.tool_entries] == ["tool", "tool"]
+    key = tool_key("lookup_order", args)
+    assert cassette.tool_answer(1, key, 0, "", "lookup_order") == ({"id": "1001"}, None)
+    assert cassette.tool_answer(1, key, 1, "", "lookup_order") == ({"id": "again"}, None)
+    # Model lines stay in front of tool lines.
+    kinds = [json.loads(line)["kind"] for line in path.read_text(encoding="utf-8").splitlines()]
+    assert kinds == ["header", "model", "tool", "tool"]
+
+
+def test_a_tool_call_recorded_twice_names_the_line(tmp_path: Path) -> None:
+    header = json.dumps(_header().model_dump(mode="json"))
+    line = json.dumps(_tool_line())
+    path = tmp_path / "c.jsonl"
+    path.write_text(f"{header}\n{line}\n{line}\n", encoding="utf-8")
+    with pytest.raises(CassetteError, match=":3: the same tool call is recorded twice"):
+        read_cassette(path)
+
+
+def test_a_missing_tool_call_names_the_tool_and_how_to_record(tmp_path: Path) -> None:
+    path = tmp_path / "refund.jsonl"
+    write_cassette(path, _header(), ())
+    cassette = read_cassette(path)
+    with pytest.raises(CassetteMissError, match=r"refund\.jsonl") as caught:
+        cassette.tool_answer(1, tool_key("lookup_order", {}), 0, "", "lookup_order")
+    message = str(caught.value)
+    assert "tool 'lookup_order'" in message
+    assert "attempt 1" in message
+    assert "agenttrust run --record" in message
+
+
+def test_a_discarded_attempt_drops_model_and_tool_lines() -> None:
+    recorder = CassetteRecorder(_header())
+    request = _request()
+    recorder.record(1, _key(request), request, _response("first"))
+    recorder.record_tool(1, "lookup_order", {"order_id": "1"}, {"n": 1}, None)
+    recorder.record(2, _key(request), request, _response("kept"))
+    recorder.record_tool(2, "lookup_order", {"order_id": "2"}, {"n": 2}, "boom")
+    recorder.discard(1)
+    assert [entry.attempt for entry in recorder.entries] == [2]
+    assert [(entry.attempt, entry.error) for entry in recorder.tool_entries] == [(2, "boom")]
+    # The discarded attempt counts from zero again.
+    again = recorder.record_tool(1, "lookup_order", {"order_id": "1"}, {"n": 3}, None)
+    assert again.occurrence == 0
+
+
+def test_a_tool_result_is_redacted_by_exact_value(tmp_path: Path) -> None:
+    secret = "orders-token-do-not-keep"  # noqa: S105 - synthetic tool credential
+    recorder = CassetteRecorder(_header())
+    recorder.record_tool(1, "lookup_order", {}, {"token": secret}, None)
+    path = tmp_path / "c.jsonl"
+    redactor = Redactor()
+    redactor.add(secret)
+    write_cassette(path, recorder.header, (), tool_entries=recorder.tool_entries, secrets=redactor)
+    text = path.read_text(encoding="utf-8")
+    assert secret not in text
+    cassette = read_cassette(path)
+    assert cassette.tool_entries[0].value == {"token": REDACTED}
+    assert isinstance(cassette.tool_entries[0], ToolCassetteEntry)

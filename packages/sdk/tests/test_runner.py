@@ -315,7 +315,6 @@ def test_bad_requests(data: bytes, message: str) -> None:
     ("changes", "message"),
     [
         ({"agent": {"adapter": "crewai"}}, "agent adapter 'crewai' is not available"),
-        ({"tool_mode": "replay"}, "tool mode 'replay' is not available yet"),
     ],
 )
 def test_requests_the_runner_cannot_serve(changes: dict[str, Any], message: str) -> None:
@@ -323,9 +322,9 @@ def test_requests_the_runner_cannot_serve(changes: dict[str, Any], message: str)
         prepare_trial(tool_request(**changes), ProtocolWriter(io.BytesIO()))
 
 
-def test_a_hosted_trial_refuses_a_tool_mode_that_is_not_mock() -> None:
-    with pytest.raises(RequestError, match="tool mode 'replay' is not available yet"):
-        prepare_trial(tool_request(tool_mode="replay"), ProtocolWriter(io.BytesIO()), io.BytesIO())
+def test_a_hosted_trial_accepts_replay_and_live() -> None:
+    for mode in ("replay", "live"):
+        prepare_trial(tool_request(tool_mode=mode), ProtocolWriter(io.BytesIO()), io.BytesIO())
 
 
 def test_a_protocol_violation_without_a_tracer_is_an_agent_error(
@@ -479,6 +478,15 @@ def test_open_protocol_moves_the_agent_output_to_standard_error(
     monkeypatch.setattr(runner.os, "fdopen", lambda fd, mode: calls.append(("fdopen", (fd, mode))))
     runner.open_protocol()
     assert calls == [("dup", (1,)), ("dup2", (2, 1)), ("fdopen", (9, "wb"))]
+
+
+def test_an_unsupported_tool_mode_is_a_request_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("agenttrust.tools.SUPPORTED_MODES", frozenset())
+    request = tool_request()
+    with pytest.raises(RequestError, match="is not supported"):
+        prepare_trial(request, ProtocolWriter(io.BytesIO()))
+    with pytest.raises(RequestError, match="is not supported"):
+        prepare_trial(request, ProtocolWriter(io.BytesIO()), io.BytesIO())
 
 
 def test_module_entry_point(monkeypatch: pytest.MonkeyPatch) -> None:
