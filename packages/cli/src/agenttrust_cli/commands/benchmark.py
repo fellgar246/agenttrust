@@ -24,6 +24,7 @@ from rich.text import Text
 
 import agenttrust_core
 from agenttrust_adversarial import AttackHook, plan_with_campaigns
+from agenttrust_adversarial.library import builtin_attacks
 from agenttrust_cli.commands.run import (
     RUN_LOG,
     RunLog,
@@ -277,7 +278,10 @@ def _load_agent(bench: _Bench, zoo_agent: ZooAgent) -> LoadedProject:
         ZOO_AGENT_NAME_VARIABLE: zoo_agent.name,
     }
     try:
-        result = load_project(bench.root, LoadOptions(resolve=bench.mode, environ=environ))
+        result = load_project(
+            bench.root,
+            LoadOptions(resolve=bench.mode, environ=environ, builtin_attacks=builtin_attacks()),
+        )
     except OSError as error:
         path = error.filename or bench.root
         raise fail(

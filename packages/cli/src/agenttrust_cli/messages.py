@@ -440,7 +440,17 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "run.summary.utility_delta": "utility delta: {value} points ({low}..{high})",
         "run.summary.warning": "warning: {message}",
         # attack
-        "attack.help": "Run attack campaigns against the agent.",
+        "attack.help": "Run attack campaigns and browse the attack library.",
+        "attack.list.help": (
+            "List attacks, one per row, sorted by id: id, source (project or library), "
+            "category, technique, vector and severity. Prints no payload. Works without "
+            "a store. Outside a project it lists the built-in library only."
+        ),
+        "attack.list.format": "text (a table) or json (the same fields, no payload).",
+        "attack.show.help": "Print one attack file exactly as written, payload included.",
+        "attack.show.id": "Attack id to print.",
+        "attack.show.unknown": "unknown attack '{attack_id}'",
+        "attack.show.unknown.hint": "  hint: did you mean '{suggestion}'?",
         "attack.run.help": (
             "Run one campaign without the clean trials of the suites. "
             "Exit codes match 'agenttrust run'."

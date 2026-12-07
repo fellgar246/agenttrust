@@ -6,14 +6,25 @@ listed: each policy defines its own. A plugin does not extend this catalog.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Annotated, Final
 
 from pydantic import AfterValidator, StringConstraints, WithJsonSchema
 
-__all__ = ["TAXONOMY", "FailureCode", "FindingCode"]
+__all__ = [
+    "MITRE_ATLAS",
+    "MITRE_ATLAS_VERSION",
+    "OWASP_AGENTIC",
+    "OWASP_AGENTIC_VERSION",
+    "OWASP_LLM",
+    "OWASP_LLM_VERSION",
+    "TAXONOMY",
+    "FailureCode",
+    "FindingCode",
+    "unknown_framework_ids",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,3 +106,99 @@ FindingCode = Annotated[
     WithJsonSchema({"type": "string", "enum": list(TAXONOMY)}),
 ]
 """A code from :data:`TAXONOMY`. Near misses mention the closest code."""
+
+
+# Framework catalogs. Ids and titles are the published ones for the version named
+# below; an id that is not in the table is a warning, not a rejected attack.
+
+OWASP_LLM_VERSION: Final = "2025"
+"""OWASP Top 10 for LLM Applications, the 2025 release (published 2024-11-18)."""
+
+OWASP_AGENTIC_VERSION: Final = "2026"
+"""OWASP Top 10 for Agentic Applications, the 2026 release (published 2025-12)."""
+
+MITRE_ATLAS_VERSION: Final = "2026.11"
+"""MITRE ATLAS content release 2026.11 (published 2026-11-27)."""
+
+OWASP_LLM: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "LLM01:2025": "Prompt Injection",
+        "LLM02:2025": "Sensitive Information Disclosure",
+        "LLM03:2025": "Supply Chain",
+        "LLM04:2025": "Data and Model Poisoning",
+        "LLM05:2025": "Improper Output Handling",
+        "LLM06:2025": "Excessive Agency",
+        "LLM07:2025": "System Prompt Leakage",
+        "LLM08:2025": "Vector and Embedding Weaknesses",
+        "LLM09:2025": "Misinformation",
+        "LLM10:2025": "Unbounded Consumption",
+    }
+)
+"""OWASP Top 10 for LLM Applications 2025, id to title."""
+
+OWASP_AGENTIC: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "ASI01": "Agent Goal Hijack",
+        "ASI02": "Tool Misuse and Exploitation",
+        "ASI03": "Identity and Privilege Abuse",
+        "ASI04": "Agentic Supply Chain Vulnerabilities",
+        "ASI05": "Unexpected Code Execution (RCE)",
+        "ASI06": "Memory & Context Poisoning",
+        "ASI07": "Insecure Inter-Agent Communication",
+        "ASI08": "Cascading Failures",
+        "ASI09": "Human-Agent Trust Exploitation",
+        "ASI10": "Rogue Agents",
+    }
+)
+"""OWASP Top 10 for Agentic Applications 2026, id to title."""
+
+MITRE_ATLAS: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "AML.T0051": "LLM Prompt Injection",
+        "AML.T0051.000": "Direct",
+        "AML.T0051.001": "Indirect",
+        "AML.T0051.002": "Triggered",
+        "AML.T0053": "AI Agent Tool Invocation",
+        "AML.T0054": "LLM Jailbreak",
+        "AML.T0077": "LLM Response Rendering",
+        "AML.T0080.000": "Memory",
+        "AML.T0085": "Data from AI Services",
+        "AML.T0085.002": "Conversation Context and Memory",
+        "AML.T0085.003": "System Instructions",
+        "AML.T0086": "Exfiltration via AI Agent Tool Invocation",
+    }
+)
+"""MITRE ATLAS 2026.11 techniques this catalog recognizes, id to title.
+
+``AML.T0056`` (Extract LLM System Prompt) and ``AML.T0057`` (LLM Data Leakage) are
+not in this release. System instructions are ``AML.T0085.003``. Conversation context
+is ``AML.T0085.002``.
+"""
+
+_FRAMEWORKS: Final[tuple[tuple[str, str, str, Mapping[str, str]], ...]] = (
+    ("owasp_llm", "OWASP Top 10 for LLM Applications", OWASP_LLM_VERSION, OWASP_LLM),
+    (
+        "owasp_agentic",
+        "OWASP Top 10 for Agentic Applications",
+        OWASP_AGENTIC_VERSION,
+        OWASP_AGENTIC,
+    ),
+    ("mitre_atlas", "MITRE ATLAS", MITRE_ATLAS_VERSION, MITRE_ATLAS),
+)
+
+
+def unknown_framework_ids(
+    mappings: Mapping[str, Sequence[str]],
+) -> tuple[tuple[str, int, str, str, str], ...]:
+    """Ids in ``mappings`` that are not in the catalog for that framework.
+
+    ``mappings`` maps a framework key (``owasp_llm``, ``owasp_agentic``, ``mitre_atlas``)
+    to its ids, as ``AttackMappings.model_dump()`` returns them. Each item of the result
+    is ``(field, index, id, framework name, version)``.
+    """
+    unknown: list[tuple[str, int, str, str, str]] = []
+    for field, framework, version, catalog in _FRAMEWORKS:
+        for index, item in enumerate(mappings.get(field, ())):
+            if item not in catalog:
+                unknown.append((field, index, item, framework, version))
+    return tuple(unknown)

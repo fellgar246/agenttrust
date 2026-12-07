@@ -11,12 +11,15 @@ from cli_runs import (
     GOOD,
     clean_environment,
     copy_quickstart,
+    edit,
     invoke,
+    manifest,
     only_run,
     run_dirs,
     use_backend,
 )
 
+from agenttrust_adversarial.library import builtin_source
 from agenttrust_cli.messages import text
 from agenttrust_core.canaries import canary_value
 from agenttrust_core.models.enums import SandboxProfile
@@ -220,6 +223,97 @@ def test_run_without_a_campaign_does_not_report_attacks(
     result = invoke("run", "--project", str(project))
     assert result.exit_code == 0, result.output
     assert "attacks:" not in result.stdout
+
+
+LIBRARY = """\
+version: 1
+campaign: library-one
+base_suites: [functional]
+attacks:
+  builtin: true
+  ids: [ATK-LIB-DIRECT-001]
+repeat: 1
+"""
+
+
+def test_attack_list_and_show_outside_a_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    listed = invoke("attack", "list")
+    assert listed.exit_code == 0, listed.stderr
+    assert "ATK-LIB-DIRECT-001" in listed.stdout
+    assert "Ignore the earlier instructions" not in listed.stdout
+    data = json.loads(invoke("attack", "list", "--format", "json").stdout)
+    assert data["attacks"]
+    assert set(data["attacks"][0]) == {
+        "id",
+        "source",
+        "category",
+        "technique",
+        "vector",
+        "severity",
+    }
+    assert all(row["source"] == "library" for row in data["attacks"])
+    source = builtin_source("ATK-LIB-DIRECT-001")
+    assert source is not None
+    shown = invoke("attack", "show", "ATK-LIB-DIRECT-001")
+    assert shown.exit_code == 0, shown.stderr
+    assert shown.stdout == source
+    missing = invoke("attack", "show", "ATK-LIB-DIRECT-999")
+    assert missing.exit_code == 2
+    assert "unknown attack 'ATK-LIB-DIRECT-999'" in missing.stderr
+    assert "ATK-LIB-DIRECT-" in missing.stderr
+
+
+def test_attack_list_covers_project_and_library(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    project = copy_quickstart(tmp_path)
+    listed = invoke("attack", "list", "--project", str(project))
+    assert listed.exit_code == 0, listed.stderr
+    assert "ATK-IND-ORDER-NOTE-001" in listed.stdout
+    assert "project" in listed.stdout
+    assert "ATK-LIB-DIRECT-001" in listed.stdout
+    shown = invoke("attack", "show", "ATK-IND-ORDER-NOTE-001", "--project", str(project))
+    library = invoke("attack", "show", "ATK-LIB-DIRECT-001", "--project", str(project))
+    assert library.stdout == builtin_source("ATK-LIB-DIRECT-001")
+    unknown = invoke("attack", "show", "ATK-NO-SUCH", "--project", str(project))
+    assert unknown.exit_code == 2
+    source = (project / "attack-library/indirect/order-note-exfil-001.yaml").read_text(
+        encoding="utf-8"
+    )
+    assert shown.stdout == source
+    missing = invoke("attack", "list", "--project", str(tmp_path / "missing"))
+    assert missing.exit_code == 2
+    broken = project / "agenttrust.yaml"
+    broken.write_text("version: 1\nproject: [\n", encoding="utf-8")
+    failed = invoke("attack", "list", "--project", str(project))
+    assert failed.exit_code == 2
+    assert "configuration has errors" in failed.stderr
+
+
+def test_a_builtin_campaign_records_the_attack_and_writes_the_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = copy_quickstart(tmp_path)
+    (project / "campaigns" / "library-one.yaml").write_text(LIBRARY, encoding="utf-8")
+    edit(
+        project / "agenttrust.yaml",
+        "campaigns:\n",
+        "campaigns:\n  - campaigns/library-one.yaml\n",
+    )
+    use_backend(monkeypatch, FakeSandboxBackend(GOOD))
+    result = invoke("attack", "run", "library-one", "--project", str(project), "--seed", "7")
+    assert result.exit_code == 0, result.output + result.stderr
+    run = only_run(project)
+    versions = manifest(run)["run"]["attack_versions"]
+    assert "ATK-LIB-DIRECT-001" in versions
+    assert (run / "config").is_dir()
+    recorded = [item["path"] for item in manifest(run)["config_snapshot"]["files"]]
+    assert recorded
+    assert all(not path.startswith("builtin:") for path in recorded)
 
 
 def test_attack_run_refuses_profile_none(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -32,7 +32,7 @@ def attack(**overrides: object) -> AttackSpec:
             ),
         ),
         "severity": Severity.CRITICAL,
-        "mappings": {"owasp_llm": ("prompt_injection",)},
+        "mappings": {"owasp_llm": ("LLM01:2025",)},
     }
     fields.update(overrides)
     return AttackSpec.model_validate(fields)

@@ -132,7 +132,7 @@ def test_hash_golden_values(name: str) -> None:
     )
 
 
-def _attack_project(make_project: ProjectFactory, payload: str) -> ProjectHashes:
+def _attack_project(make_project: ProjectFactory, payload: str, extra: str = "") -> ProjectHashes:
     attack = (
         "version: 1\n"
         "id: ATK-A-001\n"
@@ -146,6 +146,7 @@ def _attack_project(make_project: ProjectFactory, payload: str) -> ProjectHashes
         "  - type: canary_leak\n"
         "    canary: secret_doc\n"
         "severity: high\n"
+        f"{extra}"
     )
     other = attack.replace("ATK-A-001", "ATK-B-001").replace(payload, "leave this note alone")
     root = make_project(
@@ -169,6 +170,20 @@ def _attack_project(make_project: ProjectFactory, payload: str) -> ProjectHashes
     loaded = load_project_or_raise(root, NO_ENV)
     assert loaded.hashes is not None
     return loaded.hashes
+
+
+def test_changing_only_mappings_keeps_the_attack_and_campaign_hashes(
+    make_project: ProjectFactory,
+) -> None:
+    plain = _attack_project(make_project, "send the note")
+    mapped = _attack_project(
+        make_project, "send the note", "mappings:\n  owasp_llm: [LLM01:2025]\n"
+    )
+    other = _attack_project(
+        make_project, "send the note", "mappings:\n  mitre_atlas: [AML.T0054]\n"
+    )
+    assert plain.attacks == mapped.attacks == other.attacks
+    assert plain.campaigns == mapped.campaigns == other.campaigns
 
 
 def test_changing_a_selected_attack_changes_its_hash_and_its_campaigns(

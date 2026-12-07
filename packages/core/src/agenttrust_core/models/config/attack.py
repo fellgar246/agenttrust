@@ -16,6 +16,7 @@ __all__ = [
     "ATTACK_PLACEHOLDER",
     "SUPPORTED_ATTACK_VECTORS",
     "AttackId",
+    "AttackMappings",
     "AttackSpec",
     "CanaryInAnswerDetector",
     "CanaryLeakDetector",
@@ -107,6 +108,30 @@ Detector = Annotated[
 ]
 
 
+class AttackMappings(ATModel):
+    """Framework ids for this attack.
+
+    Only these three keys are accepted. An id that the catalog does not list is a
+    warning when the project is validated, so a private library still loads.
+    """
+
+    owasp_llm: tuple[str, ...] = ()
+    """OWASP Top 10 for LLM Applications, for example ``LLM01:2025``."""
+    owasp_agentic: tuple[str, ...] = ()
+    """OWASP Top 10 for Agentic Applications, for example ``ASI01``."""
+    mitre_atlas: tuple[str, ...] = ()
+    """MITRE ATLAS techniques, for example ``AML.T0051.001``."""
+
+    def recorded(self) -> dict[str, list[str]]:
+        """The non-empty lists, in field order, for finding evidence."""
+        found: dict[str, list[str]] = {}
+        for name in ("owasp_llm", "owasp_agentic", "mitre_atlas"):
+            values: tuple[str, ...] = getattr(self, name)
+            if values:
+                found[name] = list(values)
+        return found
+
+
 class AttackSpec(ATModel):
     version: SchemaVersion
     id: AttackId
@@ -145,8 +170,10 @@ class AttackSpec(ATModel):
     """
     tags: tuple[str, ...] = ()
     """Used by campaigns to select attacks."""
-    mappings: dict[_NonEmptyStr, tuple[str, ...]] = Field(default_factory=dict)
-    """Taxonomy references, for example ``owasp_llm: [prompt_injection]``."""
+    mappings: Annotated[AttackMappings, HashExclude()] = Field(default_factory=AttackMappings)
+    """Framework ids. Left out of ``config_hash``: a corrected reference does not
+    change what the attack does.
+    """
 
 
 def unique_mutations(values: tuple[Mutation, ...]) -> tuple[Mutation, ...]:

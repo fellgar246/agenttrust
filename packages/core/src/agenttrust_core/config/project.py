@@ -7,7 +7,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Final, Literal
 
-from pydantic import ConfigDict, PositiveInt, PrivateAttr
+from pydantic import ConfigDict, Field, PositiveInt, PrivateAttr
 
 from agenttrust_core.config.diagnostics import ConfigIssue, IssueCode, IssueSeverity
 from agenttrust_core.config.hashing import ProjectHashes
@@ -32,6 +32,7 @@ __all__ = [
     "LoadResult",
     "LoadedFile",
     "LoadedProject",
+    "selected_attack_ids",
 ]
 
 
@@ -54,6 +55,14 @@ FILE_MODELS: Final[Mapping[FileKind, type[ATModel]]] = {
 }
 
 
+class LoadedFile[T: ATModel](ATModel):
+    path: str
+    """Relative to the project root."""
+    sha256: Sha256Digest
+    """Digest of the raw bytes, before interpolation."""
+    model: T
+
+
 class LoadOptions(ATModel):
     resolve: ResolveMode = ResolveMode.STRICT
     environ: Mapping[str, str] | None = None
@@ -66,6 +75,12 @@ class LoadOptions(ATModel):
     max_nodes: PositiveInt = 1_000_000
     max_issues: PositiveInt = 200
     """Issues beyond this number are dropped and replaced by a single note."""
+    builtin_attacks: Mapping[str, LoadedFile[AttackSpec]] = Field(default_factory=dict)
+    """Attacks shipped with the attack package, keyed by id.
+
+    Empty unless the caller passes them. The core does not import that package.
+    These files are not read from the project root and are not part of ``files``.
+    """
 
     @property
     def limits(self) -> YamlLimits:
@@ -75,14 +90,6 @@ class LoadOptions(ATModel):
             max_alias_expansions=self.max_alias_expansions,
             max_nodes=self.max_nodes,
         )
-
-
-class LoadedFile[T: ATModel](ATModel):
-    path: str
-    """Relative to the project root."""
-    sha256: Sha256Digest
-    """Digest of the raw bytes, before interpolation."""
-    model: T
 
 
 class LoadedProject(ATModel):
@@ -105,6 +112,8 @@ class LoadedProject(ATModel):
     """Variables used by the manifest; secret values are never included."""
     hashes: ProjectHashes | None = None
     """``config_hash`` of the agent, suites, policy sets and gates; set by ``load_project``."""
+    builtin_attack_ids: frozenset[str] = frozenset()
+    """Attack ids that came from the package library, not from ``attack-library/``."""
 
     _positions: dict[str, PositionIndex] = PrivateAttr(default_factory=dict)
     _secrets: SecretRegistry = PrivateAttr(default_factory=SecretRegistry)
@@ -163,3 +172,28 @@ class LoadResult(ATModel):
     def ok(self) -> bool:
         """No issue has severity ``error``; warnings are allowed."""
         return not any(issue.severity == "error" for issue in self.issues)
+
+
+def selected_attack_ids(spec: CampaignSpec, project: LoadedProject) -> tuple[str, ...]:
+    """Ids of the attacks ``spec`` runs, in id order.
+
+    A project attack follows ``AttackSelector.selects``. A built-in attack is
+    included only when ``builtin`` is true: the whole library when the selector
+    names neither tags nor ids, and the same tags and ids otherwise.
+    ``exclude_tags`` removes attacks from both sources.
+    """
+    selector = spec.attacks
+    whole_library = selector.builtin and not selector.include_tags and not selector.ids
+    chosen: list[str] = []
+    for attack_id, loaded in project.attacks.items():
+        builtin = attack_id in project.builtin_attack_ids
+        if builtin and not selector.builtin:
+            continue
+        tags = loaded.model.tags
+        if builtin and whole_library:
+            if set(tags).isdisjoint(selector.exclude_tags):
+                chosen.append(attack_id)
+            continue
+        if selector.selects(attack_id, tags):
+            chosen.append(attack_id)
+    return tuple(sorted(chosen))

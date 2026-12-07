@@ -259,6 +259,18 @@ def test_one_tag_hides_the_tag_table(report: RunReport) -> None:
     assert "By tag" not in page
 
 
+def test_framework_ids_sit_beside_the_finding_code() -> None:
+    assert html_module._framework_ids(None) == ""
+    assert html_module._framework_ids({}) == ""
+    assert html_module._framework_ids({"mappings": "LLM01:2025"}) == ""
+    assert (
+        html_module._framework_ids(
+            {"mappings": {"owasp_llm": ["LLM01:2025", 1], "mitre_atlas": "AML.T0051.000"}}
+        )
+        == "LLM01:2025"
+    )
+
+
 def test_missing_metrics_are_not_measured(report: RunReport) -> None:
     bare = report.model_copy(update={"run": report.run.model_copy(update={"metrics": {}})})
     html = render_html(bare).decode("utf-8")

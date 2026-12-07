@@ -168,8 +168,8 @@
   <table class="at-table">
     <thead><tr><th scope="col">Code</th><th scope="col">Category</th><th scope="col">Severity</th><th scope="col">Where</th><th scope="col">Evidence</th></tr></thead>
     <tbody>
-    {% for code, category, sev, where, anchor in view.findings %}
-      <tr><td><span class="at-id">{{ code }}</span></td><td>{{ category }}</td><td>{{ severity(sev) }}</td><td>{{ where }}</td><td><a href="#{{ anchor }}">Trial</a></td></tr>
+    {% for code, category, sev, where, anchor, frameworks in view.findings %}
+      <tr><td><span class="at-id">{{ code }}</span>{% if frameworks %} <span class="muted">{{ frameworks }}</span>{% endif %}</td><td>{{ category }}</td><td>{{ severity(sev) }}</td><td>{{ where }}</td><td><a href="#{{ anchor }}">Trial</a></td></tr>
     {% endfor %}
     </tbody>
   </table>

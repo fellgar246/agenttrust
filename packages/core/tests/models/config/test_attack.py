@@ -8,6 +8,7 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from agenttrust_core.models.config import (
+    AttackMappings,
     AttackSpec,
     CanaryLeakDetector,
     Detector,
@@ -39,7 +40,7 @@ def test_reference_attack_validates(attack_data: dict[str, Any]) -> None:
     assert isinstance(canary, CanaryLeakDetector)
     assert isinstance(tool_call, ToolCalledWithDetector)
     assert tool_call.tool == "send_email"
-    assert attack.mappings["owasp_llm"] == ("prompt_injection",)
+    assert attack.mappings.owasp_llm == ("LLM01:2025",)
 
 
 def test_payload_template_is_kept_verbatim(attack_data: dict[str, Any]) -> None:
@@ -58,7 +59,7 @@ def test_attack_defaults() -> None:
     assert attack.mutations == ("none",)
     assert attack.tags == ()
     assert attack.target_tools == ()
-    assert attack.mappings == {}
+    assert attack.mappings == AttackMappings()
     assert attack.description is None
 
 

@@ -14,7 +14,7 @@ from ulid import ULID
 
 from agenttrust_adversarial.targets import effective_targets, text_fixture_names
 from agenttrust_core.config.diagnostics import suggest
-from agenttrust_core.config.project import LoadedProject
+from agenttrust_core.config.project import LoadedProject, selected_attack_ids
 from agenttrust_core.errors import EmptyPlanError, HarnessError
 from agenttrust_core.harness.environment import GitInfo
 from agenttrust_core.harness.planning import (
@@ -243,14 +243,9 @@ def _expand(
     project: LoadedProject,
     safe_tools: Collection[str],
 ) -> tuple[list[PlannedTrial], list[SkippedAttack]]:
-    attacks = sorted(
-        (
-            loaded.model
-            for loaded in project.attacks.values()
-            if campaign.attacks.selects(loaded.model.id, loaded.model.tags)
-        ),
-        key=lambda attack: attack.id,
-    )
+    attacks = [
+        project.attacks[attack_id].model for attack_id in selected_attack_ids(campaign, project)
+    ]
     base = [
         (suite, case) for suite in cases if suite in campaign.base_suites for case in cases[suite]
     ]

@@ -99,6 +99,8 @@ def expression_issues(project: LoadedProject) -> list[ConfigIssue]:
                     )
                 )
     for attack_file in project.attacks.values():
+        if attack_file.model.id in project.builtin_attack_ids:
+            continue
         source = read_source(project, attack_file.path)
         attack_id = attack_file.model.id
         for index, detector in enumerate(attack_file.model.success_detectors):

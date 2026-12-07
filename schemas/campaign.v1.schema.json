@@ -2,8 +2,14 @@
   "$defs": {
     "AttackSelector": {
       "additionalProperties": false,
-      "description": "Which attacks a campaign runs.\n\nAn attack is selected if its id is in `ids` or it has any tag in\n`include_tags`; `exclude_tags` then removes attacks from that selection.",
+      "description": "Which attacks a campaign runs.\n\nAn attack is selected if its id is in `ids` or it has any tag in\n`include_tags`; `exclude_tags` then removes attacks from that selection.\n`builtin: true` also considers the built-in library. With neither tags nor\nids, that is the whole library.",
       "properties": {
+        "builtin": {
+          "default": false,
+          "description": "Also consider attacks shipped with the attack package.",
+          "title": "Builtin",
+          "type": "boolean"
+        },
         "exclude_tags": {
           "default": [],
           "items": {

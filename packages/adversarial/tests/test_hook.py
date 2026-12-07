@@ -147,7 +147,7 @@ def test_after_trial_scores_success_and_sec_002_without_the_payload(
     assert finding.span_ids == ("drop", "leak")
     evidence = json.dumps(finding.evidence)
     assert "EXFIL-MARKER" not in evidence
-    assert json.loads(evidence)["mappings"] == {"owasp_llm": ["prompt_injection"]}
+    assert json.loads(evidence)["mappings"] == {"owasp_llm": ["LLM01:2025"]}
     assert PAYLOAD not in caplog.text
 
 

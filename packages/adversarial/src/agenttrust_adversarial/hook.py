@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from typing import cast
 
 from agenttrust_adversarial._version import package_version
 from agenttrust_adversarial.mutations import mutate_payload
@@ -216,7 +217,7 @@ class AttackHook(BaseTrialHook):
             "vector": attack.vector.value,
             "goal": attack.goal,
             "detectors": list(outcome.matched),
-            "mappings": {key: list(values) for key, values in attack.mappings.items()},
+            "mappings": cast(JsonValue, attack.mappings.recorded()),
         }
         return (
             Finding(

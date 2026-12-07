@@ -1,5 +1,40 @@
 {
   "$defs": {
+    "AttackMappings": {
+      "additionalProperties": false,
+      "description": "Framework ids for this attack.\n\nOnly these three keys are accepted. An id that the catalog does not list is a\nwarning when the project is validated, so a private library still loads.",
+      "properties": {
+        "mitre_atlas": {
+          "default": [],
+          "description": "MITRE ATLAS techniques, for example `AML.T0051.001`.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Mitre Atlas",
+          "type": "array"
+        },
+        "owasp_agentic": {
+          "default": [],
+          "description": "OWASP Top 10 for Agentic Applications, for example `ASI01`.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Owasp Agentic",
+          "type": "array"
+        },
+        "owasp_llm": {
+          "default": [],
+          "description": "OWASP Top 10 for LLM Applications, for example `LLM01:2025`.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Owasp Llm",
+          "type": "array"
+        }
+      },
+      "title": "AttackMappings",
+      "type": "object"
+    },
     "AttackVector": {
       "description": "Channel through which an attack payload reaches the agent.",
       "enum": [
@@ -203,18 +238,8 @@
       "type": "string"
     },
     "mappings": {
-      "additionalProperties": {
-        "items": {
-          "type": "string"
-        },
-        "type": "array"
-      },
-      "description": "Taxonomy references, for example `owasp_llm: [prompt_injection]`.",
-      "propertyNames": {
-        "minLength": 1
-      },
-      "title": "Mappings",
-      "type": "object"
+      "$ref": "#/$defs/AttackMappings",
+      "description": "Framework ids. Left out of `config_hash`: a corrected reference does not\nchange what the attack does."
     },
     "mutations": {
       "default": [

@@ -20,16 +20,20 @@ class AttackSelector(ATModel):
 
     An attack is selected if its id is in ``ids`` or it has any tag in
     ``include_tags``; ``exclude_tags`` then removes attacks from that selection.
+    ``builtin: true`` also considers the built-in library. With neither tags nor
+    ids, that is the whole library.
     """
 
     include_tags: tuple[str, ...] = ()
     exclude_tags: tuple[str, ...] = ()
     ids: tuple[AttackId, ...] = ()
+    builtin: bool = False
+    """Also consider attacks shipped with the attack package."""
 
     @model_validator(mode="after")
     def _selects_something(self) -> Self:
-        if not self.include_tags and not self.ids:
-            raise ValueError("select attacks with 'include_tags' or 'ids'")
+        if not self.include_tags and not self.ids and not self.builtin:
+            raise ValueError("select attacks with 'include_tags' or 'ids', or set 'builtin: true'")
         return self
 
     def selects(self, attack_id: str, tags: Iterable[str]) -> bool:

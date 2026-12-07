@@ -129,6 +129,21 @@ def agent_text(value: object, limit: int = MAX_OUTPUT_CHARS) -> Markup:
     return Markup(escaped)  # noqa: S704 - built from escaped text plus fixed markup
 
 
+def _framework_ids(evidence: JsonValue) -> str:
+    """Framework ids stored on a finding, shown beside its ``SEC-*`` code."""
+    mappings = evidence.get("mappings") if isinstance(evidence, dict) else None
+    if not isinstance(mappings, dict):
+        return ""
+    ids = [
+        str(item)
+        for values in mappings.values()
+        if isinstance(values, list)
+        for item in values
+        if isinstance(item, str)
+    ]
+    return ", ".join(ids)
+
+
 def _json(value: JsonValue) -> str:
     if value is None:
         return ""
@@ -578,6 +593,7 @@ def _view(report: RunReport, trajectories: Mapping[str, Trajectory], now: dateti
                 entry.finding.severity.value,
                 entry.location,
                 f"trial-{entry.finding.trial_id}",
+                _framework_ids(entry.finding.evidence),
             )
             for entry in findings
         ),

@@ -470,6 +470,40 @@ def test_a_campaign_mutation_no_attack_allows_is_a_warning(make_project: Project
     assert warnings[0].path.startswith("mutations")
 
 
+def test_a_project_attack_cannot_use_the_library_prefix(make_project: ProjectFactory) -> None:
+    attack = _attack().replace("id: ATK-DOC-001", "id: ATK-LIB-DOC-001")
+    issues = _issues(
+        _project(make_project, attack, _campaign().replace("ATK-DOC-001", "ATK-LIB-DOC-001"))
+    )
+    reserved = [issue for issue in issues if "reserved prefix ATK-LIB-" in issue.message]
+    assert len(reserved) == 1
+    assert reserved[0].severity == "error"
+    assert reserved[0].path == "id"
+
+
+def test_an_unknown_mapping_key_is_an_error(make_project: ProjectFactory) -> None:
+    result = load_project(
+        _project(make_project, _attack() + "mappings: {owasp: [LLM01:2025]}\n"), NO_ENV
+    )
+    assert not result.ok
+    issue = next(item for item in result.issues if item.path.startswith("mappings"))
+    assert issue.suggestion is not None
+    assert "owasp_llm" in issue.suggestion
+
+
+def test_an_unknown_mapping_id_is_a_warning_with_its_path(make_project: ProjectFactory) -> None:
+    result = load_project(
+        _project(make_project, _attack() + "mappings:\n  mitre_atlas: [AML.T9999]\n"), NO_ENV
+    )
+    assert result.ok
+    warnings = [issue for issue in result.issues if issue.severity == "warning"]
+    assert len(warnings) == 1
+    assert warnings[0].path == "mappings.mitre_atlas[0]"
+    assert "AML.T9999" in warnings[0].message
+    assert "MITRE ATLAS" in warnings[0].message
+    assert "2026.11" in warnings[0].message
+
+
 def test_finding_outside_the_catalog_is_rejected(make_project: ProjectFactory) -> None:
     root = _project(make_project, _attack() + "finding: SEC-009\n")
     result = load_project(root, NO_ENV)

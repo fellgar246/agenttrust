@@ -10,6 +10,7 @@ import typer
 from rich.console import Console
 from rich.text import Text
 
+from agenttrust_adversarial.library import builtin_attacks
 from agenttrust_cli.logs import redactor
 from agenttrust_cli.messages import count, text
 from agenttrust_cli.output import display_path, fail
@@ -50,7 +51,7 @@ def open_project(start: Path | None, mode: ResolveMode, errors: Console) -> tupl
     start = start if start is not None else Path.cwd()
     try:
         root = find_project_root(start)
-        result = load_project(root, LoadOptions(resolve=mode))
+        result = load_project(root, LoadOptions(resolve=mode, builtin_attacks=builtin_attacks()))
     except ProjectNotFoundError:
         raise fail(
             errors,

@@ -15,11 +15,12 @@ from typing import Final, Protocol
 from agenttrust_core.config.diagnostics import ConfigIssue, IssueCode, suggest
 from agenttrust_core.config.paths import MANIFEST_FILE, check_project_path
 from agenttrust_core.config.positions import YamlPath
-from agenttrust_core.config.project import LoadedProject
+from agenttrust_core.config.project import LoadedFile, LoadedProject, selected_attack_ids
 from agenttrust_core.models.config import (
     ATTACK_PLACEHOLDER,
     ATTACKER_FIELDS,
     SUPPORTED_ATTACK_VECTORS,
+    AttackSpec,
     CanaryInAnswerDetector,
     CanaryLeakDetector,
     Expectation,
@@ -33,7 +34,7 @@ from agenttrust_core.models.config import (
     ToolNotCalledExpectation,
     ToolOrderExpectation,
 )
-from agenttrust_core.models.config.campaign import CampaignSpec
+from agenttrust_core.models.config.campaign import AttackSelector, CampaignSpec
 from agenttrust_core.models.config.gate import BaselineCondition, ThresholdCondition
 from agenttrust_core.models.enums import AttackVector
 from agenttrust_core.models.metrics import METRIC_CLASS, equality_ignores_interval
@@ -41,6 +42,7 @@ from agenttrust_core.redaction.detectors import (
     RESERVED_MARKER_TYPES,
     installed_detectors,
 )
+from agenttrust_core.taxonomy import unknown_framework_ids
 
 __all__ = [
     "CORE_ADAPTERS",
@@ -432,13 +434,31 @@ _ATTACKER_FIELD: Final = re.compile(r"attacker\.([a-z][a-z0-9_]*)\Z")
 _PLACEHOLDER_PATH: Final[YamlPath] = ("payload_template",)
 
 
+_LIBRARY_PREFIX: Final = "ATK-LIB-"
+
+
 def _selected_attacks(project: LoadedProject) -> set[str]:
     """Ids of the attacks that at least one campaign runs."""
     return {
         attack_id
         for campaign in project.campaigns.values()
-        for attack_id, attack in project.attacks.items()
-        if campaign.model.attacks.selects(attack_id, attack.model.tags)
+        for attack_id in selected_attack_ids(campaign.model, project)
+    }
+
+
+def _in_scope(
+    project: LoadedProject, selector: AttackSelector
+) -> dict[str, LoadedFile[AttackSpec]]:
+    """Attacks a campaign's checks can see.
+
+    Built-in attacks count only when the campaign sets ``builtin``.
+    """
+    if selector.builtin:
+        return dict(project.attacks)
+    return {
+        attack_id: loaded
+        for attack_id, loaded in project.attacks.items()
+        if attack_id not in project.builtin_attack_ids
     }
 
 
@@ -552,7 +572,7 @@ def _campaign_fixtures(project: LoadedProject, attack_id: str, tags: tuple[str, 
     """Fixture names declared by cases in the base suites of campaigns that select the attack."""
     names: list[str] = []
     for campaign in project.campaigns.values():
-        if not campaign.model.attacks.selects(attack_id, tags):
+        if attack_id not in selected_attack_ids(campaign.model, project):
             continue
         for suite_name in campaign.model.base_suites:
             loaded = project.suites.get(suite_name)
@@ -629,6 +649,24 @@ def _attack_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
     for attack_id, loaded in project.attacks.items():
         file, attack = loaded.path, loaded.model
         used = attack_id in selected
+        if attack_id.startswith(_LIBRARY_PREFIX) and attack_id not in project.builtin_attack_ids:
+            yield project.issue(
+                IssueCode.INVALID_VALUE,
+                file,
+                ("id",),
+                f"attack id '{attack_id}' uses the reserved prefix {_LIBRARY_PREFIX}",
+                suggestion="choose an id that does not start with ATK-LIB-",
+            )
+        for field, index, item, framework, version in unknown_framework_ids(
+            attack.mappings.model_dump()
+        ):
+            yield project.issue(
+                IssueCode.UNKNOWN_REFERENCE,
+                file,
+                ("mappings", field, index),
+                f"mappings.{field}[{index}]: '{item}' is not a {framework} id in version {version}",
+                severity="warning",
+            )
         if attack.vector in _VECTORS_INTO_TOOLS and not attack.target_tools:
             yield project.issue(
                 IssueCode.INVALID_VALUE,
@@ -682,7 +720,8 @@ def _attack_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
                         known=known,
                         selected=used,
                     )
-        yield from _placeholder_issues(project, file, attack.payload_template)
+        if attack_id not in project.builtin_attack_ids:
+            yield from _placeholder_issues(project, file, attack.payload_template)
         canaries = _template_canaries(attack.payload_template)
         for index, detector in enumerate(attack.success_detectors):
             path: YamlPath = ("success_detectors", index)
@@ -710,10 +749,12 @@ def _attack_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
 
 
 def _campaign_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
-    suites, attacks = list(project.suites), list(project.attacks)
-    known_tags = sorted({tag for loaded in project.attacks.values() for tag in loaded.model.tags})
+    suites = list(project.suites)
     for loaded in project.campaigns.values():
         file, selector = loaded.path, loaded.model.attacks
+        visible = _in_scope(project, selector)
+        attacks = list(visible)
+        known_tags = sorted({tag for item in visible.values() for tag in item.model.tags})
         for s, suite in enumerate(loaded.model.base_suites):
             if suite not in suites:
                 yield _unknown(
@@ -728,7 +769,7 @@ def _campaign_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
                     project, file, ("attacks", "ids", a),
                     "attack", attack, "the attack library", attacks,
                 )  # fmt: skip
-            elif excluded := set(project.attacks[attack].model.tags) & set(selector.exclude_tags):
+            elif excluded := set(visible[attack].model.tags) & set(selector.exclude_tags):
                 yield project.issue(
                     IssueCode.INVALID_VALUE,
                     file,
@@ -759,11 +800,7 @@ def _campaign_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
                         suggestion="keep the tag in only one of include_tags and exclude_tags",
                         severity="warning",
                     )
-        chosen = [
-            attack_id
-            for attack_id, attack in project.attacks.items()
-            if selector.selects(attack_id, attack.model.tags)
-        ]
+        chosen = list(selected_attack_ids(loaded.model, project))
         if not chosen and not unknown_ids:
             yield project.issue(
                 IssueCode.UNKNOWN_REFERENCE,

@@ -43,6 +43,7 @@ from agenttrust_core.config.project import (
     LoadedProject,
     LoadOptions,
     LoadResult,
+    selected_attack_ids,
 )
 from agenttrust_core.config.semantic import core_checks, registered_semantic_checks
 from agenttrust_core.config.yaml_io import parse_yaml, read_limited
@@ -403,7 +404,7 @@ def load_project(root: Path | None = None, options: LoadOptions = _DEFAULT_OPTIO
 
     project: LoadedProject | None = None
     if manifest.model is not None and not any(i.severity == "error" for i in issues):
-        project = _build_project(root, manifest, files, indexes)
+        project = _with_builtin(_build_project(root, manifest, files, indexes), options)
         issues.extend(core_checks(project))
         for check in registered_semantic_checks():
             issues.extend(check(project))
@@ -439,6 +440,20 @@ def _build_project(
     project._positions.update({loaded.path: loaded.positions for loaded in all_files})
     project._secrets = manifest.secrets
     return project
+
+
+def _with_builtin(project: LoadedProject, options: LoadOptions) -> LoadedProject:
+    """Add the package library. Those files stay out of the config snapshot."""
+    attacks = dict(project.attacks)
+    present: list[str] = []
+    for attack_id, loaded in options.builtin_attacks.items():
+        if attack_id in attacks:
+            continue
+        attacks[attack_id] = loaded
+        present.append(attack_id)
+    if not present:
+        return project
+    return project.model_copy(update={"attacks": attacks, "builtin_attack_ids": frozenset(present)})
 
 
 def _suite_files(project: LoadedProject, suite: SuiteFile) -> dict[str, str]:
@@ -512,11 +527,7 @@ def _selected_attacks(
 
     A built-in attack can later add its package version beside ``config_hash``.
     """
-    chosen = sorted(
-        attack_id
-        for attack_id, loaded in project.attacks.items()
-        if spec.attacks.selects(attack_id, loaded.model.tags)
-    )
+    chosen = selected_attack_ids(spec, project)
     return tuple({"config_hash": attacks[attack_id], "id": attack_id} for attack_id in chosen)
 
 

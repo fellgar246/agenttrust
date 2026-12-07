@@ -32,6 +32,13 @@ def test_campaign_roundtrips(campaign_data: dict[str, Any]) -> None:
     assert CampaignSpec.model_validate_json(campaign.model_dump_json()) == campaign
 
 
+def test_builtin_without_tags_or_ids_is_valid() -> None:
+    campaign = CampaignSpec.model_validate({**MINIMAL, "attacks": {"builtin": True}})
+    assert campaign.attacks.builtin is True
+    assert campaign.attacks.include_tags == ()
+    assert campaign.attacks.ids == ()
+
+
 def test_campaign_defaults() -> None:
     campaign = CampaignSpec.model_validate(MINIMAL)
     assert campaign.repeat is None

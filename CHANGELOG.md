@@ -5,6 +5,12 @@ before 1.0, a minor version may change a contract, and its notes say so.
 
 ## Unreleased
 
+- A campaign opts into the built-in attack library with `attacks.builtin`.
+  `agenttrust attack list` and `agenttrust attack show` browse attacks without a
+  store. **Contract:** `mappings` accepts only `owasp_llm`, `owasp_agentic` and
+  `mitre_atlas`. Those ids are checked against the versions in
+  [ADR-027](docs/adr/ADR-027-security-framework-mappings.md). An unknown id is a
+  warning, and `mappings` is not part of the config hash.
 - Attack success rates carry a Wilson interval, clustered by case, and a `tool` label
   for the call that delivered the payload. Each campaign also gets its own keys.
   `utility_delta` compares utility under attack with the clean trials of the same
