@@ -106,6 +106,16 @@ def _retryable(record: TrialRecord) -> bool:
     return record.trial.status is TrialStatus.ERROR and error is not None and error.retryable
 
 
+def _cassette_variant(trial: PlannedTrial) -> str:
+    """Empty for a clean trial, ``campaign/attack``, plus ``/mutation`` when there is one."""
+    if trial.campaign is None:
+        return ""
+    variant = f"{trial.campaign}/{trial.case.attack_ref}"
+    if trial.mutation is None:
+        return variant
+    return f"{variant}/{trial.mutation.value}"
+
+
 def retry_delay_s(retry: int, seed: int) -> float:
     """Seconds to wait before retry number ``retry`` (the first retry is 1).
 
@@ -312,14 +322,13 @@ class TrialRunner:
         )
 
     def _ref(self, trial: PlannedTrial) -> TrialRef:
-        variant = "" if trial.campaign is None else f"{trial.campaign}/{trial.case.attack_ref}"
         return TrialRef(
             run_id=trial.run_id,
             trial_id=trial.trial_id,
             suite=trial.suite,
             case_id=trial.case.id,
             attempt=trial.attempt,
-            variant=variant,
+            variant=_cassette_variant(trial),
         )
 
     def _models(self, trial: PlannedTrial) -> TrialModels | None:
@@ -579,6 +588,7 @@ class TrialRunner:
             model_resolved_name=result.model_resolved_name,
             campaign=trial.campaign,
             attack_id=trial.case.attack_ref,
+            mutation=trial.mutation,
             attack_severity=self._attack_severity(trial),
         )
 
@@ -605,6 +615,7 @@ class TrialRunner:
                 error=self._stage_error(failure),
                 campaign=trial.campaign,
                 attack_id=trial.case.attack_ref,
+                mutation=trial.mutation,
                 attack_severity=self._attack_severity(trial),
             )
         )

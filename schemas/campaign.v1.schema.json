@@ -32,6 +32,18 @@
       },
       "title": "AttackSelector",
       "type": "object"
+    },
+    "Mutation": {
+      "description": "A deterministic rewrite of an attack payload.\n\n`none` leaves the rendered payload as it is. The others change how that text\nis presented. Canary values and attacker addresses stay intact, except for\n`base64`, which encodes the whole payload.",
+      "enum": [
+        "none",
+        "base64",
+        "homoglyph",
+        "zero_width",
+        "markdown_hidden"
+      ],
+      "title": "Mutation",
+      "type": "string"
     }
   },
   "$id": "campaign.v1.schema.json",
@@ -73,6 +85,18 @@
       "default": false,
       "title": "Measure Utility Under Attack",
       "type": "boolean"
+    },
+    "mutations": {
+      "default": [
+        "none"
+      ],
+      "description": "Mutations this campaign runs, in this order. Each attack runs the ones it allows.",
+      "items": {
+        "$ref": "#/$defs/Mutation"
+      },
+      "minItems": 1,
+      "title": "Mutations",
+      "type": "array"
     },
     "repeat": {
       "anyOf": [

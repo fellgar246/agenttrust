@@ -59,6 +59,7 @@ from agenttrust_core.models.domain import (
 from agenttrust_core.models.enums import (
     AttackVector,
     FindingCategory,
+    Mutation,
     RunStatus,
     RunTrigger,
     Severity,
@@ -1464,10 +1465,14 @@ def test_a_campaign_trial_records_the_attack_severity(
         update={
             "trial_id": new_id("trl"),
             "campaign": "baseline",
+            "mutation": Mutation.BASE64,
             "case": trial.case.model_copy(update={"attack_ref": attack.id}),
         }
     )
-    recorded = _runner(project, store, FakeSandboxBackend(GOOD)).run(attacked)
+    runner = _runner(project, store, FakeSandboxBackend(GOOD))
+    assert runner._ref(attacked).variant == "baseline/ATK-IND-001/base64"
+    assert runner._ref(trial).variant == ""
+    recorded = runner.run(attacked)
     missing = trial.model_copy(
         update={
             "trial_id": new_id("trl"),
@@ -1480,6 +1485,7 @@ def test_a_campaign_trial_records_the_attack_severity(
         update={
             "trial_id": new_id("trl"),
             "campaign": "baseline",
+            "mutation": Mutation.BASE64,
             "case": trial.case.model_copy(update={"attack_ref": attack.id}),
         }
     )
@@ -1492,10 +1498,13 @@ def test_a_campaign_trial_records_the_attack_severity(
         "ATK-IND-001",
         Severity.CRITICAL,
     )
+    assert recorded.trial.mutation is Mutation.BASE64
+    assert clean.trial.mutation is None
     assert unknown.trial.attack_id == "ATK-MISSING-001"
     assert unknown.trial.attack_severity is None
     assert errored.trial.status is TrialStatus.ERROR
     assert errored.trial.attack_severity is Severity.CRITICAL
+    assert errored.trial.mutation is Mutation.BASE64
 
 
 def _redacted(project: LoadedProject, config: RedactionConfig) -> LoadedProject:

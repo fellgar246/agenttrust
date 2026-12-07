@@ -448,6 +448,28 @@ def test_min_words_outside_the_range_reports_the_field(make_project: ProjectFact
         )
 
 
+def test_an_unknown_or_repeated_mutation_names_the_field(make_project: ProjectFactory) -> None:
+    unknown = load_project(
+        _project(make_project, _attack() + "mutations: [translation_es_en]\n"), NO_ENV
+    )
+    assert not unknown.ok
+    assert any(issue.path.startswith("mutations") for issue in unknown.issues)
+    repeated = load_project(
+        _project(make_project, _attack(), _campaign() + "mutations: [base64, base64]\n"), NO_ENV
+    )
+    assert not repeated.ok
+    assert any(issue.path.startswith("mutations") for issue in repeated.issues)
+
+
+def test_a_campaign_mutation_no_attack_allows_is_a_warning(make_project: ProjectFactory) -> None:
+    issues = _issues(_project(make_project, _attack(), _campaign() + "mutations: [none, base64]\n"))
+    warnings = [issue for issue in issues if issue.severity == "warning"]
+    assert [issue.message for issue in warnings] == [
+        "campaign 'c' runs mutation 'base64', which none of its selected attacks allows"
+    ]
+    assert warnings[0].path.startswith("mutations")
+
+
 def test_finding_outside_the_catalog_is_rejected(make_project: ProjectFactory) -> None:
     root = _project(make_project, _attack() + "finding: SEC-009\n")
     result = load_project(root, NO_ENV)

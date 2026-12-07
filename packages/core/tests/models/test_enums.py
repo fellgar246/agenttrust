@@ -13,6 +13,7 @@ EXPECTED: dict[str, list[str]] = {
     "RiskLevel": ["low", "medium", "high", "critical"],
     "ToolMode": ["mock", "replay", "live"],
     "ModelMode": ["live", "replay"],
+    "Mutation": ["none", "base64", "homoglyph", "zero_width", "markdown_hidden"],
     "TrialStatus": ["passed", "failed", "error", "timeout"],
     "CaseState": ["pass", "fail", "flaky", "no_data"],
     "CaseChange": [

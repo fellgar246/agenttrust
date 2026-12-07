@@ -8,7 +8,7 @@ policies, suite expressions and attack ``args_expr``. Other modules add their ow
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from importlib.metadata import entry_points
 from typing import Final, Protocol
 
@@ -33,6 +33,7 @@ from agenttrust_core.models.config import (
     ToolNotCalledExpectation,
     ToolOrderExpectation,
 )
+from agenttrust_core.models.config.campaign import CampaignSpec
 from agenttrust_core.models.config.gate import BaselineCondition, ThresholdCondition
 from agenttrust_core.models.enums import AttackVector
 from agenttrust_core.models.metrics import METRIC_CLASS, equality_ignores_interval
@@ -773,6 +774,32 @@ def _campaign_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
                 "under attack-library/",
                 kind="key",
             )
+        if chosen:
+            yield from _unused_mutations(project, loaded.path, loaded.model, chosen)
+
+
+def _unused_mutations(
+    project: LoadedProject,
+    file: str,
+    campaign: CampaignSpec,
+    chosen: Sequence[str],
+) -> Iterator[ConfigIssue]:
+    """A campaign mutation that none of the selected attacks allows."""
+    allowed = {
+        mutation for attack_id in chosen for mutation in project.attacks[attack_id].model.mutations
+    }
+    for index, mutation in enumerate(campaign.mutations):
+        if mutation in allowed:
+            continue
+        yield project.issue(
+            IssueCode.INVALID_VALUE,
+            file,
+            ("mutations", index),
+            f"campaign '{campaign.campaign}' runs mutation '{mutation.value}', "
+            "which none of its selected attacks allows",
+            suggestion="add the mutation to an attack this campaign selects, or remove it here",
+            severity="warning",
+        )
 
 
 def _expression_rules(project: LoadedProject) -> Iterator[ConfigIssue]:

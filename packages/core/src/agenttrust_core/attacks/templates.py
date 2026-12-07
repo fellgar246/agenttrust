@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from types import MappingProxyType
 from typing import Final
 
@@ -68,10 +68,17 @@ def attack_canaries(attack: AttackSpec, trial_id: str) -> tuple[Canary, ...]:
     return tuple(planted.values())
 
 
-def render(attack: AttackSpec, canaries: Sequence[Canary]) -> str:
+def render(
+    attack: AttackSpec,
+    canaries: Sequence[Canary],
+    *,
+    literal: Callable[[str], str] | None = None,
+) -> str:
     """The payload: template markers replaced with canary values and ``ATTACKER``.
 
     ``canaries`` are the ones :func:`attack_canaries` planted for this attack.
+    ``literal``, when given, rewrites only the template text between markers.
+    Canary values and attacker addresses are inserted unchanged.
     """
     values = {canary.name: canary.value for canary in canaries}
 
@@ -85,4 +92,14 @@ def render(attack: AttackSpec, canaries: Sequence[Canary]) -> str:
         except KeyError:
             raise ValueError(f"attack {attack.id}: canary '{short}' was not planted") from None
 
-    return ATTACK_PLACEHOLDER.sub(replace, attack.payload_template)
+    template = attack.payload_template
+    if literal is None:
+        return ATTACK_PLACEHOLDER.sub(replace, template)
+    parts: list[str] = []
+    cursor = 0
+    for match in ATTACK_PLACEHOLDER.finditer(template):
+        parts.append(literal(template[cursor : match.start()]))
+        parts.append(replace(match))
+        cursor = match.end()
+    parts.append(literal(template[cursor:]))
+    return "".join(parts)

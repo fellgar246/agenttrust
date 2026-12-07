@@ -6,9 +6,9 @@ import hashlib
 import secrets
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
-from typing import Annotated, Final, Literal
+from typing import Annotated, Final, Literal, Self
 
-from pydantic import Field, ValidationError
+from pydantic import Field, ValidationError, model_validator
 
 from agenttrust_core.canaries import planted_canaries
 from agenttrust_core.config.diagnostics import suggest
@@ -27,7 +27,7 @@ from agenttrust_core.models.domain import (
     ToolSpec,
     TrialRecord,
 )
-from agenttrust_core.models.enums import RunStatus, Severity, ToolMode, TrialStatus
+from agenttrust_core.models.enums import Mutation, RunStatus, Severity, ToolMode, TrialStatus
 from agenttrust_core.models.execution import AgentInvocation, PolicySetRef, TrialSetup
 from agenttrust_core.models.ids import RunId, TrialId, new_id
 from agenttrust_core.store.base import ResultStore, RunFilter
@@ -253,6 +253,16 @@ class PlannedTrial(ATModel):
     seed: Annotated[int, Field(ge=0, le=MAX_SEED)]
     campaign: Slug | None = None
     """Attack campaign this trial belongs to. ``None`` for a clean suite trial."""
+    mutation: Mutation | None = None
+    """Payload mutation. ``None`` is the unmutated payload, including ``none``."""
+
+    @model_validator(mode="after")
+    def _mutation_belongs_to_an_attack(self) -> Self:
+        if self.mutation is Mutation.NONE:
+            object.__setattr__(self, "mutation", None)
+        if self.mutation is not None and self.campaign is None:
+            raise ValueError("mutation requires a campaign")
+        return self
 
 
 class RunPlan(ATModel):

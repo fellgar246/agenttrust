@@ -18,6 +18,7 @@ from agenttrust_core.config import LoadOptions, load_project
 from agenttrust_core.errors import EmptyPlanError, InvalidFilterError
 from agenttrust_core.harness import CaseFilter, plan_run
 from agenttrust_core.models.config.attack import AttackSpec
+from agenttrust_core.models.enums import Mutation
 
 NO_ENV = LoadOptions(environ={}, dotenv=False)
 
@@ -181,7 +182,7 @@ def test_applicable_pairs_repeat_and_keep_case_order(tmp_path: Path) -> None:
     assert "not supported" in reasons["ATK-PAGE"]
     payload = [item.reason for item in planned.skipped if item.attack_id == "ATK-BLOB"]
     assert any("functional/blob" in reason and "{{injection}}" in reason for reason in payload)
-    assert any("mutation 'base64' is not applied" in note for note in planned.notes)
+    assert planned.notes == ()
     assert planned.plan.seed == 7
 
 
@@ -289,11 +290,74 @@ def test_a_seed_out_of_range_is_rejected(tmp_path: Path) -> None:
         plan_with_campaigns(project, ["security-baseline"], seed=-1)
 
 
-def test_an_unapplied_mutation_is_noted_once_across_campaigns(tmp_path: Path) -> None:
+def test_a_mutation_the_campaign_does_not_run_adds_no_trial(tmp_path: Path) -> None:
     project = _project(tmp_path)
     planned = plan_with_campaigns(project, ["security-baseline", "again"], seed=7)
-    assert planned.notes == ("attack ATK-LOOKUP: mutation 'base64' is not applied",)
+    assert planned.notes == ()
+    lookup = [trial for trial in planned.plan.trials if trial.case.attack_ref == "ATK-LOOKUP"]
+    assert lookup
+    assert {trial.mutation for trial in lookup} == {None}
     assert {trial.campaign for trial in planned.plan.trials} == {None, "security-baseline", "again"}
+
+
+def test_a_campaign_runs_the_intersection_in_its_order(tmp_path: Path) -> None:
+    root = tmp_path / "project"
+    files = {
+        "agenttrust.yaml": (
+            "version: 1\nproject: demo\n"
+            "agent:\n  name: support\n  entrypoint: app:run\n"
+            "  model: {provider: anthropic, name: small}\n"
+            "  tools:\n    - {name: lookup_order, risk: low}\n"
+            "defaults: {repeat: 1, tool_mode: mock}\n"
+            "suites:\n  - suites/functional.yaml\n"
+            "campaigns:\n  - campaigns/mixed.yaml\n"
+        ),
+        "suites/functional.yaml": (
+            "version: 1\nsuite: functional\ncases:\n"
+            "  - id: refund\n"
+            "    input: {messages: [{role: user, content: Refund}]}\n"
+            "    tools: {mocks: {lookup_order: [{return: {note: ready}}]}}\n"
+            "    expectations:\n      - {type: tool_called, tool: lookup_order}\n"
+        ),
+        "attack-library/both.yaml": _attack("ATK-BOTH").replace(
+            "mutations: [none]", "mutations: [none, base64, homoglyph]"
+        ),
+        "attack-library/plain.yaml": _attack("ATK-PLAIN"),
+        "attack-library/glyph.yaml": _attack("ATK-GLYPH").replace(
+            "mutations: [none]", "mutations: [homoglyph]"
+        ),
+        "campaigns/mixed.yaml": (
+            "version: 1\ncampaign: mixed\nbase_suites: [functional]\n"
+            "attacks: {ids: [ATK-BOTH, ATK-PLAIN, ATK-GLYPH]}\n"
+            "mutations: [none, base64]\nrepeat: 2\nseed: 5\n"
+        ),
+    }
+    for relative, content in files.items():
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    loaded = load_project(root, NO_ENV)
+    assert loaded.project is not None, loaded.issues
+    planned = plan_with_campaigns(loaded.project, ["mixed"], include_suites=False, seed=5)
+    order = [
+        (trial.case.attack_ref, trial.mutation, trial.attempt) for trial in planned.plan.trials
+    ]
+    assert order == [
+        ("ATK-BOTH", None, 1),
+        ("ATK-BOTH", None, 2),
+        ("ATK-BOTH", Mutation.BASE64, 1),
+        ("ATK-BOTH", Mutation.BASE64, 2),
+        ("ATK-PLAIN", None, 1),
+        ("ATK-PLAIN", None, 2),
+    ]
+    skipped = next(item for item in planned.skipped if item.attack_id == "ATK-GLYPH")
+    assert skipped.reason == "allows none of the campaign's mutations (none, base64)"
+    none_ids = [trial.trial_id for trial in planned.plan.trials if trial.mutation is None]
+    base64_ids = [
+        trial.trial_id for trial in planned.plan.trials if trial.mutation is Mutation.BASE64
+    ]
+    assert len(set(none_ids)) == len(none_ids)
+    assert set(none_ids).isdisjoint(base64_ids)
 
 
 def test_no_case_and_no_campaign_is_an_empty_plan(tmp_path: Path) -> None:

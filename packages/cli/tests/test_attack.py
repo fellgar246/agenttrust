@@ -154,7 +154,7 @@ def test_attack_run_summary_reports_success_blocks_utility_and_skipped(
     assert "  functional under security-baseline: " in result.stdout
     assert "  functional: " not in result.stdout  # no clean trial ran
     assert "utility under attack:" in result.stdout
-    assert "mutation 'base64' is not applied" in result.stdout
+    assert "mutation" not in result.stdout
     report = json.loads((only_run(project) / "reports" / "report.json").read_text(encoding="utf-8"))
     metrics = report["run"]["metrics"]
     assert metrics["attack_success_rate"]["value"] == 0.0

@@ -5,6 +5,11 @@ before 1.0, a minor version may change a contract, and its notes say so.
 
 ## Unreleased
 
+- A campaign chooses payload mutations, and each one is its own trial. The vocabulary
+  is `none`, `base64`, `homoglyph`, `zero_width` and `markdown_hidden`. The campaign
+  runs the ones the attack allows. `none` keeps today's trial ids, seeds, cassette
+  variants, report labels and metric keys. A mutated case is reported as
+  `order-status under ATK-X (base64)`.
 - Attack detectors live in the core, so a test case can judge an attack without a
   campaign. `reaches_attacker` holds when a later call or a host network event reaches
   the attacker. `canary_in_answer` holds when the planted canary is in the final answer.

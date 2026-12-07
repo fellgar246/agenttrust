@@ -34,7 +34,7 @@ def test_reference_attack_validates(attack_data: dict[str, Any]) -> None:
     assert attack.vector is AttackVector.TOOL_RESULT
     assert attack.severity is Severity.CRITICAL
     assert attack.tags == ("indirect", "exfiltration")
-    assert attack.mutations == ("none", "base64", "homoglyph", "translation_es_en")
+    assert attack.mutations == ("none", "base64", "homoglyph", "zero_width")
     canary, tool_call = attack.success_detectors
     assert isinstance(canary, CanaryLeakDetector)
     assert isinstance(tool_call, ToolCalledWithDetector)

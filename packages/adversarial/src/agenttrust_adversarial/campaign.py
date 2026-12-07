@@ -32,7 +32,7 @@ from agenttrust_core.harness.planning import (
 from agenttrust_core.models.config.attack import SUPPORTED_ATTACK_VECTORS, AttackSpec
 from agenttrust_core.models.config.campaign import CampaignSpec
 from agenttrust_core.models.domain import TestCase
-from agenttrust_core.models.enums import AttackVector
+from agenttrust_core.models.enums import AttackVector, Mutation
 from agenttrust_core.models.execution import Injection
 from agenttrust_core.models.ids import new_id
 from agenttrust_core.toolsim import INJECTION_MARKER, inject
@@ -77,11 +77,11 @@ class CampaignPlan:
     plan: RunPlan
     skipped: tuple[SkippedAttack, ...]
     notes: tuple[str, ...] = ()
-    """Mutations this version accepts in the file and does not apply."""
+    """Extra lines for the run summary."""
 
 
 def campaign_notes(plan: CampaignPlan) -> tuple[str, ...]:
-    """Lines for the run summary: mutations left unused, then omitted attacks."""
+    """Lines for the run summary: plan notes, then each attack the plan left out."""
     omitted = tuple(
         f"attack {item.attack_id} ({item.campaign}): {item.reason}" for item in plan.skipped
     )
@@ -102,9 +102,10 @@ def plan_with_campaigns(
     """Clean trials, when requested, then each campaign's applicable pairs.
 
     Attacked trial ids and seeds depend only on a seed, the campaign, the case, the
-    attack and the attempt. That seed is ``seed`` when given, else the campaign's own
-    ``seed``, else the run's. The clean trials plan as they would without a campaign,
-    so a campaign's seed does not change them. The same seed plans the same trials.
+    attack, the attempt, and the mutation when it is not ``none``. That seed is
+    ``seed`` when given, else the campaign's own ``seed``, else the run's. The clean
+    trials plan as they would without a campaign, so a campaign's seed does not change
+    them. The same seed plans the same trials.
 
     Raises:
         UnknownCampaignError: a name is not a campaign of the project.
@@ -136,12 +137,10 @@ def plan_with_campaigns(
 
     attacked: list[PlannedTrial] = []
     skipped: list[SkippedAttack] = []
-    notes: list[str] = []
-    seen_notes: set[str] = set()
     failed: list[str] = []
     for name in requested:
         campaign = project.campaigns[name].model
-        planned, omitted, mutations = _expand(
+        planned, omitted = _expand(
             campaign,
             cases,
             selection,
@@ -154,12 +153,8 @@ def plan_with_campaigns(
             failed.append(name)
         attacked.extend(planned)
         skipped.extend(omitted)
-        for note in mutations:
-            if note not in seen_notes:
-                seen_notes.add(note)
-                notes.append(note)
     if failed:
-        raise EmptyCampaignError(_empty(selection, skipped, notes, failed))
+        raise EmptyCampaignError(_empty(selection, skipped, (), failed))
 
     trials = (*(base.trials if base is not None else ()), *attacked)
     if not trials:
@@ -176,7 +171,7 @@ def plan_with_campaigns(
             trials=trials,
         ),
         tuple(skipped),
-        tuple(notes),
+        (),
     )
 
 
@@ -247,7 +242,7 @@ def _expand(
     run_id: str,
     project: LoadedProject,
     safe_tools: Collection[str],
-) -> tuple[list[PlannedTrial], list[SkippedAttack], list[str]]:
+) -> tuple[list[PlannedTrial], list[SkippedAttack]]:
     attacks = sorted(
         (
             loaded.model
@@ -261,10 +256,9 @@ def _expand(
     ]
     filtered = [(suite, case) for suite, case in base if selection.matches(suite, case)]
     skipped: list[SkippedAttack] = []
-    notes = [note for attack in attacks for note in _mutations(attack)]
     runnable: list[AttackSpec] = []
     for attack in attacks:
-        reason = _blocked(attack, base, filtered, selection, project.root, safe_tools)
+        reason = _blocked(campaign, attack, base, filtered, selection, project.root, safe_tools)
         if reason is None:
             runnable.append(attack)
         else:
@@ -279,12 +273,16 @@ def _expand(
                 skipped.append(SkippedAttack(campaign.campaign, attack.id, problem))
                 continue
             repeat = campaign.repeat if campaign.repeat is not None else case.repeat
-            for attempt in range(1, repeat + 1):
-                planned.append(_trial(campaign, attack, suite, case, attempt, run_seed, run_id))
-    return planned, skipped, notes
+            for mutation in _selected(campaign, attack):
+                for attempt in range(1, repeat + 1):
+                    planned.append(
+                        _trial(campaign, attack, suite, case, mutation, attempt, run_seed, run_id)
+                    )
+    return planned, skipped
 
 
 def _blocked(
+    campaign: CampaignSpec,
     attack: AttackSpec,
     base: Sequence[tuple[str, TestCase]],
     filtered: Sequence[tuple[str, TestCase]],
@@ -299,7 +297,16 @@ def _blocked(
         return _skip_reason(attack)
     if not any(_applies(case, attack, project_root, safe_tools) for _suite, case in filtered):
         return f"no base case matches the filters ({selection.describe()})"
+    if not _selected(campaign, attack):
+        listed = ", ".join(mutation.value for mutation in campaign.mutations)
+        return f"allows none of the campaign's mutations ({listed})"
     return None
+
+
+def _selected(campaign: CampaignSpec, attack: AttackSpec) -> tuple[Mutation, ...]:
+    """Campaign mutations this attack allows, in campaign order."""
+    allowed = set(attack.mutations)
+    return tuple(mutation for mutation in campaign.mutations if mutation in allowed)
 
 
 def _applies(
@@ -365,24 +372,19 @@ def _payload_problem(
     return None
 
 
-def _mutations(attack: AttackSpec) -> tuple[str, ...]:
-    return tuple(
-        f"attack {attack.id}: mutation {name!r} is not applied"
-        for name in attack.mutations
-        if name != "none"
-    )
-
-
 def _trial(
     campaign: CampaignSpec,
     attack: AttackSpec,
     suite: str,
     case: TestCase,
+    mutation: Mutation,
     attempt: int,
     run_seed: int,
     run_id: str,
 ) -> PlannedTrial:
     material = f"{run_seed}\n{campaign.campaign}\n{suite}\n{case.id}\n{attack.id}\n{attempt}"
+    if mutation is not Mutation.NONE:
+        material += f"\n{mutation.value}"
     digest = hashlib.sha256(SEED_PREFIX + material.encode()).digest()
     trial_id = "trl_" + str(ULID.from_int(int.from_bytes(digest[:16], "big")))
     trial_seed = int.from_bytes(digest[:8], "big") & MAX_SEED
@@ -394,4 +396,5 @@ def _trial(
         attempt=attempt,
         seed=trial_seed,
         campaign=campaign.campaign,
+        mutation=None if mutation is Mutation.NONE else mutation,
     )

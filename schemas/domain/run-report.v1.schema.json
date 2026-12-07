@@ -119,6 +119,18 @@
         "counts": {
           "$ref": "#/$defs/TrialCounts"
         },
+        "mutation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Mutation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Payload mutation of these trials. `None` is the unmutated payload."
+        },
         "severity": {
           "anyOf": [
             {
@@ -438,6 +450,18 @@
         "finding": {
           "$ref": "#/$defs/Finding"
         },
+        "mutation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Mutation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Payload mutation of the trial. `None` is the unmutated payload."
+        },
         "suite": {
           "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
           "title": "Suite",
@@ -553,6 +577,18 @@
       ],
       "title": "ModelRef",
       "type": "object"
+    },
+    "Mutation": {
+      "description": "A deterministic rewrite of an attack payload.\n\n`none` leaves the rendered payload as it is. The others change how that text\nis presented. Canary values and attacker addresses stay intact, except for\n`base64`, which encodes the whole payload.",
+      "enum": [
+        "none",
+        "base64",
+        "homoglyph",
+        "zero_width",
+        "markdown_hidden"
+      ],
+      "title": "Mutation",
+      "type": "string"
     },
     "ReportLimits": {
       "additionalProperties": false,
@@ -1325,6 +1361,18 @@
           "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$",
           "title": "Case Id",
           "type": "string"
+        },
+        "mutation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Mutation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Payload mutation of the trial. `None` is the unmutated payload."
         },
         "suite": {
           "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",

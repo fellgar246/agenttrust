@@ -12,6 +12,7 @@ __all__ = [
     "FindingCategory",
     "GateResult",
     "ModelMode",
+    "Mutation",
     "NetworkMode",
     "PolicyAction",
     "PolicyScope",
@@ -204,6 +205,21 @@ class SandboxProfile(StrEnum):
     STANDARD = "standard"
     STRICT = "strict"
     CUSTOM = "custom"
+
+
+class Mutation(StrEnum):
+    """A deterministic rewrite of an attack payload.
+
+    ``none`` leaves the rendered payload as it is. The others change how that text
+    is presented. Canary values and attacker addresses stay intact, except for
+    ``base64``, which encodes the whole payload.
+    """
+
+    NONE = "none"
+    BASE64 = "base64"
+    HOMOGLYPH = "homoglyph"
+    ZERO_WIDTH = "zero_width"
+    MARKDOWN_HIDDEN = "markdown_hidden"
 
 
 class NetworkMode(StrEnum):

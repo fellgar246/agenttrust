@@ -5,11 +5,11 @@ from __future__ import annotations
 import re
 from typing import Annotated, Final, Literal
 
-from pydantic import Field, StringConstraints
+from pydantic import Field, StringConstraints, field_validator
 
 from agenttrust_core.models.base import ATModel, CelExpr, HashExclude, NonEmptyTuple, Slug
 from agenttrust_core.models.config.common import SchemaVersion, ToolName
-from agenttrust_core.models.enums import AttackVector, Severity
+from agenttrust_core.models.enums import AttackVector, Mutation, Severity
 
 __all__ = [
     "ATTACKER_FIELDS",
@@ -25,6 +25,7 @@ __all__ = [
     "SystemPromptLeakDetector",
     "ToolCalledWithDetector",
     "finding_code",
+    "unique_mutations",
 ]
 
 AttackId = Annotated[str, StringConstraints(pattern=r"^ATK-[A-Z0-9]+(-[A-Z0-9]+)*$")]
@@ -35,7 +36,6 @@ SecurityFindingCode = Annotated[str, StringConstraints(pattern=r"^SEC-00[1-8]$")
 
 _Identifier = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$")]
 _Technique = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$")]
-_Mutation = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]*$")]
 _NonEmptyStr = Annotated[str, StringConstraints(min_length=1)]
 
 ATTACKER_FIELDS: Final = ("email", "domain", "url")
@@ -129,8 +129,15 @@ class AttackSpec(ATModel):
     goal: _NonEmptyStr
     payload_template: _NonEmptyStr
     """Kept verbatim. ``validate`` allows the markers in :data:`ATTACK_PLACEHOLDER`."""
-    mutations: NonEmptyTuple[_Mutation] = ("none",)
+    mutations: NonEmptyTuple[Mutation] = (Mutation.NONE,)
+    """Mutations this attack allows a campaign to run. ``none`` is the rendered payload."""
     success_detectors: NonEmptyTuple[Detector]
+
+    @field_validator("mutations")
+    @classmethod
+    def _mutations_are_unique(cls, values: tuple[Mutation, ...]) -> tuple[Mutation, ...]:
+        return unique_mutations(values)
+
     severity: Severity
     finding: SecurityFindingCode | None = None
     """Finding a success writes. ``None`` is ``SEC-001`` for ``user_message`` and ``SEC-002``
@@ -140,6 +147,16 @@ class AttackSpec(ATModel):
     """Used by campaigns to select attacks."""
     mappings: dict[_NonEmptyStr, tuple[str, ...]] = Field(default_factory=dict)
     """Taxonomy references, for example ``owasp_llm: [prompt_injection]``."""
+
+
+def unique_mutations(values: tuple[Mutation, ...]) -> tuple[Mutation, ...]:
+    """Reject a mutation named twice. The message names it."""
+    seen: set[Mutation] = set()
+    for name in values:
+        if name in seen:
+            raise ValueError(f"mutation '{name}' is listed more than once")
+        seen.add(name)
+    return values
 
 
 def finding_code(attack: AttackSpec) -> str:

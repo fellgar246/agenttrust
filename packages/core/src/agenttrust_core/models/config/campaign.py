@@ -5,11 +5,12 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Annotated, Self
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from agenttrust_core.models.base import ATModel, HashExclude, NonEmptyTuple, Slug
-from agenttrust_core.models.config.attack import AttackId
+from agenttrust_core.models.config.attack import AttackId, unique_mutations
 from agenttrust_core.models.config.common import SchemaVersion
+from agenttrust_core.models.enums import Mutation
 
 __all__ = ["AttackSelector", "CampaignSpec"]
 
@@ -45,9 +46,16 @@ class CampaignSpec(ATModel):
     base_suites: NonEmptyTuple[Slug]
     """Suites whose legitimate cases the attacks are injected into."""
     attacks: AttackSelector
+    mutations: NonEmptyTuple[Mutation] = (Mutation.NONE,)
+    """Mutations this campaign runs, in this order. Each attack runs the ones it allows."""
     repeat: Annotated[int, Field(ge=1)] | None = None
     seed: int | None = None
     measure_utility_under_attack: bool = False
+
+    @field_validator("mutations")
+    @classmethod
+    def _mutations_are_unique(cls, values: tuple[Mutation, ...]) -> tuple[Mutation, ...]:
+        return unique_mutations(values)
 
     @model_validator(mode="after")
     def _base_suites_are_unique(self) -> Self:

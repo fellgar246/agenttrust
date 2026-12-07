@@ -9,7 +9,7 @@ from report_runs import ATTACK, CAMPAIGN, StoredRun, add_attacked_trials
 from agenttrust_core.config import LoadOptions, load_project_or_raise
 from agenttrust_core.harness.pipeline import HARNESS_EVALUATOR_ID
 from agenttrust_core.models.domain import Finding, Score, TrialRecord
-from agenttrust_core.models.enums import FindingCategory, RunStatus, Severity, TrialStatus
+from agenttrust_core.models.enums import FindingCategory, Mutation, RunStatus, Severity, TrialStatus
 from agenttrust_core.models.ids import new_id
 from agenttrust_core.reporting import build_report, expectation_failures, render_html, render_junit
 from agenttrust_core.reporting.build import (
@@ -283,6 +283,38 @@ def test_attacked_trials_are_reported_apart_from_the_clean_ones(stored_run: Stor
     assert attacked.label == f"smoke under {CAMPAIGN}"
     assert [(c.case_id, c.attack_id, c.counts.total) for c in attacked.cases] == [("ok", ATTACK, 2)]
     assert attacked.cases[0].label == f"ok under {ATTACK}"
+    source = next(
+        record
+        for record in stored_run.store.iter_trials(stored_run.manifest.run.id)
+        if record.trial.attack_id == ATTACK and record.trial.suite == "smoke"
+    )
+    copied = source.trial.model_copy(
+        update={"id": "trl_0MZZZZZZZZZZZZZZZZZZZZZZZZ", "mutation": Mutation.BASE64}
+    )
+    stored_run.store.write_trial(
+        stored_run.manifest.run.id,
+        source.model_copy(
+            update={
+                "trial": copied,
+                "scores": tuple(
+                    s.model_copy(update={"trial_id": copied.id}) for s in source.scores
+                ),
+                "findings": tuple(
+                    f.model_copy(update={"trial_id": copied.id}) for f in source.findings
+                ),
+                "violations": tuple(
+                    v.model_copy(update={"trial_id": copied.id}) for v in source.violations
+                ),
+            }
+        ),
+    )
+    split = build_report(stored_run.store, stored_run.manifest.run.id, project=stored_run.project)
+    smoke = next(suite for suite in split.suites if suite.name == "smoke" and suite.campaign)
+    labels = [case.label for case in smoke.cases]
+    assert f"ok under {ATTACK}" in labels
+    assert f"ok under {ATTACK} (base64)" in labels
+    mutated_at = f"ok under {ATTACK} (base64) [{copied.attempt}]"
+    assert any(entry.location.endswith(mutated_at) for entry in split.violations)
     assert attacked.cases[0].severity is Severity.HIGH
     on_attacked = [e for e in report.violations if e.attack_id == ATTACK]
     assert f"smoke / ok under {ATTACK} [1]" in {entry.location for entry in on_attacked}

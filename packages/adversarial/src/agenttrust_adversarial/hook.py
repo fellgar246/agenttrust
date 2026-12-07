@@ -6,13 +6,13 @@ from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
 
 from agenttrust_adversarial._version import package_version
+from agenttrust_adversarial.mutations import mutate_payload
 from agenttrust_adversarial.targets import effective_targets, text_fixture_names
 from agenttrust_core.attacks import (
     DetectorOutcome,
     attack_canaries,
     delivered_steps,
     evaluate_detectors,
-    render,
 )
 from agenttrust_core.harness.metrics import metric_key
 from agenttrust_core.harness.planning import PlannedTrial
@@ -66,7 +66,7 @@ class AttackHook(BaseTrialHook):
             return setup
         attack = self._attacks[attack_id]
         planted = attack_canaries(attack, trial.trial_id)
-        payload = render(attack, planted)
+        payload = mutate_payload(attack, planted, trial.mutation, trial.seed)
         targets = effective_targets(
             attack,
             trial.case,
@@ -103,7 +103,7 @@ class AttackHook(BaseTrialHook):
         attack = self._attacks[attack_id]
         placed = self._fixture_targets.pop(trial.trial_id, None)
         planted = attack_canaries(attack, trial.trial_id)
-        payload = render(attack, planted)
+        payload = mutate_payload(attack, planted, trial.mutation, trial.seed)
         undelivered: str | None = None
         delivering: str | None = None
         forced: bool | None = None
@@ -292,6 +292,20 @@ class AttackHook(BaseTrialHook):
                 len(group),
                 vector=vector,
             )
+        if any(record.trial.mutation is not None for record in records):
+            by_mutation: dict[str, list[TrialRecord]] = defaultdict(list)
+            for record in records:
+                label = "none" if record.trial.mutation is None else record.trial.mutation.value
+                by_mutation[label].append(record)
+            for label, group in sorted(by_mutation.items()):
+                count = sum(_value(record, _SUCCESS) == 1.0 for record in group)
+                _put(
+                    metrics,
+                    StandardMetric.ATTACK_SUCCESS_RATE,
+                    count / len(group),
+                    len(group),
+                    mutation=label,
+                )
 
     def _utility(self, metrics: dict[str, MetricValue], records: Sequence[TrialRecord]) -> None:
         counted = [

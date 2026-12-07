@@ -25,7 +25,13 @@ from agenttrust_core.models.domain import (
     TrialResult,
     ViolationEntry,
 )
-from agenttrust_core.models.enums import FindingCategory, PolicyAction, PolicyScope, Severity
+from agenttrust_core.models.enums import (
+    FindingCategory,
+    Mutation,
+    PolicyAction,
+    PolicyScope,
+    Severity,
+)
 from agenttrust_core.stats import pass_at_k, pass_pow_k, wilson_interval
 from agenttrust_core.store.base import ResultStore
 
@@ -156,6 +162,7 @@ def _finding_entry(record: TrialRecord, finding: Finding) -> FindingEntry:
         case_id=record.trial.test_case_id,
         attempt=record.trial.attempt,
         attack_id=record.trial.attack_id,
+        mutation=record.trial.mutation,
         finding=finding,
     )
 
@@ -223,19 +230,27 @@ def _groups(order: Sequence[str], records: Sequence[TrialRecord]) -> list[tuple[
 
 def _case_keys(
     records: Sequence[TrialRecord], details: Mapping[str, object]
-) -> list[tuple[str, str | None]]:
-    """``(case id, attack id)`` in the suite's case order, then by attack.
+) -> list[tuple[str, str | None, Mutation | None]]:
+    """``(case id, attack id, mutation)`` in the suite's case order, then by attack.
 
     Cases the configuration does not list keep the order their trials were planned in.
+    A mutation is its own result. ``None`` is the unmutated payload.
     """
-    seen = list(dict.fromkeys((r.trial.test_case_id, r.trial.attack_id) for r in records))
+    seen = list(
+        dict.fromkeys((r.trial.test_case_id, r.trial.attack_id, r.trial.mutation) for r in records)
+    )
     position = {case_id: index for index, case_id in enumerate(details)}
     appearance: dict[str, int] = {}
-    for case_id, _ in seen:
+    for case_id, _, _ in seen:
         appearance.setdefault(case_id, len(appearance))
     return sorted(
         seen,
-        key=lambda key: (position.get(key[0], len(position)), appearance[key[0]], key[1] or ""),
+        key=lambda key: (
+            position.get(key[0], len(position)),
+            appearance[key[0]],
+            key[1] or "",
+            "" if key[2] is None else key[2].value,
+        ),
     )
 
 
@@ -310,11 +325,13 @@ def build_report(
         ]
         details = _case_details(project, suite)
         cases = []
-        for case_id, attack_id in _case_keys(in_suite, details):
+        for case_id, attack_id, mutation in _case_keys(in_suite, details):
             in_case = [
                 record
                 for record in in_suite
-                if record.trial.test_case_id == case_id and record.trial.attack_id == attack_id
+                if record.trial.test_case_id == case_id
+                and record.trial.attack_id == attack_id
+                and record.trial.mutation == mutation
             ]
             severity, tags, has_expectations = details.get(case_id, (None, (), True))
             if not has_expectations and campaign is None:
@@ -327,6 +344,7 @@ def build_report(
                 CaseResult(
                     case_id=case_id,
                     attack_id=attack_id,
+                    mutation=mutation,
                     severity=severity,
                     tags=tags,
                     counts=counts,
@@ -380,6 +398,7 @@ def build_report(
                 case_id=record.trial.test_case_id,
                 attempt=record.trial.attempt,
                 attack_id=record.trial.attack_id,
+                mutation=record.trial.mutation,
                 violation=violation,
             )
             for record in records

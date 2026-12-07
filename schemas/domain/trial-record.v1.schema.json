@@ -100,6 +100,18 @@
       "type": "string"
     },
     "JsonValue": {},
+    "Mutation": {
+      "description": "A deterministic rewrite of an attack payload.\n\n`none` leaves the rendered payload as it is. The others change how that text\nis presented. Canary values and attacker addresses stay intact, except for\n`base64`, which encodes the whole payload.",
+      "enum": [
+        "none",
+        "base64",
+        "homoglyph",
+        "zero_width",
+        "markdown_hidden"
+      ],
+      "title": "Mutation",
+      "type": "string"
+    },
     "Score": {
       "additionalProperties": false,
       "properties": {
@@ -307,6 +319,18 @@
           "default": null,
           "description": "Exact model version this trial ran, from the provider or the cassette.",
           "title": "Model Resolved Name"
+        },
+        "mutation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Mutation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Payload mutation of this trial. `None` is the unmutated payload, including `none`."
         },
         "output": {
           "anyOf": [

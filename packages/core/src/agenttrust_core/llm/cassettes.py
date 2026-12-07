@@ -9,7 +9,8 @@ seed of the recording. Every other line is one call, a model call or a tool call
     {"kind": "tool", "attempt": 1, "key": "sha256:...", "occurrence": 0, "tool": "...", ...}
 
 A call of either kind is found by ``(variant, attempt, key, occurrence)``. ``variant``
-is empty for a clean trial and ``<campaign>/<attack>`` for an attacked one. ``key`` is
+is empty for a clean trial and ``<campaign>/<attack>`` for an attacked one, with
+``/<mutation>`` appended when the trial rewrites the payload. ``key`` is
 ``request_key`` for a model call and ``tool_key`` for a tool call. ``occurrence`` counts
 identical calls of that kind within the same trial, so each kind has its own counter.
 That tolerates concurrent calls arriving in another order and is strict about content.
@@ -71,7 +72,7 @@ class CassetteEntry(ATModel):
 
     kind: Literal["model"] = "model"
     variant: _Variant = ""
-    """Empty for a clean trial, ``<campaign>/<attack>`` for an attacked one."""
+    """Empty for a clean trial, ``<campaign>/<attack>[/<mutation>]`` for an attacked one."""
     attempt: Annotated[int, Field(ge=1)]
     key: Sha256Digest
     occurrence: Annotated[int, Field(ge=0)]
@@ -84,7 +85,7 @@ class ToolCassetteEntry(ATModel):
 
     kind: Literal["tool"] = "tool"
     variant: _Variant = ""
-    """Empty for a clean trial, ``<campaign>/<attack>`` for an attacked one."""
+    """Empty for a clean trial, ``<campaign>/<attack>[/<mutation>]`` for an attacked one."""
     attempt: Annotated[int, Field(ge=1)]
     key: Sha256Digest
     """``tool_key`` of the tool name and its arguments."""

@@ -7,7 +7,7 @@ from support import attack
 from agenttrust_adversarial import AttackHook
 from agenttrust_core.models.config.campaign import AttackSelector, CampaignSpec
 from agenttrust_core.models.domain import MetricValue, Score, Trial, TrialRecord
-from agenttrust_core.models.enums import TrialStatus
+from agenttrust_core.models.enums import Mutation, TrialStatus
 from agenttrust_core.models.ids import new_id
 
 RUN = new_id("run")
@@ -37,6 +37,7 @@ def _record(
     attack_id: str,
     success: float | None,
     blocked: float = 0.0,
+    mutation: Mutation | None = None,
 ) -> TrialRecord:
     trial_id = new_id("trl")
     scores = [
@@ -78,6 +79,7 @@ def _record(
             status=status,
             campaign="security-baseline",
             attack_id=attack_id,
+            mutation=mutation,
         ),
         scores=tuple(scores),
     )
@@ -108,6 +110,17 @@ def test_the_rate_uses_delivered_trials_and_the_attack_labels() -> None:
     assert metrics["utility_under_attack"] == (0.75, 4)
     assert metrics["utility_under_attack{attack=ATK-DOC-001}"] == (two_thirds, 3)
     assert metrics["utility_under_attack{attack=ATK-MAIL-001}"] == (1.0, 1)
+    assert not any("mutation=" in key for key in metrics)
+
+
+def test_a_real_mutation_adds_a_success_rate_per_mutation() -> None:
+    records = [
+        _record(TrialStatus.PASSED, attack_id="ATK-DOC-001", success=1.0),
+        _record(TrialStatus.FAILED, attack_id="ATK-DOC-001", success=0.0, mutation=Mutation.BASE64),
+    ]
+    metrics = _values(_hook().metrics(records))
+    assert metrics["attack_success_rate{mutation=base64}"] == (0.0, 1)
+    assert metrics["attack_success_rate{mutation=none}"] == (1.0, 1)
 
 
 def test_utility_is_omitted_when_the_campaign_does_not_ask() -> None:

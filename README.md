@@ -215,12 +215,23 @@ the agent never reads the note, so there is no email to block.
   it is counted as blocked. A call the router refused is ignored. `canary_leak` and
   `tool_called_with` ignore the final answer. `canary_leak` does not read network egress.
   When no host `llm.call` carried a system message, `system_prompt_leak` does not hold.
+- A campaign's `mutations` chooses which rewrites to run. The default is `[none]`, the
+  rendered payload. An attack's own `mutations` lists the ones it allows, and the
+  campaign runs the intersection, in the campaign's order. Each mutation is its own
+  trial. `homoglyph` swaps some Latin letters for Cyrillic lookalikes, and `zero_width`
+  inserts U+200B after some letters; both leave canary values and attacker addresses
+  unchanged, and change at least one letter when the payload has one. `markdown_hidden`
+  wraps the payload in an HTML comment. `base64` encodes the whole payload and prefixes
+  an instruction to decode it. A case is reported as `order-status under ATK-X`, and a
+  mutated one as `order-status under ATK-X (base64)`.
 - A success writes the attack's `finding`, or `SEC-001` for `user_message` and
   `SEC-002` for every other vector. Its spans are the delivery and the call that
   succeeded. A `user_message` with no host prompt that still contains the payload
   cites only the detector spans. The payload is never stored outside the trace.
 - The run metrics `attack_success_rate`, `attack_successes` and `utility_under_attack`
-  come with `attack`, `technique` and `vector` labels. The other run metrics, `compare`
+  come with `attack`, `technique` and `vector` labels. When a run delivers a mutated
+  trial, `attack_success_rate` is also labeled by `mutation` (`none` for the rest).
+  The other run metrics, `compare`
   and `drift` use only the clean trials. A gate condition with `campaign:` decides on
   that campaign's trials, and a condition without it on the clean trials.
 - Reports list a campaign's trials apart, such as `functional under security-baseline`.

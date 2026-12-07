@@ -287,7 +287,10 @@ def test_trial_campaign_and_attack_are_set_together() -> None:
     recorded = trial.model_copy(update={"attack_severity": Severity.CRITICAL})
     payload = recorded.model_dump(mode="json")
     del payload["attack_severity"]
-    assert d.Trial.model_validate(payload).attack_severity is None
+    del payload["mutation"]
+    restored = d.Trial.model_validate(payload)
+    assert restored.attack_severity is None
+    assert restored.mutation is None
 
 
 def test_trial_attempt_starts_at_one() -> None:

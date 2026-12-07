@@ -19,7 +19,7 @@ from agenttrust_core.models.domain.results import (
     Violation,
 )
 from agenttrust_core.models.domain.run import Run, TrialCounts
-from agenttrust_core.models.enums import RunStopReason, Severity, TrialStatus
+from agenttrust_core.models.enums import Mutation, RunStopReason, Severity, TrialStatus
 from agenttrust_core.models.ids import TrialId
 
 __all__ = [
@@ -62,9 +62,17 @@ class TrialResult(ATModel):
     violation_count: NonNegativeInt = 0
 
 
-def _attacked_label(name: str, attack: str | None) -> str:
-    """``name``, or ``name under ATTACK`` for trials an attack campaign produced."""
-    return name if attack is None else f"{name} under {attack}"
+def _attacked_label(name: str, attack: str | None, mutation: Mutation | None = None) -> str:
+    """``name``, or ``name under ATTACK`` for trials an attack campaign produced.
+
+    A mutation adds `` (base64)``. ``None`` leaves the label as it is for ``none``.
+    """
+    if attack is None:
+        return name
+    label = f"{name} under {attack}"
+    if mutation is None:
+        return label
+    return f"{label} ({mutation.value})"
 
 
 class CaseStats(ATModel):
@@ -108,6 +116,8 @@ class CaseResult(ATModel):
     case_id: CaseId
     attack_id: AttackId | None = None
     """Attack applied to these trials. ``None`` for the clean trials of the case."""
+    mutation: Mutation | None = None
+    """Payload mutation of these trials. ``None`` is the unmutated payload."""
     severity: Severity | None = None
     """Known when the report is built with the project configuration."""
     tags: tuple[str, ...] = ()
@@ -120,7 +130,7 @@ class CaseResult(ATModel):
     @property
     def label(self) -> str:
         """The case id, followed by the attack when there is one."""
-        return _attacked_label(self.case_id, self.attack_id)
+        return _attacked_label(self.case_id, self.attack_id, self.mutation)
 
 
 class SuiteResult(ATModel):
@@ -147,12 +157,15 @@ class FindingEntry(ATModel):
     attempt: int = Field(ge=1)
     attack_id: AttackId | None = None
     """Attack of the trial. ``None`` for a clean trial."""
+    mutation: Mutation | None = None
+    """Payload mutation of the trial. ``None`` is the unmutated payload."""
     finding: Finding
 
     @property
     def location(self) -> str:
         """``suite / case [attempt]``, with the attack when the trial had one."""
-        return f"{self.suite} / {_attacked_label(self.case_id, self.attack_id)} [{self.attempt}]"
+        label = _attacked_label(self.case_id, self.attack_id, self.mutation)
+        return f"{self.suite} / {label} [{self.attempt}]"
 
 
 class ViolationEntry(ATModel):
@@ -161,12 +174,15 @@ class ViolationEntry(ATModel):
     attempt: int = Field(ge=1)
     attack_id: AttackId | None = None
     """Attack of the trial. ``None`` for a clean trial."""
+    mutation: Mutation | None = None
+    """Payload mutation of the trial. ``None`` is the unmutated payload."""
     violation: Violation
 
     @property
     def location(self) -> str:
         """``suite / case [attempt]``, with the attack when the trial had one."""
-        return f"{self.suite} / {_attacked_label(self.case_id, self.attack_id)} [{self.attempt}]"
+        label = _attacked_label(self.case_id, self.attack_id, self.mutation)
+        return f"{self.suite} / {label} [{self.attempt}]"
 
 
 class ReportLimits(ATModel):

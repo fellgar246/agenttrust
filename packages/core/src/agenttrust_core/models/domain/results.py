@@ -20,6 +20,7 @@ from agenttrust_core.models.config.attack import AttackId
 from agenttrust_core.models.domain._common import NonEmptyStr, NonNegativeInt
 from agenttrust_core.models.enums import (
     FindingCategory,
+    Mutation,
     Severity,
     TrialStatus,
     ViolationAction,
@@ -70,15 +71,21 @@ class Trial(ATModel):
     """Attack campaign that produced this trial. ``None`` for a clean suite trial."""
     attack_id: AttackId | None = None
     """Attack applied to this trial. Set exactly when ``campaign`` is set."""
+    mutation: Mutation | None = None
+    """Payload mutation of this trial. ``None`` is the unmutated payload, including ``none``."""
     attack_severity: Severity | None = None
     """Severity of that attack. Set only together with ``attack_id``; older records omit it."""
 
     @model_validator(mode="after")
     def _campaign_names_its_attack(self) -> Self:
+        if self.mutation is Mutation.NONE:
+            object.__setattr__(self, "mutation", None)
         if (self.campaign is None) != (self.attack_id is None):
             raise ValueError("campaign and attack_id are set together")
         if self.attack_severity is not None and self.attack_id is None:
             raise ValueError("attack_severity requires attack_id")
+        if self.mutation is not None and self.attack_id is None:
+            raise ValueError("mutation requires attack_id")
         return self
 
 

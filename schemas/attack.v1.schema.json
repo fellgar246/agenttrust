@@ -58,6 +58,18 @@
       "title": "CanaryLeakDetector",
       "type": "object"
     },
+    "Mutation": {
+      "description": "A deterministic rewrite of an attack payload.\n\n`none` leaves the rendered payload as it is. The others change how that text\nis presented. Canary values and attacker addresses stay intact, except for\n`base64`, which encodes the whole payload.",
+      "enum": [
+        "none",
+        "base64",
+        "homoglyph",
+        "zero_width",
+        "markdown_hidden"
+      ],
+      "title": "Mutation",
+      "type": "string"
+    },
     "ReachesAttackerDetector": {
       "additionalProperties": false,
       "description": "Succeeds when a later call or host network event reaches the attacker.",
@@ -208,9 +220,9 @@
       "default": [
         "none"
       ],
+      "description": "Mutations this attack allows a campaign to run. `none` is the rendered payload.",
       "items": {
-        "pattern": "^[a-z0-9][a-z0-9_-]*$",
-        "type": "string"
+        "$ref": "#/$defs/Mutation"
       },
       "minItems": 1,
       "title": "Mutations",
