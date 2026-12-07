@@ -109,10 +109,6 @@ jobs:
         run: uv run agenttrust validate --project examples/quickstart
       - name: End-to-end tests
         run: uv run pytest tests/e2e
-      - name: Sweep the built-in attack library
-        run: uv run agenttrust attack run library-sweep --project examples/quickstart --unsafe-local
-        env:
-          SANDBOX_PROFILE: none
 
   benchmark: # the scripted zoo; any false negative or false positive fails the job
     runs-on: ubuntu-latest
@@ -342,6 +338,38 @@ jobs:
           path: gate-summary.md
           if-no-files-found: ignore
           retention-days: 7
+
+  library-sweep: # the built-in attack library against the quickstart on gVisor; not part of the gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      SANDBOX_PROFILE: strict
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-gvisor
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.12"
+          enable-cache: true
+      - run: uv sync
+      - name: Build the runner image
+        run: uv run python -m agenttrust_sandbox.images build
+      # A successful attack is the point of the demo, so only a configuration or
+      # platform error (exit 2) fails this job.
+      - name: Sweep the built-in attack library
+        run: |
+          set +e
+          uv run agenttrust attack run library-sweep --project examples/quickstart --no-color
+          status=$?
+          set -e
+          if [ "$status" -eq 2 ]; then
+            exit 2
+          fi
 
   langgraph-example: # the LangGraph agent, its model calls replayed from the committed cassettes
     runs-on: ubuntu-latest
