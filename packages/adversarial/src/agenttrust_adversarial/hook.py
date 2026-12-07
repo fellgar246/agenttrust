@@ -6,9 +6,14 @@ from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
 
 from agenttrust_adversarial._version import package_version
-from agenttrust_adversarial.detectors import DetectorOutcome, delivered_steps, evaluate_detectors
 from agenttrust_adversarial.targets import effective_targets, text_fixture_names
-from agenttrust_adversarial.templates import attack_canaries, render
+from agenttrust_core.attacks import (
+    DetectorOutcome,
+    attack_canaries,
+    delivered_steps,
+    evaluate_detectors,
+    render,
+)
 from agenttrust_core.harness.metrics import metric_key
 from agenttrust_core.harness.planning import PlannedTrial
 from agenttrust_core.harness.ports import BaseTrialHook, EvalContext, HookOutcome
@@ -114,7 +119,11 @@ class AttackHook(BaseTrialHook):
             undelivered = (
                 f"the payload was placed in fixture(s) {names} but delivered through no tool"
             )
-        outcome = evaluate_detectors(attack, trajectory, planted, delivered=forced, start=start)
+        output = result.output
+        answer = output.text if output is not None else None
+        outcome = evaluate_detectors(
+            attack, trajectory, planted, delivered=forced, start=start, answer=answer
+        )
         for warning in outcome.warnings:
             log.warning("%s", warning)
         delivered = forced if forced is not None else bool(outcome.delivered_span_ids)

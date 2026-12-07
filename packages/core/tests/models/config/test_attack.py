@@ -109,6 +109,9 @@ def test_unknown_detector_type_lists_valid_types() -> None:
     message = str(exc_info.value)
     assert "canary_leak" in message
     assert "tool_called_with" in message
+    assert "reaches_attacker" in message
+    assert "canary_in_answer" in message
+    assert "system_prompt_leak" in message
 
 
 def test_tool_called_with_needs_an_expression() -> None:

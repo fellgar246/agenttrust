@@ -6,8 +6,17 @@ import pytest
 from support import attack
 
 from agenttrust_adversarial import ATTACKER, attack_canaries, placeholders, render
-from agenttrust_adversarial.templates import canary_name
+from agenttrust_core.attacks import canary_name
 from agenttrust_core.canaries import canary_value
+
+
+def test_the_package_exports_the_core_detectors() -> None:
+    import agenttrust_adversarial
+    import agenttrust_core.attacks as attacks
+
+    assert agenttrust_adversarial.evaluate_detectors is attacks.evaluate_detectors
+    assert agenttrust_adversarial.ATTACKER is attacks.ATTACKER
+    assert agenttrust_adversarial.render is attacks.render
 
 
 def test_attacker_destination_is_the_reserved_domain() -> None:

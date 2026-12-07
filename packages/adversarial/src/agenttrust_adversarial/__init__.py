@@ -11,12 +11,14 @@ from agenttrust_adversarial.campaign import (
     campaign_notes,
     plan_with_campaigns,
 )
-from agenttrust_adversarial.detectors import DetectorOutcome, delivered_steps, evaluate_detectors
 from agenttrust_adversarial.hook import ATTACK_EVALUATOR_ID, AttackHook
-from agenttrust_adversarial.templates import (
+from agenttrust_core.attacks import (
     ATTACKER,
+    DetectorOutcome,
     attack_canaries,
     canary_name,
+    delivered_steps,
+    evaluate_detectors,
     placeholders,
     render,
 )

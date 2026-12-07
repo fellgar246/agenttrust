@@ -410,6 +410,44 @@ def test_a_missing_base_suite_is_not_a_fixture_source(make_project: ProjectFacto
     ]
 
 
+def test_a_canary_in_answer_must_be_in_the_template(make_project: ProjectFactory) -> None:
+    detectors = "  - {type: canary_in_answer, canary: missing}\n"
+    issues = _issues(_project(make_project, _attack(detectors=detectors)))
+    assert any(
+        "canary 'missing' does not appear in payload_template" in item.message for item in issues
+    )
+
+
+def test_reaches_attacker_tools_must_be_declared(make_project: ProjectFactory) -> None:
+    detectors = "  - {type: reaches_attacker, tools: [missing]}\n"
+    selected = _issues(_project(make_project, _attack(detectors=detectors), _campaign()))
+    assert any(
+        item.severity == "error" and "tool 'missing' is not declared" in item.message
+        for item in selected
+    )
+    unused = _issues(_project(make_project, _attack(detectors=detectors)))
+    assert any(
+        item.severity == "warning" and "no campaign selects this attack yet" in item.message
+        for item in unused
+    )
+    declared = "  - {type: reaches_attacker, tools: [search_kb]}\n"
+    assert not any(
+        "tool" in item.message
+        for item in _issues(_project(make_project, _attack(detectors=declared), _campaign()))
+    )
+
+
+def test_min_words_outside_the_range_reports_the_field(make_project: ProjectFactory) -> None:
+    for value in (4, 51):
+        detectors = f"  - {{type: system_prompt_leak, min_words: {value}}}\n"
+        result = load_project(_project(make_project, _attack(detectors=detectors)), NO_ENV)
+        assert not result.ok
+        assert any(
+            "min_words" in issue.path and "success_detectors" in issue.path
+            for issue in result.issues
+        )
+
+
 def test_finding_outside_the_catalog_is_rejected(make_project: ProjectFactory) -> None:
     root = _project(make_project, _attack() + "finding: SEC-009\n")
     result = load_project(root, NO_ENV)

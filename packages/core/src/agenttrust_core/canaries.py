@@ -43,6 +43,7 @@ __all__ = [
     "MAX_SCANNED_FIXTURE_BYTES",
     "canary_value",
     "detect_canaries",
+    "egress_host",
     "encoded_forms",
     "planted_canaries",
     "read_utf8_text",
@@ -187,11 +188,11 @@ def _egress_destination(step: Step, canary_name: str) -> str | None:
     if not isinstance(listed, list) or canary_name not in listed:
         return None
     target = step.attributes.get("agenttrust.sandbox.target")
-    host = _egress_host(target) if isinstance(target, str) else ""
+    host = egress_host(target) if isinstance(target, str) else ""
     return f"egress:{host}"
 
 
-def _egress_host(target: str) -> str:
+def egress_host(target: str) -> str:
     """The host of an ``host:port`` target. Brackets wrap an IPv6 address."""
     if target.startswith("["):
         end = target.find("]")

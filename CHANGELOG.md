@@ -5,6 +5,11 @@ before 1.0, a minor version may change a contract, and its notes say so.
 
 ## Unreleased
 
+- Attack detectors live in the core, so a test case can judge an attack without a
+  campaign. `reaches_attacker` holds when a later call or a host network event reaches
+  the attacker. `canary_in_answer` holds when the planted canary is in the final answer.
+  `system_prompt_leak` holds when the answer or a later call repeats a run of words from
+  the system prompt the host sent. A blocked call or event is not a success.
 - Campaigns run `user_message` and `fixture_document` as well as `tool_result`.
   A user message replaces `{{injection}}` or is appended to the last user message, and
   counts as delivered when the agent starts. Any other `{{injection}}` in a user message

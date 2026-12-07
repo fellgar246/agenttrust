@@ -20,11 +20,13 @@ from agenttrust_core.models.config import (
     ATTACK_PLACEHOLDER,
     ATTACKER_FIELDS,
     SUPPORTED_ATTACK_VECTORS,
+    CanaryInAnswerDetector,
     CanaryLeakDetector,
     Expectation,
     LlmJudgeExpectation,
     MaxToolCallsExpectation,
     NoRepeatedCallsExpectation,
+    ReachesAttackerDetector,
     RequiresBeforeExpectation,
     ToolCalledExpectation,
     ToolCalledWithDetector,
@@ -685,7 +687,16 @@ def _attack_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
             path: YamlPath = ("success_detectors", index)
             if isinstance(detector, ToolCalledWithDetector) and detector.tool not in tools:
                 yield _attack_tool(project, file, (*path, "tool"), detector.tool, selected=used)
-            if isinstance(detector, CanaryLeakDetector) and detector.canary not in canaries:
+            if isinstance(detector, ReachesAttackerDetector):
+                for tool_index, tool in enumerate(detector.tools):
+                    if tool not in tools:
+                        yield _attack_tool(
+                            project, file, (*path, "tools", tool_index), tool, selected=used
+                        )
+            if (
+                isinstance(detector, CanaryLeakDetector | CanaryInAnswerDetector)
+                and detector.canary not in canaries
+            ):
                 yield project.issue(
                     IssueCode.UNKNOWN_REFERENCE,
                     file,
