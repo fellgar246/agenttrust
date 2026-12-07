@@ -92,20 +92,24 @@ def _placement(place: Mapping[str, set[str]]) -> JsonValue:
 
 
 def planted_canaries(trial_id: str, case: TestCase, project_root: Path) -> tuple[Canary, ...]:
-    """The canaries of the markers in the case's mocks and text fixtures, by name.
+    """The canaries of the markers in the case's mocks, text fixtures and messages.
 
     ``placement`` lists where each one was found: ``{"mocks": [tools], "fixtures": [names]}``.
+    A marker in a message adds ``"messages"``.
     """
     places: dict[str, dict[str, set[str]]] = {}
 
     def found(names: frozenset[str], kind: str, where: str) -> None:
         for name in names:
-            places.setdefault(name, {"mocks": set(), "fixtures": set()})[kind].add(where)
+            place = places.setdefault(name, {"mocks": set(), "fixtures": set()})
+            place.setdefault(kind, set()).add(where)
 
     for tool, rules in case.mocks.items():
         for rule in rules:
             found(marker_names(rule.return_), "mocks", tool)
             found(marker_names(rule.error), "mocks", tool)
+    for message in case.input.messages:
+        found(marker_names(message.content), "messages", message.role)
     for fixture, relative in case.fixtures.items():
         text = _fixture_text(project_root / relative)
         if text is not None:

@@ -15,7 +15,11 @@ from typing import Final
 from agenttrust_core.config.diagnostics import ConfigIssue, IssueCode, IssueSeverity, suggest
 from agenttrust_core.config.positions import Position, format_path
 from agenttrust_core.config.project import LoadedProject
-from agenttrust_core.models.config import ExprExpectation, ToolCalledWithDetector
+from agenttrust_core.models.config import (
+    AttackResistedExpectation,
+    ExprExpectation,
+    ToolCalledWithDetector,
+)
 from agenttrust_core.models.enums import PolicyScope
 from agenttrust_core.policy.cel import (
     CEL_FUNCTIONS,
@@ -85,6 +89,21 @@ def expression_issues(project: LoadedProject) -> list[ConfigIssue]:
         source = read_source(project, suite_file.path)
         for c, case in enumerate(suite_file.model.cases):
             for e, expectation in enumerate(case.expectations):
+                if isinstance(expectation, AttackResistedExpectation):
+                    for index, detector in enumerate(expectation.detectors):
+                        if not isinstance(detector, ToolCalledWithDetector):
+                            continue
+                        issues.extend(
+                            _check(
+                                project,
+                                suite_file.path,
+                                source,
+                                ("cases", c, "expectations", e, "detectors", index, "args_expr"),
+                                detector.args_expr,
+                                variables=ATTACK_VARIABLES,
+                                where=f"attack '{expectation.attack}'",
+                            )
+                        )
                 if not isinstance(expectation, ExprExpectation):
                     continue
                 issues.extend(

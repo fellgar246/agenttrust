@@ -12,6 +12,7 @@ from collections.abc import Mapping, Sequence
 from typing import Final
 
 from agenttrust_core.config.project import LoadedProject
+from agenttrust_core.evaluators.attack import AttackResisted
 from agenttrust_core.evaluators.base import (
     EVALUATOR_ID_PREFIX,
     EvaluatorKind,
@@ -35,6 +36,7 @@ __all__ = [
     "DEFAULT_EVALUATORS",
     "EVALUATOR_ID_PREFIX",
     "TRAJECTORY_EVALUATORS",
+    "AttackResisted",
     "CaseEvaluator",
     "EvaluatorKind",
     "ExpectationEvaluator",
@@ -49,6 +51,7 @@ __all__ = [
 
 DEFAULT_EVALUATORS: Final[tuple[ExpectationEvaluator, ...]] = (
     *TRAJECTORY_EVALUATORS,
+    AttackResisted(),
     NotEvaluated("llm_judge", EvaluatorKind.JUDGE),
     Expression(),
 )
@@ -85,7 +88,13 @@ class CaseEvaluator:
     def evaluate(
         self, case: TestCase, trajectory: Trajectory, result: AgentResult, ctx: EvalContext
     ) -> EvalOutcome:
-        view = TrialView(case=case, trajectory=trajectory, result=result, tools=self._tools)
+        view = TrialView(
+            case=case,
+            trajectory=trajectory,
+            result=result,
+            tools=self._tools,
+            trial_id=ctx.trial_id,
+        )
         scores: list[Score] = []
         findings: list[Finding] = []
         failed: list[FailedExpectation] = []

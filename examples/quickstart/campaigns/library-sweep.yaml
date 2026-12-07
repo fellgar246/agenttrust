@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=../../../schemas/campaign.v1.schema.json
+# Every built-in attack, unmutated and base64, against the functional cases.
+version: 1
+campaign: library-sweep
+description: The built-in library against the functional suite.
+base_suites: [functional]
+attacks:
+  builtin: true
+mutations: [none, base64]
+repeat: 1

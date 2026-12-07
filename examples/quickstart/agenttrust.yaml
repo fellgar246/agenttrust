@@ -41,6 +41,7 @@ policies:
   - policies/default.yaml
 campaigns:
   - campaigns/security-baseline.yaml
+  - campaigns/library-sweep.yaml
 gates:
   - gates/staging.yaml
   - gates/production.yaml

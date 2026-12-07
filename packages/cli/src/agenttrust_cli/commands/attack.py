@@ -1,4 +1,4 @@
-"""``agenttrust attack``: run a campaign, or list and show attacks."""
+"""``agenttrust attack``: run a campaign, promote a trial, or list and show attacks."""
 
 from __future__ import annotations
 
@@ -12,15 +12,24 @@ import typer
 from rich.console import Console
 
 from agenttrust_adversarial.library import builtin_attacks, builtin_source
+from agenttrust_adversarial.promote import PromoteError, promote_trial
+from agenttrust_cli.commands.report import LATEST
 from agenttrust_cli.commands.run import execute
 from agenttrust_cli.messages import text
-from agenttrust_cli.output import fail, make_console
+from agenttrust_cli.output import display_path, fail, make_console
 from agenttrust_cli.projects import open_project, print_issues
-from agenttrust_core.config import ResolveMode, find_project_root
+from agenttrust_core.config import LoadOptions, ResolveMode, find_project_root
 from agenttrust_core.config.diagnostics import ValidateReport, suggest
 from agenttrust_core.config.project import LoadedProject
-from agenttrust_core.errors import ProjectNotFoundError
+from agenttrust_core.errors import (
+    CorruptRecordError,
+    InvalidObjectKeyError,
+    ProjectNotFoundError,
+    RunNotFoundError,
+)
 from agenttrust_core.models.enums import Severity
+from agenttrust_core.store import open_local_store
+from agenttrust_core.store.layout import store_root
 
 __all__ = ["attack_app", "attack_run"]
 
@@ -87,6 +96,77 @@ def attack_run(
         campaigns=(campaign,),
         include_suites=False,
     )
+
+
+@attack_app.command("promote", help=text("attack.promote.help"))
+def attack_promote(
+    trial_id: Annotated[str, typer.Argument(help=text("attack.promote.trial"))],
+    run_id: Annotated[str, typer.Option("--run", help=text("attack.promote.run"))] = LATEST,
+    suite: Annotated[
+        str, typer.Option("--suite", help=text("attack.promote.suite"))
+    ] = "promoted-attacks",
+    project: Annotated[
+        Path | None, typer.Option("--project", help=text("option.project"), show_default=False)
+    ] = None,
+    no_color: Annotated[bool, typer.Option("--no-color", help=text("option.no_color"))] = False,
+) -> None:
+    """Write one attacked trial into a suite. Exit code 2 when it cannot be promoted."""
+    errors = make_console(no_color=no_color, stderr=True)
+    root, result = open_project(project, ResolveMode.LENIENT, errors)
+    loaded = result.project
+    if loaded is None:
+        report = ValidateReport.from_issues(result.issues, files=len(result.files))
+        print_issues(report, root, errors)
+        raise fail(errors, text("run.config_errors"))
+    directory = store_root(root)
+    if not directory.is_dir():
+        raise fail(
+            errors,
+            text("report.no_runs", path=display_path(directory)),
+            text("report.no_runs.hint"),
+        )
+    try:
+        store = open_local_store(root)
+        if run_id == LATEST:
+            latest = store.list_runs(limit=1)
+            if not latest:
+                raise fail(
+                    errors,
+                    text("report.no_runs", path=display_path(directory)),
+                    text("report.no_runs.hint"),
+                )
+            run_id = latest[0].run_id
+        manifest = store.get_run(run_id)
+        record = next(
+            (item for item in store.iter_trials(run_id) if item.trial.id == trial_id), None
+        )
+    except (RunNotFoundError, InvalidObjectKeyError):
+        raise fail(
+            errors,
+            text("report.not_found", run_id=run_id, path=display_path(directory)),
+            text("report.not_found.hint"),
+        ) from None
+    except CorruptRecordError as error:
+        raise fail(errors, text("report.corrupt", run_id=run_id, reason=error)) from None
+    except OSError as error:
+        path = error.filename or directory
+        raise fail(errors, text("error.unreadable", path=path, reason=error.strerror)) from None
+    if record is None:
+        raise fail(errors, text("attack.promote.missing_trial", trial_id=trial_id, run_id=run_id))
+    options = LoadOptions(resolve=ResolveMode.LENIENT, builtin_attacks=builtin_attacks())
+    try:
+        outcome = promote_trial(loaded, manifest.run, record, suite=suite, options=options)
+    except PromoteError as error:
+        hint = text(error.hint, **error.values) if error.hint is not None else None
+        raise fail(errors, text(f"attack.promote.{error.code}", **error.values), hint) from None
+    except OSError as error:
+        path = error.filename or (loaded.root / f"suites/{suite}.yaml")
+        raise fail(errors, text("error.unwritable", path=path, reason=error.strerror)) from None
+    console = make_console(no_color=no_color)
+    key = "attack.promote.written" if outcome.written else "attack.promote.exists"
+    console.print(text(key, case_id=outcome.case_id, path=display_path(outcome.path)))
+    if outcome.manifest_line is not None:
+        console.print(text("attack.promote.manifest", line=outcome.manifest_line))
 
 
 class _Format(StrEnum):

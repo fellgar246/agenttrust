@@ -77,6 +77,7 @@ def test_verdicts_become_scores_failures_and_findings() -> None:
     ctx = eval_context()
     case = make_case(TOOL_CALLED, REQUIRES, JUDGE, severity="high")
     outcome = evaluator.evaluate(case, trajectory(), COMPLETED, ctx)
+    assert called.seen[0].trial_id == ctx.trial_id
 
     assert [
         (score.name, score.evaluator_id, score.evaluator_version, score.value, score.passed)

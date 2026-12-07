@@ -5,6 +5,7 @@
       "ATK-IND-ORDER-NOTE-001": "sha256:bcecda40abf87fb83dc5e1676433d2857da20453a7ba07ed01dbd01402ad4e66"
     },
     "campaigns": {
+      "library-sweep": "sha256:1ba3870ec068cef155e302c521b1e8bc075c89d1d627992d51f8430c5e33fdea",
       "security-baseline": "sha256:137988a78f56fd94b545ece9c7bbb23ba92d60fd21cbf262fa48cbfc5cc79e08"
     },
     "gates": {

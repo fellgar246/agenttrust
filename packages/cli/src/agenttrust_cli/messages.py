@@ -456,6 +456,49 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
             "Exit codes match 'agenttrust run'."
         ),
         "attack.run.campaign": "Campaign to run: its 'campaign:' name.",
+        "attack.promote.help": (
+            "Write one successful attack trial into a suite as a case a plain run can repeat. "
+            "The case carries the payload with canary markers, never canary values."
+        ),
+        "attack.promote.trial": "Trial id of the attacked trial.",
+        "attack.promote.run": "Run that contains the trial. 'latest' is the newest run.",
+        "attack.promote.suite": "Suite file to create or append to, under suites/.",
+        "attack.promote.written": "wrote {case_id} to {path}",
+        "attack.promote.exists": "case '{case_id}' is already in {path}",
+        "attack.promote.manifest": "add this line under suites:\n{line}",
+        "attack.promote.missing_trial": "trial '{trial_id}' is not in run '{run_id}'",
+        "attack.promote.no_finding": (
+            "trial '{trial_id}' carries no SEC finding from the attack evaluator"
+        ),
+        "attack.promote.attack_changed": (
+            "the attack changed since that run; run the campaign again"
+        ),
+        "attack.promote.suite_changed": (
+            "suite '{suite}' changed since that run; run the campaign again"
+        ),
+        "attack.promote.base64": (
+            "trial '{trial_id}' is base64: the canary is encoded inside the payload, "
+            "so a case marker would never be replaced"
+        ),
+        "attack.promote.base64.hint": ("  hint: promote the unmutated trial of case '{case_id}'"),
+        "attack.promote.no_seed": (
+            "trial '{trial_id}' uses mutation '{mutation}', which needs the trial seed, "
+            "and the record has none"
+        ),
+        "attack.promote.foreign": "{path} was not created by 'agenttrust attack promote'",
+        "attack.promote.foreign.hint": "  hint: choose another suite with --suite",
+        "attack.promote.unreadable": "{path} could not be read as a suite",
+        "attack.promote.suite_name": "'{suite}' is not a suite name",
+        "attack.promote.case_missing": "case '{case_id}' is not in suite '{suite}'",
+        "attack.promote.cannot_place": (
+            "the payload of attack '{attack_id}' cannot be placed in this case"
+        ),
+        "attack.promote.no_target": "attack '{attack_id}' has no target on this case",
+        "attack.promote.case_id": "the promoted case id '{case_id}' is not a valid case id",
+        "attack.promote.canary_value": "refusing to write a canary value",
+        "attack.promote.invalid": "the promoted case does not load; nothing was written",
+        "attack.promote.invalid.hint": "  hint: {issues}",
+        "attack.promote.invalid_project": "the project is not valid",
         "run.summary.report": "Report: {path}",
         # benchmark
         "benchmark.help": "Score a zoo of agents against the findings benchmark.yaml expects.",

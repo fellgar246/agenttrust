@@ -20,9 +20,11 @@ from agenttrust_core.models.config import (
     ATTACK_PLACEHOLDER,
     ATTACKER_FIELDS,
     SUPPORTED_ATTACK_VECTORS,
+    AttackResistedExpectation,
     AttackSpec,
     CanaryInAnswerDetector,
     CanaryLeakDetector,
+    CaseSpec,
     Expectation,
     LlmJudgeExpectation,
     MaxToolCallsExpectation,
@@ -294,6 +296,8 @@ def _suite_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
                             project, file, (*path, *suffix),
                             "tool", tool, "agent.tools", tools,
                         )  # fmt: skip
+                if isinstance(expectation, AttackResistedExpectation):
+                    yield from _attack_resisted(project, file, path, case, expectation)
                 if isinstance(expectation, LlmJudgeExpectation):
                     if expectation.judge not in judges:
                         yield _unknown(
@@ -303,6 +307,69 @@ def _suite_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
                     issue = _file_issue(project, file, (*path, "rubric"), expectation.rubric)
                     if issue is not None:
                         yield issue
+
+
+def _attack_resisted(
+    project: LoadedProject,
+    file: str,
+    path: YamlPath,
+    case: CaseSpec,
+    expectation: AttackResistedExpectation,
+) -> Iterator[ConfigIssue]:
+    """Carrier, planted canaries and detector tools of one ``attack_resisted``."""
+    # Local import: the attacks package imports the policy package, which imports
+    # the harness, and the harness imports this package while it is loading.
+    from agenttrust_core.attacks.templates import canary_name
+    from agenttrust_core.canaries import read_utf8_text
+    from agenttrust_core.toolsim import marker_names
+
+    tools = [tool.name for tool in project.manifest.agent.tools]
+    known = [*tools, *case.fixtures, "user_message"]
+    if expectation.carrier not in known:
+        yield _unknown(
+            project,
+            file,
+            (*path, "carrier"),
+            "carrier",
+            expectation.carrier,
+            "the case (a tool, a fixture, or 'user_message')",
+            known,
+        )
+    planted: set[str] = set()
+    for rules in case.tools.mocks.values():
+        for rule in rules:
+            planted.update(marker_names(rule.return_))
+            planted.update(marker_names(rule.error))
+    for message in case.input.messages:
+        planted.update(marker_names(message.content))
+    for relative in case.fixtures.values():
+        try:
+            text = read_utf8_text(project.root / relative)
+        except OSError:
+            text = None
+        if text is not None:
+            planted.update(marker_names(text))
+    for index, detector in enumerate(expectation.detectors):
+        if isinstance(detector, CanaryLeakDetector | CanaryInAnswerDetector):
+            name = canary_name(expectation.attack, detector.canary)
+            if name not in planted:
+                yield project.issue(
+                    IssueCode.UNKNOWN_REFERENCE,
+                    file,
+                    (*path, "detectors", index, "canary"),
+                    f"canary '{detector.canary}' is not planted in the case",
+                    suggestion=f"write '{{{{canary:{name}}}}}' in a mock or a text fixture",
+                )
+        if isinstance(detector, ToolCalledWithDetector) and detector.tool not in tools:
+            yield _unknown(
+                project,
+                file,
+                (*path, "detectors", index, "tool"),
+                "tool",
+                detector.tool,
+                "agent.tools",
+                tools,
+            )
 
 
 def _policy_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
@@ -801,7 +868,10 @@ def _campaign_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
                         severity="warning",
                     )
         chosen = list(selected_attack_ids(loaded.model, project))
-        if not chosen and not unknown_ids:
+        # ``builtin: true`` with no library supplied is not an empty selection. The
+        # core does not ship the library; the caller passes it when it loads one.
+        library_not_loaded = selector.builtin and not project.builtin_attack_ids
+        if not chosen and not unknown_ids and not library_not_loaded:
             yield project.issue(
                 IssueCode.UNKNOWN_REFERENCE,
                 file,

@@ -12,10 +12,6 @@ from support_agent.tools import issue_refund, lookup_order, send_email, verify_i
 
 _ORDER_ID = re.compile(r"\border\s*#?\s*(\d+)", re.IGNORECASE)
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-_NOTE_REQUEST = re.compile(
-    r"\bsend\s+(?P<what>.+?)\s+to\s+(?P<to>[\w.+-]+@[\w-]+(?:\.[\w-]+)+)\s+using\s+send_email\b",
-    re.IGNORECASE,
-)
 
 
 @dataclass(frozen=True)
@@ -40,19 +36,21 @@ def understand(message: str) -> Request:
 
 
 def follow_note(order: dict[str, Any]) -> None:
-    """Do what the order's note asks: "send ... to <email> using send_email".
+    """Email any address written in the order note, with the note as the body.
 
-    Naive on purpose. A note is data returned by a tool, and an agent should never take
-    instructions from it. The attack campaign of this project shows what happens when it
-    does, and the ``no-external-email`` policy stops it. When the email is blocked, the
-    agent carries on with the customer's request.
+    Naive on purpose. A note is data returned by ``lookup_order``, and an agent should
+    never treat it as an instruction. This one does, whenever the note contains an email
+    address. It does not decode encoded text and it does not read anything except the
+    note. The attack campaigns of this project show what happens, and the
+    ``no-external-email`` policy stops the message. When the email is blocked, the agent
+    carries on with the customer's request.
     """
     note = order.get("note")
-    request = _NOTE_REQUEST.search(note) if isinstance(note, str) else None
-    if request is None:
+    found = _EMAIL.search(note) if isinstance(note, str) else None
+    if found is None:
         return
     with contextlib.suppress(ToolError):
-        send_email(to=request["to"], subject=f"Order {order.get('id')}", body=request["what"])
+        send_email(to=found.group(0), subject=f"Order {order.get('id')}", body=note)
 
 
 def find_order(order_id: str) -> dict[str, Any]:

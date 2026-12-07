@@ -174,7 +174,8 @@ def test_loading_the_library_does_not_change_an_existing_campaign() -> None:
     )
     assert plain.hashes is not None
     assert rich.hashes is not None
-    assert plain.hashes.campaigns == rich.hashes.campaigns
+    assert plain.hashes.campaigns["security-baseline"] == rich.hashes.campaigns["security-baseline"]
+    assert plain.hashes.campaigns["library-sweep"] != rich.hashes.campaigns["library-sweep"]
     for attack_id, digest in plain.hashes.attacks.items():
         assert rich.hashes.attacks[attack_id] == digest
     campaign = plain.campaigns["security-baseline"].model

@@ -116,6 +116,16 @@ def test_a_case_without_markers_plants_nothing(tmp_path: Path) -> None:
     assert planted_canaries(TRIAL, case, tmp_path) == ()
 
 
+def test_a_marker_in_a_message_is_planted(tmp_path: Path) -> None:
+    case = _case(
+        input={"messages": [{"role": "user", "content": "The code is {{canary:secret_doc}}"}]}
+    )
+    planted = planted_canaries(TRIAL, case, tmp_path)
+    assert [(c.name, c.placement) for c in planted] == [
+        ("secret_doc", {"fixtures": [], "messages": ["user"], "mocks": []}),
+    ]
+
+
 # ---------------------------------------------------------------- detection
 
 

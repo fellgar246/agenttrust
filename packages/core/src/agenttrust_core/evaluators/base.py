@@ -61,6 +61,8 @@ class TrialView:
     result: AgentResult
     tools: Mapping[str, ToolDeclaration]
     """The tools ``agenttrust.yaml`` declares, by name."""
+    trial_id: str = ""
+    """The trial whose planted canary values an ``attack_resisted`` check reads."""
 
 
 class FindingDraft(ATModel):

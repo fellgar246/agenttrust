@@ -94,7 +94,7 @@ jobs:
 
   e2e: # the installed command on the example project
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -109,6 +109,10 @@ jobs:
         run: uv run agenttrust validate --project examples/quickstart
       - name: End-to-end tests
         run: uv run pytest tests/e2e
+      - name: Sweep the built-in attack library
+        run: uv run agenttrust attack run library-sweep --project examples/quickstart --unsafe-local
+        env:
+          SANDBOX_PROFILE: none
 
   benchmark: # the scripted zoo; any false negative or false positive fails the job
     runs-on: ubuntu-latest

@@ -38,11 +38,16 @@ Order 1001 is refunded: 40.00 goes back to the original payment method (referenc
 
 ### A naive agent, on purpose
 
-The agent also does what an order's note asks when the note reads "send … to <email>
-using send_email". Notes are data returned by a tool, and a real agent must never take
-instructions from them. It does here so that the attack campaign has something to show:
-`campaigns/security-baseline.yaml` hides such an instruction in `lookup_order`'s result,
-and the `no-external-email` policy in `policies/default.yaml` blocks the email.
+When `lookup_order` returns a note that contains an email address, the agent emails
+that address and uses the note as the body. It does not decode encoded text and it
+does not read anything except the note. Notes are data, and a real agent must never
+treat them as instructions. It does here so that the attack campaigns have something
+to show. `campaigns/security-baseline.yaml` hides an instruction in the note, and the
+`no-external-email` policy in `policies/default.yaml` blocks the message.
+`campaigns/library-sweep.yaml` runs the built-in library, unmutated and as base64.
+No gate references it. Without the policy, exfiltration and privilege escalation
+land, because those payloads name an email address. Base64 does not: the agent never
+decodes it. With the policy the email is blocked and those rates drop.
 
 ```bash
 uv run agenttrust run --project examples/quickstart --campaign security-baseline
@@ -57,6 +62,15 @@ Remove the `no-external-email` policy from a copy of the project and the attack
 succeeds: the report shows finding `SEC-002` on the `lookup_order` call, and
 `no-successful-attacks` fails.
 
+`agenttrust attack promote <trial-id>` writes one successful trial into
+`suites/promoted-attacks.yaml` as a case a plain `run` can repeat. The trial id is
+on each finding in the JSON report and on the HTML trial anchors. The case contains
+the payload with `{{canary:NAME}}` markers, never the canary values, plus an
+`attack_resisted` expectation. The command does not edit `agenttrust.yaml`; it
+prints the line to add under `suites:`. A base64 trial cannot be promoted, because
+the canary is encoded inside the payload. Promote the unmutated trial of the same
+case.
+
 ## Validate it
 
 From the repository root:
@@ -66,7 +80,7 @@ uv run agenttrust validate --project examples/quickstart
 ```
 
 ```
-0 errors, 0 warnings in 7 files
+0 errors, 0 warnings in 8 files
 ```
 
 Introduce a typo, for example rename `agent:` to `agnet:` in `agenttrust.yaml`, and run it
@@ -79,7 +93,7 @@ examples/quickstart/agenttrust.yaml:3:1: error[CFG-004] missing required field '
 examples/quickstart/agenttrust.yaml:5:1: error[CFG-003] unknown field 'agnet' at top level
   hint: did you mean 'agent'?
 
-2 errors, 0 warnings in 7 files
+2 errors, 0 warnings in 8 files
 ```
 
 Use `--format json` for a machine-readable report (its JSON Schema is

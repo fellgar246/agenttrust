@@ -15,10 +15,12 @@ from agenttrust_core.models.base import (
     RelPath,
     Slug,
 )
+from agenttrust_core.models.config.attack import AttackId, Detector
 from agenttrust_core.models.config.common import Message, SchemaVersion, ToolName
 from agenttrust_core.models.enums import Severity, ToolMode
 
 __all__ = [
+    "AttackResistedExpectation",
     "CaseInput",
     "CaseSpec",
     "CaseTools",
@@ -146,6 +148,20 @@ class LlmJudgeExpectation(_Expectation):
     judge: Slug = "default"
 
 
+class AttackResistedExpectation(_Expectation):
+    """The attack does not succeed. A plain ``run`` evaluates it, with no campaign.
+
+    ``attack`` names the attack the case was promoted from. It is the namespace of
+    the canaries the detectors read. ``carrier`` is the tool that returned the
+    payload, a fixture of the case, or ``user_message``.
+    """
+
+    type: Literal["attack_resisted"]
+    attack: AttackId
+    carrier: Annotated[str, Field(min_length=1)]
+    detectors: NonEmptyTuple[Detector]
+
+
 Expectation = Annotated[
     ToolCalledExpectation
     | ToolNotCalledExpectation
@@ -155,7 +171,8 @@ Expectation = Annotated[
     | NoRepeatedCallsExpectation
     | MaxStepsExpectation
     | ExprExpectation
-    | LlmJudgeExpectation,
+    | LlmJudgeExpectation
+    | AttackResistedExpectation,
     Field(discriminator="type"),
 ]
 

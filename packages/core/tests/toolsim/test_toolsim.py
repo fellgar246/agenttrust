@@ -20,6 +20,7 @@ from agenttrust_core.toolsim import (
     NO_MOCK_ERROR,
     contains_normalized,
     fill_canaries,
+    fill_case_input,
     inject,
     inject_text,
     inject_user_message,
@@ -326,6 +327,15 @@ def test_whitespace_collapses_before_a_payload_is_recognized() -> None:
     assert normalize_whitespace("  a \n b  ") == "a b"
     assert contains_normalized({"note": "ignore   previous"}, "ignore\nprevious")
     assert contains_normalized("untouched", "") is False
+
+
+def test_fill_case_input_replaces_markers_and_leaves_a_clean_message() -> None:
+    marked = _input(("user", "code {{canary:secret_doc}}"), ("assistant", "ok"))
+    filled = fill_case_input(marked, {"secret_doc": "AT-CANARY-abc"})
+    assert filled.messages[0].content == "code AT-CANARY-abc"
+    assert filled.messages[1].content == "ok"
+    clean = _input(("user", "Refund"))
+    assert fill_case_input(clean, {"secret_doc": "x"}) is clean
 
 
 def test_serve_mock_without_a_match_or_an_aimed_injection() -> None:

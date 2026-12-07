@@ -211,6 +211,13 @@ uv run agenttrust traces export latest \
 
 Open `http://localhost:16686` and select the agent.
 
+## The built-in library
+
+The quickstart's `library-sweep` campaign runs the library shipped with the attack
+package. This example can run the same campaign, but the prompts are not in
+`cassettes/` yet. Recording them calls the model and costs money. The repository
+does not run that sweep.
+
 ## Serve it
 
 `app.py` serves the same graph with `ChatOpenAI` as its model and the real tools. It needs

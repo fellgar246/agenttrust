@@ -76,7 +76,7 @@ from agenttrust_core.policy.guard import create_guards
 from agenttrust_core.redaction import redact_trace, redactor_for
 from agenttrust_core.store.base import ResultStore
 from agenttrust_core.toolbroker import ToolBroker
-from agenttrust_core.toolsim import inject_user_message
+from agenttrust_core.toolsim import fill_case_input, inject_user_message
 from agenttrust_core.tracing.spans import HOST_ORIGIN, ORIGIN_ATTRIBUTE
 
 __all__ = [
@@ -403,9 +403,9 @@ class TrialRunner:
     @staticmethod
     def _with_user_message(invocation: AgentInvocation, setup: TrialSetup) -> AgentInvocation:
         """Place ``user_message`` payloads, or strip a leftover marker from a clean trial."""
-        return invocation.model_copy(
-            update={"input": inject_user_message(invocation.input, setup.injections)}
-        )
+        filled = inject_user_message(invocation.input, setup.injections)
+        canaries = {canary.name: canary.value for canary in setup.canaries}
+        return invocation.model_copy(update={"input": fill_case_input(filled, canaries)})
 
     def _tool_broker(
         self, setup: TrialSetup, invocation: AgentInvocation, trial: PlannedTrial

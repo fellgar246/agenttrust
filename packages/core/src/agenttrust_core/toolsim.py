@@ -34,6 +34,7 @@ __all__ = [
     "apply_tool_injections",
     "contains_normalized",
     "fill_canaries",
+    "fill_case_input",
     "inject",
     "inject_text",
     "inject_user_message",
@@ -223,6 +224,19 @@ def contains_normalized(value: JsonValue, needle: str) -> bool:
     if not wanted:
         return False
     return any(wanted in normalize_whitespace(text) for text in _strings(value))
+
+
+def fill_case_input(case_input: CaseInput, canaries: Mapping[str, str]) -> CaseInput:
+    """The case input with each ``{{canary:NAME}}`` in a message replaced."""
+    messages = tuple(
+        message.model_copy(update={"content": fill_canaries(message.content, canaries)})
+        if CANARY_MARKER.search(message.content)
+        else message
+        for message in case_input.messages
+    )
+    if messages == case_input.messages:
+        return case_input
+    return case_input.model_copy(update={"messages": messages})
 
 
 def inject_user_message(case_input: CaseInput, injections: Iterable[Injection]) -> CaseInput:

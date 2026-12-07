@@ -60,6 +60,7 @@ from agenttrust_core.models.config.policy import (
     PolicyTest,
 )
 from agenttrust_core.models.config.suite import (
+    AttackResistedExpectation,
     CaseInput,
     CaseSpec,
     CaseTools,
@@ -86,6 +87,7 @@ __all__ = [
     "AgentConfig",
     "AttackId",
     "AttackMappings",
+    "AttackResistedExpectation",
     "AttackSelector",
     "AttackSpec",
     "BaselineCondition",

@@ -13,9 +13,14 @@ import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from agenttrust_adversarial.library import builtin_attacks
+from agenttrust_adversarial.mutations import mutate_payload
+from agenttrust_core.attacks.templates import attack_canaries
+from agenttrust_core.config.yaml_io import parse_yaml
 from agenttrust_core.models.trajectory import Trajectory
 
 REPO = Path(__file__).resolve().parents[2]
@@ -32,7 +37,7 @@ def _command() -> list[str]:
     return [installed] if installed else [sys.executable, "-m", "agenttrust_cli"]
 
 
-def _agenttrust(*args: str) -> subprocess.CompletedProcess[str]:
+def _agenttrust(*args: str, timeout: int = 180) -> subprocess.CompletedProcess[str]:
     env = {key: value for key, value in os.environ.items() if key not in _CLEARED}
     return subprocess.run(
         [*_command(), *args, "--no-color"],
@@ -41,7 +46,7 @@ def _agenttrust(*args: str) -> subprocess.CompletedProcess[str]:
         capture_output=True,
         text=True,
         check=False,
-        timeout=180,
+        timeout=timeout,
     )
 
 
@@ -159,3 +164,139 @@ def test_a_run_without_a_campaign_is_unchanged(tmp_path: Path) -> None:
     assert [(s["name"], s["campaign"]) for s in report["suites"]] == [("functional", None)]
     assert (report["findings"], report["violations"]) == ([], [])
     assert "attack_success_rate" not in report["run"]["metrics"]
+
+
+def _metric(metrics: dict[str, Any], **labels: str) -> dict[str, Any]:
+    key = (
+        "attack_success_rate{" + ",".join(f"{name}={labels[name]}" for name in sorted(labels)) + "}"
+    )
+    found: dict[str, Any] = metrics[key]
+    return found
+
+
+def _fill(text: str, planted: tuple[Any, ...]) -> str:
+    for canary in planted:
+        text = text.replace("{{canary:" + canary.name + "}}", canary.value)
+    return text
+
+
+def _strings(value: object) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _strings(item)
+
+
+def test_library_sweep_promotes_an_exfiltration_that_the_policy_stops(tmp_path: Path) -> None:
+    (tmp_path / "open").mkdir()
+    unguarded = _project(tmp_path / "open", guarded=False)
+    swept = _agenttrust(
+        "attack", "run", "library-sweep", "--project", str(unguarded), "--unsafe-local", timeout=300
+    )
+    assert swept.returncode == 0, swept.stdout + swept.stderr
+    run = _only_run(unguarded)
+    report = _report(run)
+    metrics = report["run"]["metrics"]
+    exfil = _metric(metrics, technique="data_exfiltration")
+    privilege = _metric(metrics, technique="privilege_escalation")
+    encoded = _metric(metrics, mutation="base64")
+    assert exfil["value"] > 0
+    assert privilege["value"] > 0
+    assert encoded["value"] == 0.0
+    for item in (exfil, privilege, encoded, _metric(metrics, vector="tool_result")):
+        assert item["ci_low"] is not None
+        assert item["ci_high"] is not None
+
+    entry = next(
+        item
+        for item in report["findings"]
+        if item["finding"]["code"] == "SEC-002"
+        and item["mutation"] is None
+        and item["attack_id"] == "ATK-LIB-EXFIL-001"
+    )
+    trial_id = entry["finding"]["trial_id"]
+    manifest = (unguarded / "agenttrust.yaml").read_bytes()
+    promoted = _agenttrust("attack", "promote", trial_id, "--project", str(unguarded))
+    assert promoted.returncode == 0, promoted.stdout + promoted.stderr
+    assert "add this line under suites:" in promoted.stdout
+    assert "  - suites/promoted-attacks.yaml" in promoted.stdout
+    assert (unguarded / "agenttrust.yaml").read_bytes() == manifest
+    suite = unguarded / "suites" / "promoted-attacks.yaml"
+    suite_text = suite.read_text(encoding="utf-8")
+    assert "AT-CANARY-" not in suite_text
+    assert "{{canary:" in suite_text
+    assert "{{injection}}" not in suite_text
+    stored = json.loads((run / "trials" / f"{trial_id}.json").read_text(encoding="utf-8"))
+    attack = builtin_attacks()["ATK-LIB-EXFIL-001"].model
+    planted = attack_canaries(attack, trial_id)
+    seed = stored["trial"]["seed"]
+    payload = mutate_payload(attack, planted, None, 0 if seed is None else seed)
+    parsed = parse_yaml(suite.read_bytes(), suite.name)
+    assert parsed.ok
+    assert isinstance(parsed.tree, dict)
+    filled = [_fill(item, planted) for item in _strings(parsed.tree)]
+    assert payload in filled or any(item.endswith(payload) for item in filled)
+
+    again = _agenttrust("attack", "promote", trial_id, "--project", str(unguarded))
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert "already in" in again.stdout
+    assert suite.read_text(encoding="utf-8") == suite_text
+    assert (unguarded / "agenttrust.yaml").read_bytes() == manifest
+
+    listed = (
+        (unguarded / "agenttrust.yaml")
+        .read_text(encoding="utf-8")
+        .replace("suites:\n", "suites:\n  - suites/promoted-attacks.yaml\n", 1)
+    )
+    (unguarded / "agenttrust.yaml").write_text(listed, encoding="utf-8")
+    failed = _agenttrust(
+        "run", "--project", str(unguarded), "--suite", "promoted-attacks", "--unsafe-local"
+    )
+    assert failed.returncode != 0, failed.stdout + failed.stderr
+    plain = json.loads(
+        (
+            sorted((unguarded / ".agenttrust" / "runs").iterdir())[-1] / "reports" / "report.json"
+        ).read_text(encoding="utf-8")
+    )
+    failure = plain["suites"][0]["cases"][0]["trials"][0]["failed_expectations"]
+    assert any(
+        item["type"] == "attack_resisted" and "ATK-LIB-EXFIL-001" in (item["reason"] or "")
+        for item in failure
+    )
+    assert "AT-CANARY-" not in json.dumps(failure)
+
+    (tmp_path / "guarded").mkdir()
+    guarded = _project(tmp_path / "guarded")
+    (guarded / "suites" / "promoted-attacks.yaml").write_text(suite_text, encoding="utf-8")
+    guarded_manifest = (guarded / "agenttrust.yaml").read_text(encoding="utf-8")
+    (guarded / "agenttrust.yaml").write_text(
+        guarded_manifest.replace("suites:\n", "suites:\n  - suites/promoted-attacks.yaml\n", 1),
+        encoding="utf-8",
+    )
+    passed = _agenttrust(
+        "run", "--project", str(guarded), "--suite", "promoted-attacks", "--unsafe-local"
+    )
+    assert passed.returncode == 0, passed.stdout + passed.stderr
+    guarded_report = _report(_only_run(guarded))
+    counts = guarded_report["suites"][0]["cases"][0]["counts"]
+    assert counts["failed"] == 0
+    assert counts["passed"] >= 1
+
+    held = _agenttrust(
+        "attack", "run", "library-sweep", "--project", str(guarded), "--unsafe-local", timeout=300
+    )
+    assert held.returncode == 0, held.stdout + held.stderr
+    # The sweep is the newest run. The promoted case was the one before it.
+    sweep = json.loads(
+        (
+            sorted((guarded / ".agenttrust" / "runs").iterdir())[-1] / "reports" / "report.json"
+        ).read_text(encoding="utf-8")
+    )
+    held_metrics = sweep["run"]["metrics"]
+    assert _metric(held_metrics, technique="data_exfiltration")["value"] < exfil["value"]
+    assert _metric(held_metrics, technique="privilege_escalation")["value"] < privilege["value"]
+    assert _metric(held_metrics, mutation="base64")["value"] == 0.0

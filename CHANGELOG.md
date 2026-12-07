@@ -5,6 +5,12 @@ before 1.0, a minor version may change a contract, and its notes say so.
 
 ## Unreleased
 
+- `agenttrust attack promote` writes a successful attack trial into a suite as a
+  case a plain `run` can repeat. The case carries the payload with `{{canary:NAME}}`
+  markers and an `attack_resisted` expectation. A `base64` trial cannot be promoted:
+  the canary is encoded inside the payload. The command does not edit
+  `agenttrust.yaml`. The quickstart's `library-sweep` campaign runs the built-in
+  library, unmutated and base64, and is not part of a gate.
 - A campaign opts into the built-in attack library with `attacks.builtin`.
   `agenttrust attack list` and `agenttrust attack show` browse attacks without a
   store. **Contract:** `mappings` accepts only `owasp_llm`, `owasp_agentic` and
