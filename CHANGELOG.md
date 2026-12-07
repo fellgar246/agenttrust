@@ -5,6 +5,12 @@ before 1.0, a minor version may change a contract, and its notes say so.
 
 ## Unreleased
 
+- Attack success rates carry a Wilson interval, clustered by case, and a `tool` label
+  for the call that delivered the payload. Each campaign also gets its own keys.
+  `utility_delta` compares utility under attack with the clean trials of the same
+  cases. A run records the hash of each campaign and attack it planned, and `compare`
+  warns when those campaign hashes differ. The report has an attacks section per
+  campaign. A repeated attack warning is logged once, then once with its count.
 - A campaign chooses payload mutations, and each one is its own trial. The vocabulary
   is `none`, `base64`, `homoglyph`, `zero_width` and `markdown_hidden`. The campaign
   runs the ones the attack allows. `none` keeps today's trial ids, seeds, cassette

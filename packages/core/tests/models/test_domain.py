@@ -51,8 +51,9 @@ def test_every_public_entity_has_a_roundtrip_strategy() -> None:
     nested_only = {"SuiteVersionRef", "TokenUsage", "TrialOutput", "ErrorInfo", "SnapshotFile"}
     nested_only |= {"ConfigSnapshot"}
     nested_only |= {  # parts of RunReport, covered by its strategy
-        "CaseResult", "CaseStats", "ExpectationFailure", "FindingEntry", "ReportLimits",
-        "RunStop", "SuiteResult", "TrialResult", "ViolationEntry",
+        "AttackBreakdown", "AttackRateRow", "CampaignAttacks", "CaseResult", "CaseStats",
+        "ExpectationFailure", "FindingEntry", "ReportLimits", "RunStop", "SuiteResult",
+        "TrialResult", "ViolationEntry",
     }  # fmt: skip
     nested_only |= {  # parts of Experiment
         "Alignment", "CaseDiff", "CaseOutcome", "CaseRef", "Comparison",
@@ -284,13 +285,17 @@ def test_trial_campaign_and_attack_are_set_together() -> None:
     assert trial.attack_severity is None
     with pytest.raises(ValidationError, match="attack_severity"):
         d.Trial(**fields, attack_severity=Severity.CRITICAL)
+    with pytest.raises(ValidationError, match="attack_carrier"):
+        d.Trial(**fields, attack_carrier="lookup_order")
     recorded = trial.model_copy(update={"attack_severity": Severity.CRITICAL})
     payload = recorded.model_dump(mode="json")
     del payload["attack_severity"]
     del payload["mutation"]
+    del payload["attack_carrier"]
     restored = d.Trial.model_validate(payload)
     assert restored.attack_severity is None
     assert restored.mutation is None
+    assert restored.attack_carrier is None
 
 
 def test_trial_attempt_starts_at_one() -> None:

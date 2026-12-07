@@ -54,6 +54,9 @@ from agenttrust_core.models.domain.persistence import (
     VariableUse,
 )
 from agenttrust_core.models.domain.report import (
+    AttackBreakdown,
+    AttackRateRow,
+    CampaignAttacks,
     CaseResult,
     CaseStats,
     ExpectationFailure,
@@ -82,9 +85,12 @@ __all__ = [
     "AgentVersion",
     "AgentVersionId",
     "Alignment",
+    "AttackBreakdown",
+    "AttackRateRow",
     "BenchmarkResult",
     "BenchmarkRun",
     "CalibrationUse",
+    "CampaignAttacks",
     "CaseDiff",
     "CaseOutcome",
     "CaseRef",

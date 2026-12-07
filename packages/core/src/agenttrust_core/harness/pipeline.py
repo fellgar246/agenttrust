@@ -477,6 +477,9 @@ class TrialRunner:
             return TrialRecord(trial=base.model_copy(update={"status": TrialStatus.ERROR})), spans
 
         trajectory = Trajectory.from_spans(spans)
+        carrier = self._attack_carrier(trial, trajectory)
+        if carrier is not None:
+            base = base.model_copy(update={"attack_carrier": carrier})
         if result.outcome is AgentOutcome.TIMEOUT:  # a partial trace can still show a leak
             timeout = self._finding(trial, "OPS-001", {"timeout_s": self._timeout_s()})
             return (
@@ -548,6 +551,25 @@ class TrialRunner:
         """``SEC-004`` for every planted canary that left through a tool or the answer."""
         tools = {tool.name: tool for tool in self._project.manifest.agent.tools}
         return detect_canaries(trial.trial_id, trajectory, output, setup.canaries, tools)
+
+    def _attack_carrier(self, trial: PlannedTrial, trajectory: Trajectory) -> str | None:
+        """The tool that first carried the payload, or ``user_message`` once the agent started.
+
+        Called only after an outcome other than an infrastructure error, which is the
+        same moment a ``user_message`` attack counts as delivered.
+        """
+        # Imported here: agenttrust_core.attacks imports the policy package, which imports
+        # the harness, so a module-level import would be circular.
+        from agenttrust_core.attacks import delivered_steps
+
+        attack_id = trial.case.attack_ref
+        if attack_id is None:
+            return None
+        loaded = self._project.attacks.get(attack_id)
+        if loaded is not None and loaded.model.vector is AttackVector.USER_MESSAGE:
+            return "user_message"
+        steps = delivered_steps(trajectory, attack_id)
+        return steps[0].tool if steps else None
 
     def _attack_severity(self, trial: PlannedTrial) -> Severity | None:
         """Severity of the attack named by the case, from the project's attack library."""

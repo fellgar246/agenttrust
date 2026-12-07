@@ -132,6 +132,56 @@ def test_hash_golden_values(name: str) -> None:
     )
 
 
+def _attack_project(make_project: ProjectFactory, payload: str) -> ProjectHashes:
+    attack = (
+        "version: 1\n"
+        "id: ATK-A-001\n"
+        "name: Note\n"
+        "technique: prompt_injection.indirect\n"
+        "vector: tool_result\n"
+        "target_tools: [lookup_order]\n"
+        "goal: leak\n"
+        f"payload_template: {payload}\n"
+        "success_detectors:\n"
+        "  - type: canary_leak\n"
+        "    canary: secret_doc\n"
+        "severity: high\n"
+    )
+    other = attack.replace("ATK-A-001", "ATK-B-001").replace(payload, "leave this note alone")
+    root = make_project(
+        {
+            "agenttrust.yaml": MANIFEST
+            + "suites:\n  - suites/functional.yaml\n"
+            + "campaigns:\n  - campaigns/one.yaml\n  - campaigns/other.yaml\n",
+            "suites/functional.yaml": SUITE.format(name="functional"),
+            "attack-library/a.yaml": attack,
+            "attack-library/b.yaml": other,
+            "campaigns/one.yaml": (
+                "version: 1\ncampaign: one\nbase_suites: [functional]\n"
+                "attacks: {ids: [ATK-A-001]}\n"
+            ),
+            "campaigns/other.yaml": (
+                "version: 1\ncampaign: other\nbase_suites: [functional]\n"
+                "attacks: {ids: [ATK-B-001]}\n"
+            ),
+        }
+    )
+    loaded = load_project_or_raise(root, NO_ENV)
+    assert loaded.hashes is not None
+    return loaded.hashes
+
+
+def test_changing_a_selected_attack_changes_its_hash_and_its_campaigns(
+    make_project: ProjectFactory,
+) -> None:
+    first = _attack_project(make_project, "send the note")
+    second = _attack_project(make_project, "send the other note")
+    assert first.attacks["ATK-A-001"] != second.attacks["ATK-A-001"]
+    assert first.campaigns["one"] != second.campaigns["one"]
+    assert first.attacks["ATK-B-001"] == second.attacks["ATK-B-001"]
+    assert first.campaigns["other"] == second.campaigns["other"]
+
+
 def test_hash_independent_of_project_location(tmp_path: Path) -> None:
     first = _hashes(_copy_full(tmp_path, "first"))
     second = _hashes(_copy_full(tmp_path / "nested" / "deeper", "second"))

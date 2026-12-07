@@ -21,7 +21,14 @@ from markupsafe import Markup, escape
 from pydantic import JsonValue
 
 from agenttrust_core import __version__
-from agenttrust_core.models.domain import CaseResult, CaseStats, MetricValue, RunReport, TrialResult
+from agenttrust_core.models.domain import (
+    CampaignAttacks,
+    CaseResult,
+    CaseStats,
+    MetricValue,
+    RunReport,
+    TrialResult,
+)
 from agenttrust_core.models.enums import FindingCategory, RunStatus, Severity, TrialStatus
 from agenttrust_core.models.trajectory import Step, Trajectory
 from agenttrust_core.reporting.formatting import (
@@ -193,6 +200,30 @@ class _TraceView:
 
 
 @dataclass(frozen=True)
+class _AttackRow:
+    name: str
+    rate: str
+    interval: str
+    n: str
+
+
+@dataclass(frozen=True)
+class _AttackTable:
+    title: str
+    rows: tuple[_AttackRow, ...]
+
+
+@dataclass(frozen=True)
+class _AttackSection:
+    campaign: str
+    summary: str
+    utility: str | None
+    delta: str | None
+    tables: tuple[_AttackTable, ...]
+    skipped: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class _View:
     report: RunReport
     run_state: str
@@ -202,6 +233,7 @@ class _View:
     kpis: tuple[_Kpi, ...]
     suite_rows: tuple[tuple[str, tuple[str, ...]], ...]
     tag_rows: tuple[tuple[str, tuple[str, ...]], ...]
+    attacks: tuple[_AttackSection, ...]
     cases: tuple[_CaseRow, ...]
     severity_counts: tuple[tuple[str, int], ...]
     findings: tuple[tuple[str, ...], ...]
@@ -401,6 +433,72 @@ def _case_figures(stats: CaseStats | None) -> tuple[str, str, str]:
     return format_percent(stats.success_rate), format_wilson(stats.ci_low, stats.ci_high), repeats
 
 
+def _attack_summary(section: CampaignAttacks) -> str:
+    if section.success_rate is None or section.success_n is None:
+        return "No attack was delivered."
+    shown = format_percent(section.success_rate)
+    if section.success_low is not None and section.success_high is not None:
+        shown = f"{shown} ({format_wilson(section.success_low, section.success_high)})"
+    successes = 0 if section.successes is None else section.successes
+    blocked = 0 if section.blocked is None else section.blocked
+    counted = f"n = {section.success_n}"
+    return f"Attack success {shown}, {counted}. {successes} succeeded, {blocked} blocked."
+
+
+def _attack_utility(section: CampaignAttacks) -> str | None:
+    if section.utility_under_attack is None:
+        return None
+    n = "" if section.utility_n is None else f", n = {section.utility_n}"
+    return f"Utility under attack {format_percent(section.utility_under_attack)}{n}."
+
+
+def _attack_delta(section: CampaignAttacks) -> str | None:
+    if section.utility_delta is None:
+        return None
+    shown = format_percent(section.utility_delta)
+    if section.utility_delta_low is not None and section.utility_delta_high is not None:
+        low = format_percent(section.utility_delta_low)
+        high = format_percent(section.utility_delta_high)
+        shown = f"{shown} ({low}..{high})"
+    n = "" if section.utility_delta_n is None else f", n = {section.utility_delta_n} paired cases"
+    return f"Utility delta {shown}{n}."
+
+
+def _attack_sections(report: RunReport) -> tuple[_AttackSection, ...]:
+    sections = []
+    for section in report.attacks:
+        tables = tuple(
+            _AttackTable(
+                title=table.label,
+                rows=tuple(
+                    _AttackRow(
+                        name=row.name,
+                        rate=format_percent(row.rate),
+                        interval=(
+                            format_wilson(row.ci_low, row.ci_high)
+                            if row.ci_low is not None and row.ci_high is not None
+                            else "no confidence interval"
+                        ),
+                        n=str(row.n),
+                    )
+                    for row in table.rows
+                ),
+            )
+            for table in section.tables
+        )
+        sections.append(
+            _AttackSection(
+                campaign=section.campaign,
+                summary=_attack_summary(section),
+                utility=_attack_utility(section),
+                delta=_attack_delta(section),
+                tables=tables,
+                skipped=section.skipped,
+            )
+        )
+    return tuple(sections)
+
+
 def _view(report: RunReport, trajectories: Mapping[str, Trajectory], now: datetime) -> _View:
     counts = report.run.counts
     counted = counts.passed + counts.failed + counts.timeout
@@ -466,6 +564,7 @@ def _view(report: RunReport, trajectories: Mapping[str, Trajectory], now: dateti
         kpis=_kpis(report.run.metrics),
         suite_rows=_suite_rows(report),
         tag_rows=_tag_rows(report),
+        attacks=_attack_sections(report),
         cases=tuple(cases),
         severity_counts=tuple(
             (severity.value, severities.count(severity))

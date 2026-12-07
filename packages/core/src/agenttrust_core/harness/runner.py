@@ -17,6 +17,7 @@ from typing import Annotated, Final, Protocol
 
 from pydantic import Field
 
+from agenttrust_core.config.hashing import ProjectHashes
 from agenttrust_core.config.project import LoadedProject
 from agenttrust_core.harness.environment import ci_provider, git_info, run_env
 from agenttrust_core.harness.metrics import aggregate, cost_summary, trial_counts
@@ -123,6 +124,24 @@ def _beat(store: ResultStore, run_id: str, interval: float, done: threading.Even
                 logged = True
 
 
+def _recorded_versions(
+    plan: RunPlan, hashes: ProjectHashes
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Campaigns the plan runs, and the attacks those campaigns planned."""
+    campaign_names = sorted({trial.campaign for trial in plan.trials if trial.campaign is not None})
+    attack_ids = sorted(
+        {
+            trial.case.attack_ref
+            for trial in plan.trials
+            if trial.campaign is not None and trial.case.attack_ref is not None
+        }
+    )
+    return (
+        {name: hashes.campaigns[name] for name in campaign_names},
+        {attack_id: hashes.attacks[attack_id] for attack_id in attack_ids},
+    )
+
+
 def start_run(
     project: LoadedProject, store: ResultStore, plan: RunPlan, options: RunOptions
 ) -> RunManifest:
@@ -132,6 +151,7 @@ def start_run(
         raise ValueError("the project has no config hashes; load it without errors first")
     snapshot = config_snapshot(project)
     started = _now()
+    campaigns, attacks = _recorded_versions(plan, hashes)
     run = Run(
         id=plan.run_id,
         project=project.manifest.project,
@@ -141,6 +161,8 @@ def start_run(
         ),
         policy_set_versions=dict(hashes.policy_sets),
         gate_versions=dict(hashes.gates),
+        campaign_versions=campaigns,
+        attack_versions=attacks,
         sandbox_profile=project.manifest.sandbox.profile,
         seed=plan.seed,
         cassettes_lock=options.cassettes_lock,

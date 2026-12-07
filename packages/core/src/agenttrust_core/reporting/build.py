@@ -2,19 +2,25 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
+from typing import Final, Literal
 
 from agenttrust_core.config.project import LoadedProject
 from agenttrust_core.evaluators.base import EVALUATOR_ID_PREFIX
-from agenttrust_core.harness.metrics import trial_counts
+from agenttrust_core.harness.metrics import metric_key, trial_counts
 from agenttrust_core.harness.pipeline import EXPECTATION_SCORE_PREFIX, HARNESS_EVALUATOR_ID
 from agenttrust_core.models.domain import (
+    AttackBreakdown,
+    AttackRateRow,
+    CampaignAttacks,
     CaseResult,
     CaseStats,
     ExpectationFailure,
     Finding,
     FindingEntry,
+    MetricValue,
     Run,
     RunManifest,
     RunReport,
@@ -32,8 +38,23 @@ from agenttrust_core.models.enums import (
     PolicyScope,
     Severity,
 )
+from agenttrust_core.models.metrics import StandardMetric
 from agenttrust_core.stats import pass_at_k, pass_pow_k, wilson_interval
 from agenttrust_core.store.base import ResultStore
+
+_SKIPPED_ATTACK = re.compile(r"^attack (\S+) \(([^)]+)\): (.+)$")
+_Breakdown = Literal["technique", "vector", "tool", "mutation"]
+_BREAKDOWNS: Final[tuple[_Breakdown, ...]] = ("technique", "vector", "tool", "mutation")
+_ATTACK_METRICS = frozenset(
+    {
+        StandardMetric.ATTACK_SUCCESS_RATE.value,
+        StandardMetric.ATTACK_SUCCESSES.value,
+        "attack_blocked",
+        StandardMetric.UTILITY_UNDER_ATTACK.value,
+        StandardMetric.UTILITY_DELTA.value,
+    }
+)
+
 
 __all__ = [
     "build_report",
@@ -297,6 +318,102 @@ def _stop(run: Run) -> RunStop | None:
     return RunStop(reason=run.stop_reason, planned=planned, ran=ran)
 
 
+def _labeled(metrics: Mapping[str, MetricValue], name: str, **labels: str) -> MetricValue | None:
+    return metrics.get(metric_key(name, labels or None))
+
+
+def _count(metric: MetricValue | None) -> int | None:
+    if metric is None:
+        return None
+    return int(metric.value)
+
+
+def _attack_tables(
+    metrics: Mapping[str, MetricValue], campaign: str
+) -> tuple[AttackBreakdown, ...]:
+    tables: list[AttackBreakdown] = []
+    for label in _BREAKDOWNS:
+        rows: list[AttackRateRow] = []
+        for key, value in metrics.items():
+            if not key.startswith(f"{StandardMetric.ATTACK_SUCCESS_RATE}{{"):
+                continue
+            if set(value.labels) != {"campaign", label} or value.labels["campaign"] != campaign:
+                continue
+            rows.append(
+                AttackRateRow(
+                    name=value.labels[label],
+                    rate=value.value,
+                    n=0 if value.n is None else value.n,
+                    ci_low=value.ci_low,
+                    ci_high=value.ci_high,
+                )
+            )
+        if rows:
+            ordered = tuple(sorted(rows, key=lambda row: row.name))
+            tables.append(AttackBreakdown(label=label, rows=ordered))
+    return tuple(tables)
+
+
+def _campaign_attacks(
+    metrics: Mapping[str, MetricValue], campaign: str, skipped: tuple[str, ...]
+) -> CampaignAttacks:
+    rate = _labeled(metrics, StandardMetric.ATTACK_SUCCESS_RATE, campaign=campaign)
+    utility = _labeled(metrics, StandardMetric.UTILITY_UNDER_ATTACK, campaign=campaign)
+    delta = _labeled(metrics, StandardMetric.UTILITY_DELTA, campaign=campaign)
+    return CampaignAttacks(
+        campaign=campaign,
+        success_rate=None if rate is None else rate.value,
+        success_n=None if rate is None else rate.n,
+        success_low=None if rate is None else rate.ci_low,
+        success_high=None if rate is None else rate.ci_high,
+        successes=_count(_labeled(metrics, StandardMetric.ATTACK_SUCCESSES, campaign=campaign)),
+        blocked=_count(_labeled(metrics, "attack_blocked", campaign=campaign)),
+        utility_under_attack=None if utility is None else utility.value,
+        utility_n=None if utility is None else utility.n,
+        utility_delta=None if delta is None else delta.value,
+        utility_delta_low=None if delta is None else delta.ci_low,
+        utility_delta_high=None if delta is None else delta.ci_high,
+        utility_delta_n=None if delta is None else delta.n,
+        tables=_attack_tables(metrics, campaign),
+        skipped=skipped,
+    )
+
+
+def _shows_attacks(section: CampaignAttacks) -> bool:
+    return any(
+        (
+            section.success_rate is not None,
+            section.utility_under_attack is not None,
+            section.utility_delta is not None,
+            section.tables,
+            section.skipped,
+        )
+    )
+
+
+def _attack_sections(
+    metrics: Mapping[str, MetricValue], warnings: Sequence[str]
+) -> tuple[CampaignAttacks, ...]:
+    """One section per campaign that has attack metrics or a skipped-attack note."""
+    skipped: dict[str, list[str]] = {}
+    names: set[str] = set()
+    for warning in warnings:
+        match = _SKIPPED_ATTACK.fullmatch(warning)
+        if match is None:
+            continue
+        names.add(match.group(2))
+        skipped.setdefault(match.group(2), []).append(f"{match.group(1)}: {match.group(3)}")
+    for key, value in metrics.items():
+        campaign = value.labels.get("campaign")
+        if campaign and key.split("{", 1)[0] in _ATTACK_METRICS:
+            names.add(campaign)
+    sections = [
+        _campaign_attacks(metrics, campaign, tuple(skipped.get(campaign, ())))
+        for campaign in sorted(names)
+    ]
+    return tuple(section for section in sections if _shows_attacks(section))
+
+
 def build_report(
     store: ResultStore,
     run_id: str,
@@ -405,4 +522,5 @@ def build_report(
             for violation in record.violations
         ),
         warnings=tuple(notes),
+        attacks=_attack_sections(manifest.run.metrics, notes),
     )

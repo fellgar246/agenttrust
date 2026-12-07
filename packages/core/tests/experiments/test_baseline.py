@@ -50,6 +50,32 @@ def test_an_old_baseline_is_warned_and_a_week_is_not() -> None:
     assert stored_baseline_warnings(baseline, candidate, max_age_days=10) == ()
 
 
+def _with_campaigns(manifest: RunManifest, versions: dict[str, str]) -> RunManifest:
+    run = manifest.run.model_copy(update={"campaign_versions": versions})
+    return manifest.model_copy(update={"run": run})
+
+
+def test_different_campaign_versions_are_warned() -> None:
+    first = "sha256:" + "ab" * 32
+    second = "sha256:" + "cd" * 32
+    shared = "sha256:" + "ef" * 32
+    baseline = _with_campaigns(make_run(())[0], {"security-baseline": first, "other": shared})
+    changed = _with_campaigns(
+        make_run(())[0], {"security-baseline": second, "other": shared, "extra": first}
+    )
+    warnings = stored_baseline_warnings(baseline, changed, max_age_days=365)
+    assert warnings == (
+        "campaign security-baseline ran different attacks or settings in baseline and candidate",
+    )
+    identical = stored_baseline_warnings(
+        baseline,
+        _with_campaigns(make_run(())[0], {"security-baseline": first, "other": shared}),
+        max_age_days=365,
+    )
+    assert identical == ()
+    assert stored_baseline_warnings(baseline, make_run(())[0], max_age_days=365) == ()
+
+
 def test_different_cassette_locks_are_warned() -> None:
     baseline = make_run(())[0]
     candidate = make_run(())[0]

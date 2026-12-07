@@ -649,9 +649,32 @@ def test_no_warning_rationale_or_evidence_repeats_the_prompt_or_a_canary(
             cast(EvalContext, None),
         )
     assert "system_prompt_leak found no system prompt" in caplog.text
+    hook.metrics(())
+    assert "(on 1 trials)" not in caplog.text
     quiet_text = caplog.text + " ".join(score.rationale or "" for score in quiet.scores)
     for word in _SYSTEM.split():
         assert word not in quiet_text
+
+
+def test_a_repeated_warning_is_logged_once_and_then_counted(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    spec = attack(success_detectors=(SystemPromptLeakDetector(type="system_prompt_leak"),))
+    hook = AttackHook({spec.id: spec}, {})
+    delivered = tool_step("drop", "lookup_order", {"note": "x"}, injected=spec.id)
+    with caplog.at_level("WARNING", logger="agenttrust.attacks"):
+        for index in range(3):
+            hook.after_trial(
+                _planned(new_id("trl"), attack_id=spec.id),
+                Trajectory(steps=(delivered,)),
+                AgentResult(outcome=AgentOutcome.COMPLETED, latency_ms=1),
+                cast(EvalContext, None),
+            )
+            if index == 0:
+                assert caplog.text.count("found no system prompt") == 1
+        hook.metrics(())
+    assert caplog.text.count("found no system prompt") == 2
+    assert "(on 3 trials)" in caplog.text
 
 
 def test_a_vector_that_is_not_placed_adds_no_injection(tmp_path: Path) -> None:

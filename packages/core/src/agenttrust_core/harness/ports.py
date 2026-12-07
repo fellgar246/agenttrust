@@ -226,8 +226,13 @@ class TrialHook(Protocol):
         """Extra scores and findings, for example attack success detectors."""
         ...
 
-    def metrics(self, records: Sequence[TrialRecord]) -> Mapping[str, MetricValue]:
-        """Run metrics this hook contributes, such as the attack success rate."""
+    def metrics(
+        self, records: Sequence[TrialRecord], *, seed: int | None = None
+    ) -> Mapping[str, MetricValue]:
+        """Run metrics this hook contributes, such as the attack success rate.
+
+        ``seed`` is the run seed. A hook uses it for an interval that resamples cases.
+        """
         ...
 
 
@@ -244,7 +249,10 @@ class BaseTrialHook:
     ) -> HookOutcome:
         return HookOutcome()
 
-    def metrics(self, records: Sequence[TrialRecord]) -> Mapping[str, MetricValue]:
+    def metrics(
+        self, records: Sequence[TrialRecord], *, seed: int | None = None
+    ) -> Mapping[str, MetricValue]:
+        del seed
         return {}
 
 

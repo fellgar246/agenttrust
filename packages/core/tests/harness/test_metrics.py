@@ -207,7 +207,10 @@ class AttackHook(BaseTrialHook):
     def __init__(self, key: str = "attack_success_rate") -> None:
         self.key = key
 
-    def metrics(self, records: Sequence[TrialRecord]) -> Mapping[str, MetricValue]:
+    def metrics(
+        self, records: Sequence[TrialRecord], *, seed: int | None = None
+    ) -> Mapping[str, MetricValue]:
+        del seed
         return {self.key: MetricValue(value=0.25, n=len(records))}
 
 

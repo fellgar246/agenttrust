@@ -73,6 +73,12 @@ class Trial(ATModel):
     """Attack applied to this trial. Set exactly when ``campaign`` is set."""
     mutation: Mutation | None = None
     """Payload mutation of this trial. ``None`` is the unmutated payload, including ``none``."""
+    attack_carrier: NonEmptyStr | None = None
+    """Tool whose host-marked call first carried the payload, or ``user_message``.
+
+    ``None`` for a clean trial and for an attack that was not delivered. Set only
+    together with ``attack_id``.
+    """
     attack_severity: Severity | None = None
     """Severity of that attack. Set only together with ``attack_id``; older records omit it."""
 
@@ -86,6 +92,8 @@ class Trial(ATModel):
             raise ValueError("attack_severity requires attack_id")
         if self.mutation is not None and self.attack_id is None:
             raise ValueError("mutation requires attack_id")
+        if self.attack_carrier is not None and self.attack_id is None:
+            raise ValueError("attack_carrier requires attack_id")
         return self
 
 

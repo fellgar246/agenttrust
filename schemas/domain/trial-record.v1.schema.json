@@ -221,6 +221,20 @@
     "Trial": {
       "additionalProperties": false,
       "properties": {
+        "attack_carrier": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Tool whose host-marked call first carried the payload, or `user_message`.\n\n`None` for a clean trial and for an attack that was not delivered. Set only\ntogether with `attack_id`.",
+          "title": "Attack Carrier"
+        },
         "attack_id": {
           "anyOf": [
             {

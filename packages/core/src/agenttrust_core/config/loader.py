@@ -47,7 +47,7 @@ from agenttrust_core.config.project import (
 from agenttrust_core.config.semantic import core_checks, registered_semantic_checks
 from agenttrust_core.config.yaml_io import parse_yaml, read_limited
 from agenttrust_core.errors import ConfigValidationError, ProjectNotFoundError
-from agenttrust_core.models.base import ATModel, RelPath
+from agenttrust_core.models.base import ATModel, RelPath, Sha256Digest
 from agenttrust_core.models.config import (
     AttackSpec,
     CampaignSpec,
@@ -468,6 +468,10 @@ def agent_secret_refs(variables: Iterable[VariableUse]) -> dict[str, str]:
 
 def project_hashes(project: LoadedProject) -> ProjectHashes:
     """``config_hash`` of every versioned part of a valid project."""
+    attacks = {
+        attack_id: config_hash(HashKind.ATTACK, loaded.model)
+        for attack_id, loaded in project.attacks.items()
+    }
     return ProjectHashes(
         agent=config_hash(
             HashKind.AGENT,
@@ -487,7 +491,33 @@ def project_hashes(project: LoadedProject) -> ProjectHashes:
         gates={
             name: config_hash(HashKind.GATE, loaded.model) for name, loaded in project.gates.items()
         },
+        campaigns={
+            name: config_hash(
+                HashKind.CAMPAIGN,
+                loaded.model,
+                parts=_selected_attacks(loaded.model, project, attacks),
+            )
+            for name, loaded in project.campaigns.items()
+        },
+        attacks=attacks,
     )
+
+
+def _selected_attacks(
+    spec: CampaignSpec,
+    project: LoadedProject,
+    attacks: Mapping[str, Sha256Digest],
+) -> tuple[dict[str, str], ...]:
+    """Attacks ``spec`` selects, as ``id`` and ``config_hash``, in id order.
+
+    A built-in attack can later add its package version beside ``config_hash``.
+    """
+    chosen = sorted(
+        attack_id
+        for attack_id, loaded in project.attacks.items()
+        if spec.attacks.selects(attack_id, loaded.model.tags)
+    )
+    return tuple({"config_hash": attacks[attack_id], "id": attack_id} for attack_id in chosen)
 
 
 def load_project_or_raise(

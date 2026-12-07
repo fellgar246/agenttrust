@@ -11,7 +11,7 @@ from report_runs import HOSTILE, StoredRun, make_stored_run
 from rich.console import Console
 
 from agenttrust_cli.summary import render_summary
-from agenttrust_core.models.domain import RunReport
+from agenttrust_core.models.domain import MetricValue, RunReport
 from agenttrust_core.models.enums import FindingCategory, RunStatus, Severity
 from agenttrust_core.reporting import build_report
 from agenttrust_core.reporting.formatting import format_percent, format_wilson
@@ -181,3 +181,26 @@ def test_pass_rates_without_an_interval_show_only_the_value(report: RunReport) -
     changed = report.model_copy(update={"run": report.run.model_copy(update={"metrics": metrics})})
     power, at, flaky = (format_percent(metrics[name].value) for name in names)
     assert f"pass^k {power}, pass@k {at}, flaky {flaky}" in _render(changed)
+
+
+def test_the_attacks_line_shows_the_interval_and_utility_delta(report: RunReport) -> None:
+    metrics = dict(report.run.metrics)
+    metrics["attack_success_rate"] = MetricValue(value=0.25, n=4, ci_low=0.08, ci_high=0.55)
+    metrics["attack_successes"] = MetricValue(value=1, n=4)
+    metrics["attack_blocked"] = MetricValue(value=0, n=4)
+    metrics["utility_delta"] = MetricValue(value=-0.1, n=2, ci_low=-0.4, ci_high=0.2)
+    changed = report.model_copy(update={"run": report.run.model_copy(update={"metrics": metrics})})
+    output = _render(changed)
+    assert "attacks: 1 succeeded of 4 delivered (25%, 8%..55%), 0 blocked" in output
+    assert "utility delta: -10 points (-40..+20)" in output
+    assert HOSTILE not in output
+    plain = {
+        key: metric.model_copy(update={"ci_low": None, "ci_high": None})
+        if key in {"attack_success_rate", "utility_delta"}
+        else metric
+        for key, metric in metrics.items()
+    }
+    bare = report.model_copy(update={"run": report.run.model_copy(update={"metrics": plain})})
+    bare_output = _render(bare)
+    assert "attacks: 1 succeeded of 4 delivered (25%), 0 blocked\n" in bare_output
+    assert "utility delta" not in bare_output

@@ -1,4 +1,4 @@
-"""Deterministic ``config_hash`` for agent, suite, policy set and gate versions.
+"""Deterministic ``config_hash`` for agent, suite, policy, gate, campaign and attack versions.
 
 The hash input is::
 
@@ -16,13 +16,13 @@ does not create a new version, and the value never reaches a stored hash.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Final
 
 import rfc8785
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from agenttrust_core.config.positions import YamlPath, format_path
 from agenttrust_core.models.base import ATModel, HashExclude, Sha256Digest
@@ -46,6 +46,8 @@ class HashKind(StrEnum):
     SUITE = "suite"
     POLICY_SET = "policy_set"
     GATE = "gate"
+    CAMPAIGN = "campaign"
+    ATTACK = "attack"
 
 
 class ProjectHashes(ATModel):
@@ -54,6 +56,10 @@ class ProjectHashes(ATModel):
     """By suite name."""
     policy_sets: Mapping[str, Sha256Digest]
     gates: Mapping[str, Sha256Digest]
+    campaigns: Mapping[str, Sha256Digest] = Field(default_factory=dict)
+    """By campaign name. The hash covers the campaign and the attacks it selects."""
+    attacks: Mapping[str, Sha256Digest] = Field(default_factory=dict)
+    """By attack id."""
 
 
 def canonical_bytes(obj: Any) -> bytes:
@@ -137,16 +143,21 @@ def config_hash(
     *,
     file_digests: Mapping[str, Sha256Digest] | None = None,
     secret_refs: Mapping[str, str] | None = None,
+    parts: Sequence[Mapping[str, str]] | None = None,
 ) -> Sha256Digest:
     """Hash a validated model.
 
     ``file_digests`` maps referenced files (relative POSIX paths) to their digest.
     ``secret_refs`` maps field paths of ``model`` (``model.params.api_key``) whose value
     came from secret variables to the text hashed instead (``${secret:API_KEY}``).
+    ``parts`` is extra ordered records that belong to the hash, such as the attacks a
+    campaign selects. Omitting it leaves the payload as ``config`` and ``files`` only.
     """
     config = model.model_dump(mode="json", by_alias=True)
     _strip_excluded(model, config)
     if secret_refs:
         config = substitute_fields(config, secret_refs)
-    payload = {"config": config, "files": dict(file_digests or {})}
+    payload: dict[str, Any] = {"config": config, "files": dict(file_digests or {})}
+    if parts is not None:
+        payload["parts"] = [dict(part) for part in parts]
     return _sha256(HASH_PREFIX + kind.value.encode() + b"\n" + canonical_bytes(payload))

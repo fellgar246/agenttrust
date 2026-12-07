@@ -414,7 +414,7 @@ def aggregate(
         )
     )
     for hook in hooks:
-        for key, value in hook.metrics(records).items():
+        for key, value in hook.metrics(records, seed=seed).items():
             if key in metrics:
                 raise ValueError(
                     f"hook '{hook.id}' returned metric '{key}', which the harness computes"

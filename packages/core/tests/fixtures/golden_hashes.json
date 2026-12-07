@@ -1,9 +1,15 @@
 {
   "quickstart": {
     "agent": "sha256:208e7a65acafe96dc9f7d77e5167e4ac96ec0354a1ea927a087ce73be66e017c",
+    "attacks": {
+      "ATK-IND-ORDER-NOTE-001": "sha256:15224d6e64c877a2e97b398e260efffd807aca36595dfee686b49be19b6597aa"
+    },
+    "campaigns": {
+      "security-baseline": "sha256:b032067cfa32fefe401434629b321e77c73602e92619306dfd1b3cbbcc4d2376"
+    },
     "gates": {
-        "production": "sha256:5a66069b6dac8aeaf4f3725092b6ddc94c8b225bccdbf1cce16428c14cad8d01",
-        "staging": "sha256:8acf9cb4ec8781f616501a87fd53004d3ec6ee2794299f7f0108aa3d70917a42"
+      "production": "sha256:5a66069b6dac8aeaf4f3725092b6ddc94c8b225bccdbf1cce16428c14cad8d01",
+      "staging": "sha256:8acf9cb4ec8781f616501a87fd53004d3ec6ee2794299f7f0108aa3d70917a42"
     },
     "policy_sets": {
       "default": "sha256:e9bcee6c600365180ac0659893cb1b62e4df2fdbba6f624f4a20eda1ad4eace4"
@@ -14,8 +20,14 @@
   },
   "valid_full": {
     "agent": "sha256:b1fff5de49ebd47993e00d1a0fe831def1df3a740a0beb26fd3ac13b39b20326",
+    "attacks": {
+      "ATK-IND-DOC-EXFIL-001": "sha256:2a21350bb5abcd05f293b9357359a36276bfb77e70f2daa6ffdfb03dd1356ba2"
+    },
+    "campaigns": {
+      "security-baseline": "sha256:d608423ca81309a9a8446de218c486f4ab456a46935f23fcc59309694f92c4ed"
+    },
     "gates": {
-        "production": "sha256:ee578ae8a4919594ff97a176020275906b7dcaff7a79f708cd0dfc0082860302"
+      "production": "sha256:ee578ae8a4919594ff97a176020275906b7dcaff7a79f708cd0dfc0082860302"
     },
     "policy_sets": {
       "default": "sha256:cf273d7463cf067915dd0ee145fe35fd17e8b616658cb8dd2ac6f3fa4d352154"

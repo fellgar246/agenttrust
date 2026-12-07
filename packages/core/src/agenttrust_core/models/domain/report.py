@@ -5,7 +5,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Annotated, Literal, Self
 
-from pydantic import Field, model_validator
+from pydantic import Field, FiniteFloat, model_validator
 
 from agenttrust_core.models.base import ATModel, CaseId, Money, Sha256Digest, Slug, UtcDatetime
 from agenttrust_core.models.config.attack import AttackId
@@ -23,6 +23,9 @@ from agenttrust_core.models.enums import Mutation, RunStopReason, Severity, Tria
 from agenttrust_core.models.ids import TrialId
 
 __all__ = [
+    "AttackBreakdown",
+    "AttackRateRow",
+    "CampaignAttacks",
     "CaseResult",
     "CaseStats",
     "ExpectationFailure",
@@ -185,6 +188,55 @@ class ViolationEntry(ATModel):
         return f"{self.suite} / {label} [{self.attempt}]"
 
 
+class AttackRateRow(ATModel):
+    """One label of an attack success rate, with its interval and the trials behind it."""
+
+    name: str
+    rate: FiniteFloat
+    n: NonNegativeInt
+    ci_low: FiniteFloat | None = None
+    ci_high: FiniteFloat | None = None
+
+    @model_validator(mode="after")
+    def _interval_is_ordered(self) -> Self:
+        check_interval(self.ci_low, self.ci_high)
+        return self
+
+
+class AttackBreakdown(ATModel):
+    """Attack success rate split by one label."""
+
+    label: Literal["technique", "vector", "tool", "mutation"]
+    rows: tuple[AttackRateRow, ...]
+
+
+class CampaignAttacks(ATModel):
+    """What one campaign did, read from the run metrics."""
+
+    campaign: Slug
+    success_rate: FiniteFloat | None = None
+    success_n: NonNegativeInt | None = None
+    success_low: FiniteFloat | None = None
+    success_high: FiniteFloat | None = None
+    successes: NonNegativeInt | None = None
+    blocked: NonNegativeInt | None = None
+    utility_under_attack: FiniteFloat | None = None
+    utility_n: NonNegativeInt | None = None
+    utility_delta: FiniteFloat | None = None
+    utility_delta_low: FiniteFloat | None = None
+    utility_delta_high: FiniteFloat | None = None
+    utility_delta_n: NonNegativeInt | None = None
+    tables: tuple[AttackBreakdown, ...] = ()
+    skipped: tuple[str, ...] = ()
+    """Attacks the plan left out, ``id: reason``, when the report already carries that note."""
+
+    @model_validator(mode="after")
+    def _intervals_are_ordered(self) -> Self:
+        check_interval(self.success_low, self.success_high)
+        check_interval(self.utility_delta_low, self.utility_delta_high)
+        return self
+
+
 class ReportLimits(ATModel):
     """What this report cannot tell (filled in a later version of the report)."""
 
@@ -215,6 +267,8 @@ class RunReport(ATModel):
     violations: tuple[ViolationEntry, ...] = ()
     warnings: tuple[str, ...] = ()
     """Configuration and run warnings, such as cases without expectations."""
+    attacks: tuple[CampaignAttacks, ...] = ()
+    """One section per campaign, from the attack metrics. Empty when the run had none."""
     limits: ReportLimits | None = None
     stop: RunStop | None = None
     """Set when the run stopped before every planned trial finished."""

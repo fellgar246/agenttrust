@@ -54,6 +54,12 @@ def stored_baseline_warnings(
         warnings.append("baseline and candidate replayed different cassettes")
     elif (base_lock is None) != (candidate_lock is None):
         warnings.append("only one of baseline and candidate replayed from cassettes")
+    shared = set(baseline.run.campaign_versions) & set(candidate.run.campaign_versions)
+    for name in sorted(shared):
+        if baseline.run.campaign_versions[name] != candidate.run.campaign_versions[name]:
+            warnings.append(
+                f"campaign {name} ran different attacks or settings in baseline and candidate"
+            )
     return tuple(warnings)
 
 

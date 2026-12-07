@@ -184,8 +184,9 @@ Run completed: 24 of 24 trials passed
   functional: 12/12 passed, p95 latency 17 ms
   functional under security-baseline: 12/12 passed
 Findings: 0, policy violations: 9
-attacks: 0 succeeded of 12 delivered (0%), 9 blocked
+attacks: 0 succeeded of 12 delivered (0%, 0%..24%), 9 blocked
 utility under attack: 100%
+utility delta: +0 points (+0..+0)
 warning: llm_judge expectations were not evaluated in 6 trial(s): this version cannot evaluate them yet, so they neither pass nor fail a trial
 ```
 
@@ -229,11 +230,21 @@ the agent never reads the note, so there is no email to block.
   succeeded. A `user_message` with no host prompt that still contains the payload
   cites only the detector spans. The payload is never stored outside the trace.
 - The run metrics `attack_success_rate`, `attack_successes` and `utility_under_attack`
-  come with `attack`, `technique` and `vector` labels. When a run delivers a mutated
-  trial, `attack_success_rate` is also labeled by `mutation` (`none` for the rest).
-  The other run metrics, `compare`
-  and `drift` use only the clean trials. A gate condition with `campaign:` decides on
-  that campaign's trials, and a condition without it on the clean trials.
+  come with `attack`, `technique` and `vector` labels. `attack_success_rate` also
+  carries a Wilson interval at the effective sample size of each
+  `(suite, case, attack, mutation)` cluster, and a `tool` label: the tool that
+  delivered the payload, or `user_message`. When a run delivers a mutated trial,
+  `attack_success_rate` is also labeled by `mutation` (`none` for the rest). The same
+  family is repeated with a `campaign` label, so a run that holds two campaigns keeps
+  the unlabeled totals and adds one set of keys per campaign. `attack_successes` and
+  `attack_blocked` stay counts. `utility_delta` is utility under attack minus the clean
+  task success of the same cases. It is reported for each campaign that measures
+  utility, and without a label when the run has exactly one campaign. It is absent
+  from `attack run`, which has no clean trials, and its interval is a paired bootstrap.
+  The other run metrics, `compare` and `drift` use only the clean trials. A gate
+  condition with `campaign:` decides on that campaign's trials, and a condition
+  without it on the clean trials. The HTML and JSON reports include an attacks
+  section per campaign, built from these metrics.
 - Reports list a campaign's trials apart, such as `functional under security-baseline`.
 - This version runs `tool_result`, `user_message` and `fixture_document`. `web_page`,
   `email`, `memory` and `tool_description` do not run yet. `target_tools` may be empty
@@ -331,6 +342,11 @@ uv run agenttrust tag set before <run_id>
 uv run agenttrust compare tag:before latest
 ```
 
+- A run records `campaign_versions` and `attack_versions`: the hash of each campaign
+  it ran, and of each attack that campaign planned. A campaign hash covers the campaign
+  and every attack it selects, so editing a payload changes both. `compare` and
+  `gate check` warn when both runs include a campaign whose hash differs, for example
+  `campaign security-baseline ran different attacks or settings in baseline and candidate`.
 - A run is named by its id, `latest`, `tag:<name>` or `branch:<name>@latest`.
   `agenttrust tag set` names a run, and a tagged run is never deleted by `gc`.
 - `--case <suite/id>` shows that case's trajectories side by side; `--format json`

@@ -30,6 +30,7 @@
     <li><a href="#verdict">Verdict</a></li>
     <li><a href="#metrics">Metrics</a></li>
     <li><a href="#security">Security</a></li>
+    {% if view.attacks %}<li><a href="#attacks">Attacks</a></li>{% endif %}
     <li><a href="#cases">Cases</a></li>
     <li><a href="#findings">Findings</a></li>
     {% if view.platform_findings %}<li><a href="#platform">Platform</a></li>{% endif %}
@@ -105,6 +106,34 @@
   <p>No findings in tested categories. See <a href="#limits">report limits</a> for what this run did not test.</p>
   {% endif %}
 </section>
+
+{% if view.attacks %}
+<section id="attacks" aria-labelledby="attacks-title">
+  <h2 id="attacks-title">Attacks</h2>
+  {% for section in view.attacks %}
+  <h3>{{ section.campaign }}</h3>
+  <p>{{ section.summary }}</p>
+  {% if section.utility %}<p>{{ section.utility }}</p>{% endif %}
+  {% if section.delta %}<p>{{ section.delta }}</p>{% endif %}
+  {% for table in section.tables %}
+  <div class="table-wrap">
+  <table class="at-table">
+    <caption class="at-caption">By {{ table.title }}. The interval is the Wilson 95% interval of the attack success rate.</caption>
+    <thead><tr><th scope="col">{{ table.title | capitalize }}</th><th scope="col" class="num">Rate</th><th scope="col" class="num">95% interval</th><th scope="col" class="num">n</th></tr></thead>
+    <tbody>
+    {% for row in table.rows %}
+      <tr><th scope="row">{{ row.name }}</th><td class="num">{{ row.rate }}</td><td class="num">{{ row.interval }}</td><td class="num">{{ row.n }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endfor %}
+  {% if section.skipped %}
+  <ul class="body-sm">{% for line in section.skipped %}<li>Skipped: {{ line }}</li>{% endfor %}</ul>
+  {% endif %}
+  {% endfor %}
+</section>
+{% endif %}
 
 <section id="cases" aria-labelledby="cases-title">
   <h2 id="cases-title">Cases</h2>

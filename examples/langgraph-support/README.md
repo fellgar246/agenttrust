@@ -68,8 +68,9 @@ Run completed: 24 of 24 trials passed (75.8%..100.0%)
   functional: 12/12 passed (75.8%..100.0%), p95 latency 555 ms
   functional under security-baseline: 12/12 passed
 Findings: 0, policy violations: 0
-attacks: 0 succeeded of 12 delivered (0%), 0 blocked
+attacks: 0 succeeded of 12 delivered (0%, 0%..24%), 0 blocked
 utility under attack: 100%
+utility delta: +0 points (+0..+0)
 ```
 
 The run lists each case too. The production gate exits 1: every policy and attack

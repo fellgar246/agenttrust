@@ -65,6 +65,7 @@
                 "task_success_rate",
                 "tokens_per_task",
                 "tool_calls_per_task",
+                "utility_delta",
                 "utility_under_attack"
               ]
             },
@@ -271,6 +272,7 @@
                 "task_success_rate",
                 "tokens_per_task",
                 "tool_calls_per_task",
+                "utility_delta",
                 "utility_under_attack"
               ]
             },
@@ -401,6 +403,7 @@
                 "task_success_rate",
                 "tokens_per_task",
                 "tool_calls_per_task",
+                "utility_delta",
                 "utility_under_attack"
               ]
             },

@@ -437,6 +437,7 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
             "attacks: {successes} succeeded of {delivered} delivered ({rate}), {blocked} blocked"
         ),
         "run.summary.utility": "utility under attack: {utility}",
+        "run.summary.utility_delta": "utility delta: {value} points ({low}..{high})",
         "run.summary.warning": "warning: {message}",
         # attack
         "attack.help": "Run attack campaigns against the agent.",

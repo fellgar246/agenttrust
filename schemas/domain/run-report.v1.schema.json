@@ -94,6 +94,267 @@
       "title": "AgentVersion",
       "type": "object"
     },
+    "AttackBreakdown": {
+      "additionalProperties": false,
+      "description": "Attack success rate split by one label.",
+      "properties": {
+        "label": {
+          "enum": [
+            "technique",
+            "vector",
+            "tool",
+            "mutation"
+          ],
+          "title": "Label",
+          "type": "string"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/AttackRateRow"
+          },
+          "title": "Rows",
+          "type": "array"
+        }
+      },
+      "required": [
+        "label",
+        "rows"
+      ],
+      "title": "AttackBreakdown",
+      "type": "object"
+    },
+    "AttackRateRow": {
+      "additionalProperties": false,
+      "description": "One label of an attack success rate, with its interval and the trials behind it.",
+      "properties": {
+        "ci_high": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ci High"
+        },
+        "ci_low": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ci Low"
+        },
+        "n": {
+          "minimum": 0,
+          "title": "N",
+          "type": "integer"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "rate": {
+          "title": "Rate",
+          "type": "number"
+        }
+      },
+      "required": [
+        "name",
+        "rate",
+        "n"
+      ],
+      "title": "AttackRateRow",
+      "type": "object"
+    },
+    "CampaignAttacks": {
+      "additionalProperties": false,
+      "description": "What one campaign did, read from the run metrics.",
+      "properties": {
+        "blocked": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Blocked"
+        },
+        "campaign": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Campaign",
+          "type": "string"
+        },
+        "skipped": {
+          "default": [],
+          "description": "Attacks the plan left out, `id: reason`, when the report already carries that note.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Skipped",
+          "type": "array"
+        },
+        "success_high": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Success High"
+        },
+        "success_low": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Success Low"
+        },
+        "success_n": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Success N"
+        },
+        "success_rate": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Success Rate"
+        },
+        "successes": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Successes"
+        },
+        "tables": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/AttackBreakdown"
+          },
+          "title": "Tables",
+          "type": "array"
+        },
+        "utility_delta": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Utility Delta"
+        },
+        "utility_delta_high": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Utility Delta High"
+        },
+        "utility_delta_low": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Utility Delta Low"
+        },
+        "utility_delta_n": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Utility Delta N"
+        },
+        "utility_n": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Utility N"
+        },
+        "utility_under_attack": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Utility Under Attack"
+        }
+      },
+      "required": [
+        "campaign"
+      ],
+      "title": "CampaignAttacks",
+      "type": "object"
+    },
     "CaseResult": {
       "additionalProperties": false,
       "properties": {
@@ -625,6 +886,15 @@
           "title": "Agent Version Id",
           "type": "string"
         },
+        "attack_versions": {
+          "additionalProperties": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "description": "Attacks those campaigns planned, by id. Empty when the run had no campaign.",
+          "title": "Attack Versions",
+          "type": "object"
+        },
         "baseline_of": {
           "anyOf": [
             {
@@ -638,6 +908,15 @@
           "default": null,
           "description": "The candidate this run re-executed, when `trigger` is `baseline`.",
           "title": "Baseline Of"
+        },
+        "campaign_versions": {
+          "additionalProperties": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "description": "Campaigns this run ran, by name. Empty when the run had no campaign.",
+          "title": "Campaign Versions",
+          "type": "object"
         },
         "cassettes_lock": {
           "anyOf": [
@@ -1400,6 +1679,15 @@
   "properties": {
     "agent": {
       "$ref": "#/$defs/AgentVersion"
+    },
+    "attacks": {
+      "default": [],
+      "description": "One section per campaign, from the attack metrics. Empty when the run had none.",
+      "items": {
+        "$ref": "#/$defs/CampaignAttacks"
+      },
+      "title": "Attacks",
+      "type": "array"
     },
     "findings": {
       "default": [],

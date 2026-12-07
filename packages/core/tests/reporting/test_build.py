@@ -104,6 +104,21 @@ def test_warnings(stored_run: StoredRun) -> None:
     assert without_project.suites[0].cases[0].severity is None
 
 
+def test_a_skipped_attack_is_reported_without_counts(stored_run: StoredRun) -> None:
+    report = build_report(
+        stored_run.store,
+        stored_run.manifest.run.id,
+        warnings=("attack ATK-IND-001 (security-baseline): no base case mocks search_kb",),
+    )
+    assert len(report.attacks) == 1
+    section = report.attacks[0]
+    assert section.campaign == "security-baseline"
+    assert section.success_rate is None
+    assert section.successes is None
+    assert section.blocked is None
+    assert section.skipped == ("ATK-IND-001: no base case mocks search_kb",)
+
+
 def test_no_platform_error_warning_without_errors(stored_run: StoredRun) -> None:
     run_id = stored_run.manifest.run.id
     counts = stored_run.manifest.run.counts.model_copy(update={"error": 0})

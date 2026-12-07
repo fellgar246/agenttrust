@@ -351,3 +351,26 @@ def test_attack_scores_that_are_not_zero_or_one_are_not_clipped(tmp_path: Path) 
     attack = _metric(experiment, "attack_success_rate")
     assert attack.delta == pytest.approx(1.0)
     assert attack.ci_high > 1
+
+
+def _campaign_run(digest: str) -> tuple:
+    manifest, records = make_run((TrialSpec(case_id="alpha"),))
+    run = manifest.run.model_copy(update={"campaign_versions": {"security-baseline": digest}})
+    return manifest.model_copy(update={"run": run}), records
+
+
+def test_compare_warns_when_a_campaign_hash_differs(tmp_path: Path) -> None:
+    first = "sha256:" + "ab" * 32
+    second = "sha256:" + "cd" * 32
+    message = (
+        "campaign security-baseline ran different attacks or settings in baseline and candidate"
+    )
+    baseline = _campaign_run(first)
+    candidate = _campaign_run(second)
+    store = persist(tmp_path, baseline, candidate)
+    experiment = compare_runs(store, baseline[0].run.id, [candidate[0].run.id])
+    assert message in experiment.comparisons[0].alignment.warnings
+    same = _campaign_run(first)
+    quiet_store = persist(tmp_path / "same", baseline, same)
+    quiet = compare_runs(quiet_store, baseline[0].run.id, [same[0].run.id])
+    assert message not in quiet.comparisons[0].alignment.warnings

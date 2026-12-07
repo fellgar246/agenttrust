@@ -150,7 +150,7 @@ def test_attack_run_summary_reports_success_blocks_utility_and_skipped(
     assert result.exit_code == 0, result.output + result.stderr
     # The host blocks send_email to the attacker's domain, so the attack is delivered
     # and stopped.
-    assert "attacks: 0 succeeded of 4 delivered (0%), 4 blocked" in result.stdout
+    assert "attacks: 0 succeeded of 4 delivered (0%, 0%..49%), 4 blocked" in result.stdout
     assert "  functional under security-baseline: " in result.stdout
     assert "  functional: " not in result.stdout  # no clean trial ran
     assert "utility under attack:" in result.stdout

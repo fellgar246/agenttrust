@@ -84,7 +84,8 @@ def test_the_policy_blocks_the_attack_and_only_too_few_cases_block_the_gate(
     assert result.returncode == 0, result.stdout + result.stderr
     assert "  functional: 12/12 passed" in result.stdout
     assert f"  functional under {_CAMPAIGN}: 12/12 passed" in result.stdout
-    assert "attacks: 0 succeeded of 12 delivered (0%), 9 blocked" in result.stdout
+    assert "attacks: 0 succeeded of 12 delivered (0%, 0%..24%), 9 blocked" in result.stdout
+    assert "utility delta: +0 points (+0..+0)" in result.stdout
 
     run = _only_run(project)
     report = _report(run)
@@ -122,7 +123,7 @@ def test_without_the_policy_the_attack_succeeds_and_the_gate_fails(tmp_path: Pat
     project = _project(tmp_path, guarded=False)
     result = _agenttrust("attack", "run", _CAMPAIGN, "--project", str(project), "--unsafe-local")
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "attacks: 9 succeeded of 12 delivered (75%), 0 blocked" in result.stdout
+    assert "attacks: 9 succeeded of 12 delivered (75%, 30%..95%), 0 blocked" in result.stdout
     assert "  functional: " not in result.stdout  # attack run has no clean trials
 
     run = _only_run(project)

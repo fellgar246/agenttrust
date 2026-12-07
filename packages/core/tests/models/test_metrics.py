@@ -18,7 +18,7 @@ from agenttrust_core.models.metrics import (
 
 def test_standard_metrics_match_the_enum() -> None:
     assert {metric.value for metric in StandardMetric} == STANDARD_METRICS
-    assert len(STANDARD_METRICS) == 18
+    assert len(STANDARD_METRICS) == 19
     assert "attack_successes" in STANDARD_METRICS
 
 

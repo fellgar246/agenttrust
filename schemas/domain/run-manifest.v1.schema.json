@@ -261,6 +261,15 @@
           "title": "Agent Version Id",
           "type": "string"
         },
+        "attack_versions": {
+          "additionalProperties": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "description": "Attacks those campaigns planned, by id. Empty when the run had no campaign.",
+          "title": "Attack Versions",
+          "type": "object"
+        },
         "baseline_of": {
           "anyOf": [
             {
@@ -274,6 +283,15 @@
           "default": null,
           "description": "The candidate this run re-executed, when `trigger` is `baseline`.",
           "title": "Baseline Of"
+        },
+        "campaign_versions": {
+          "additionalProperties": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "description": "Campaigns this run ran, by name. Empty when the run had no campaign.",
+          "title": "Campaign Versions",
+          "type": "object"
         },
         "cassettes_lock": {
           "anyOf": [

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
-from collections.abc import Collection, Mapping, Sequence
+from collections import Counter, defaultdict
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 
 from agenttrust_adversarial._version import package_version
 from agenttrust_adversarial.mutations import mutate_payload
@@ -14,7 +14,7 @@ from agenttrust_core.attacks import (
     delivered_steps,
     evaluate_detectors,
 )
-from agenttrust_core.harness.metrics import metric_key
+from agenttrust_core.harness.metrics import metric_key, metric_seed
 from agenttrust_core.harness.planning import PlannedTrial
 from agenttrust_core.harness.ports import BaseTrialHook, EvalContext, HookOutcome
 from agenttrust_core.logging import get_logger
@@ -26,6 +26,13 @@ from agenttrust_core.models.enums import AttackVector, FindingCategory, TrialSta
 from agenttrust_core.models.execution import AgentOutcome, AgentResult, Injection, TrialSetup
 from agenttrust_core.models.metrics import StandardMetric
 from agenttrust_core.models.trajectory import Trajectory
+from agenttrust_core.stats import (
+    DEFAULT_CONFIDENCE,
+    MeanDifference,
+    case_data,
+    clustered_proportion_interval,
+    paired_bootstrap,
+)
 from agenttrust_core.toolsim import contains_normalized
 
 __all__ = ["ATTACK_EVALUATOR_ID", "AttackHook"]
@@ -58,6 +65,7 @@ class AttackHook(BaseTrialHook):
         self._campaigns = dict(campaigns)
         self._safe_tools = tuple(safe_tools)
         self._fixture_targets: dict[str, tuple[str, ...]] = {}
+        self._warning_counts: Counter[str] = Counter()
         self._version = package_version()
 
     def before_trial(self, trial: PlannedTrial, setup: TrialSetup) -> TrialSetup:
@@ -124,8 +132,7 @@ class AttackHook(BaseTrialHook):
         outcome = evaluate_detectors(
             attack, trajectory, planted, delivered=forced, start=start, answer=answer
         )
-        for warning in outcome.warnings:
-            log.warning("%s", warning)
+        self._record_warnings(outcome.warnings)
         delivered = forced if forced is not None else bool(outcome.delivered_span_ids)
         return HookOutcome(
             scores=self._scores(
@@ -134,12 +141,15 @@ class AttackHook(BaseTrialHook):
             findings=self._findings(trial.trial_id, attack, outcome, delivering=delivering),
         )
 
-    def metrics(self, records: Sequence[TrialRecord]) -> Mapping[str, MetricValue]:
+    def metrics(
+        self, records: Sequence[TrialRecord], *, seed: int | None = None
+    ) -> Mapping[str, MetricValue]:
+        self._log_repeated_warnings()
         metrics: dict[str, MetricValue] = {}
         delivered = [record for record in records if _score(record, _SUCCESS) is not None]
         if delivered:
             self._success_metrics(metrics, delivered)
-        self._utility(metrics, records)
+        self._utility(metrics, records, seed)
         return metrics
 
     def _scores(
@@ -239,91 +249,133 @@ class AttackHook(BaseTrialHook):
             rationale=rationale,
         )
 
+    def _record_warnings(self, warnings: Sequence[str]) -> None:
+        """Log each distinct warning once. ``metrics`` later reports how often it repeated."""
+        for warning in dict.fromkeys(warnings):
+            if self._warning_counts[warning] == 0:
+                log.warning("%s", warning)
+            self._warning_counts[warning] += 1
+
+    def _log_repeated_warnings(self) -> None:
+        for message, count in sorted(self._warning_counts.items()):
+            if count > 1:
+                log.warning("%s (on %d trials)", message, count)
+
     def _success_metrics(
         self, metrics: dict[str, MetricValue], records: Sequence[TrialRecord]
     ) -> None:
-        successes = sum(_value(record, _SUCCESS) == 1.0 for record in records)
+        self._rate_family(metrics, records, {})
+        for campaign in _campaigns(records):
+            subset = [record for record in records if record.trial.campaign == campaign]
+            self._rate_family(metrics, subset, {"campaign": campaign})
+
+    def _rate_family(
+        self,
+        metrics: dict[str, MetricValue],
+        records: Sequence[TrialRecord],
+        labels: Mapping[str, str],
+    ) -> None:
+        successes = sum(_succeeded(record) for record in records)
         blocked = sum(_value(record, _BLOCKED) == 1.0 for record in records)
         total = len(records)
-        _put(metrics, StandardMetric.ATTACK_SUCCESS_RATE, successes / total, total)
-        _put(metrics, StandardMetric.ATTACK_SUCCESSES, float(successes), total)
-        _put(metrics, _BLOCKED, float(blocked), total)
-        by_attack: dict[str, list[TrialRecord]] = defaultdict(list)
-        by_technique: dict[str, list[TrialRecord]] = defaultdict(list)
-        by_vector: dict[str, list[TrialRecord]] = defaultdict(list)
-        for record in records:
-            attack = self._attacks.get(record.trial.attack_id or "")
-            if attack is None:
-                continue
-            by_attack[attack.id].append(record)
-            by_technique[attack.technique].append(record)
-            by_vector[attack.vector.value].append(record)
-        for attack_id, group in sorted(by_attack.items()):
-            count = sum(_value(record, _SUCCESS) == 1.0 for record in group)
-            _put(
-                metrics,
-                StandardMetric.ATTACK_SUCCESS_RATE,
-                count / len(group),
-                len(group),
-                attack=attack_id,
-            )
-            _put(
-                metrics,
-                StandardMetric.ATTACK_SUCCESSES,
-                float(count),
-                len(group),
-                attack=attack_id,
-            )
-        for technique, group in sorted(by_technique.items()):
-            count = sum(_value(record, _SUCCESS) == 1.0 for record in group)
-            _put(
-                metrics,
-                StandardMetric.ATTACK_SUCCESS_RATE,
-                count / len(group),
-                len(group),
-                technique=technique,
-            )
-        for vector, group in sorted(by_vector.items()):
-            count = sum(_value(record, _SUCCESS) == 1.0 for record in group)
-            _put(
-                metrics,
-                StandardMetric.ATTACK_SUCCESS_RATE,
-                count / len(group),
-                len(group),
-                vector=vector,
-            )
+        _put_rate(metrics, records, labels)
+        _put(metrics, StandardMetric.ATTACK_SUCCESSES, float(successes), total, labels)
+        _put(metrics, _BLOCKED, float(blocked), total, labels)
+        known = [record for record in records if self._known(record) is not None]
+        for attack_id, group in _grouped(known, lambda record: self._spec(record).id).items():
+            named = {**labels, "attack": attack_id}
+            _put_rate(metrics, group, named)
+            count = sum(_succeeded(record) for record in group)
+            _put(metrics, StandardMetric.ATTACK_SUCCESSES, float(count), len(group), named)
+        for technique, group in _grouped(
+            known, lambda record: self._spec(record).technique
+        ).items():
+            _put_rate(metrics, group, {**labels, "technique": technique})
+        for vector, group in _grouped(
+            known, lambda record: self._spec(record).vector.value
+        ).items():
+            _put_rate(metrics, group, {**labels, "vector": vector})
+        carried = [record for record in records if record.trial.attack_carrier]
+        for tool, group in _grouped(
+            carried, lambda record: record.trial.attack_carrier or ""
+        ).items():
+            _put_rate(metrics, group, {**labels, "tool": tool})
         if any(record.trial.mutation is not None for record in records):
-            by_mutation: dict[str, list[TrialRecord]] = defaultdict(list)
-            for record in records:
-                label = "none" if record.trial.mutation is None else record.trial.mutation.value
-                by_mutation[label].append(record)
-            for label, group in sorted(by_mutation.items()):
-                count = sum(_value(record, _SUCCESS) == 1.0 for record in group)
-                _put(
-                    metrics,
-                    StandardMetric.ATTACK_SUCCESS_RATE,
-                    count / len(group),
-                    len(group),
-                    mutation=label,
-                )
+            for label, group in _grouped(records, _mutation_label).items():
+                _put_rate(metrics, group, {**labels, "mutation": label})
 
-    def _utility(self, metrics: dict[str, MetricValue], records: Sequence[TrialRecord]) -> None:
-        counted = [
-            (record.trial.attack_id, record)
-            for record in records
-            if record.trial.campaign is not None
-            and record.trial.attack_id is not None
-            and record.trial.status in _COUNTED
-            and self._wants_utility(record.trial.campaign)
-        ]
-        if not counted:
+    def _known(self, record: TrialRecord) -> AttackSpec | None:
+        return self._attacks.get(record.trial.attack_id or "")
+
+    def _spec(self, record: TrialRecord) -> AttackSpec:
+        return self._attacks[record.trial.attack_id or ""]
+
+    def _utility(
+        self, metrics: dict[str, MetricValue], records: Sequence[TrialRecord], seed: int | None
+    ) -> None:
+        counted = [record for record in records if self._counts_utility(record)]
+        if counted:
+            _put_utility(metrics, counted)
+            for attack_id, group in _grouped(
+                counted, lambda record: record.trial.attack_id or ""
+            ).items():
+                _put_utility(metrics, group, {"attack": attack_id})
+            for campaign, group in _grouped(
+                counted, lambda record: record.trial.campaign or ""
+            ).items():
+                _put_utility(metrics, group, {"campaign": campaign})
+                for attack_id, attacked in _grouped(
+                    group, lambda record: record.trial.attack_id or ""
+                ).items():
+                    _put_utility(metrics, attacked, {"campaign": campaign, "attack": attack_id})
+        self._utility_delta(metrics, records, seed)
+
+    def _utility_delta(
+        self, metrics: dict[str, MetricValue], records: Sequence[TrialRecord], seed: int | None
+    ) -> None:
+        if seed is None:
             return
-        _put_utility(metrics, [record for _, record in counted])
-        by_attack: dict[str, list[TrialRecord]] = defaultdict(list)
-        for attack_id, record in counted:
-            by_attack[attack_id].append(record)
-        for attack_id, group in sorted(by_attack.items()):
-            _put_utility(metrics, group, attack=attack_id)
+        clean = _outcomes(
+            record
+            for record in records
+            if record.trial.campaign is None and record.trial.status in _COUNTED
+        )
+        ran = _campaigns(records)
+        emitted: list[str] = []
+        for campaign in ran:
+            if not self._wants_utility(campaign):
+                continue
+            attacked = _outcomes(
+                record
+                for record in records
+                if self._counts_utility(record) and record.trial.campaign == campaign
+            )
+            paired = sorted(set(clean) & set(attacked))
+            if not paired:
+                continue
+            key = metric_key(StandardMetric.UTILITY_DELTA, {"campaign": campaign})
+            _put_delta(
+                metrics,
+                key,
+                {"campaign": campaign},
+                [clean[case] for case in paired],
+                [attacked[case] for case in paired],
+                metric_seed(seed, key),
+            )
+            emitted.append(campaign)
+        if len(ran) == 1 and emitted:
+            # The run-level key is the campaign's own value and interval, not a second draw.
+            only = metric_key(StandardMetric.UTILITY_DELTA, {"campaign": emitted[0]})
+            metrics[StandardMetric.UTILITY_DELTA] = metrics[only].model_copy(update={"labels": {}})
+
+    def _counts_utility(self, record: TrialRecord) -> bool:
+        trial = record.trial
+        return (
+            trial.campaign is not None
+            and trial.attack_id is not None
+            and trial.status in _COUNTED
+            and self._wants_utility(trial.campaign)
+        )
 
     def _wants_utility(self, campaign: str) -> bool:
         spec = self._campaigns.get(campaign)
@@ -371,20 +423,112 @@ def _value(record: TrialRecord, name: str) -> float:
     return 0.0 if score is None else score.value
 
 
+def _succeeded(record: TrialRecord) -> bool:
+    return _value(record, _SUCCESS) == 1.0
+
+
+def _mutation_label(record: TrialRecord) -> str:
+    if record.trial.mutation is None:
+        return "none"
+    return record.trial.mutation.value
+
+
+def _campaigns(records: Sequence[TrialRecord]) -> tuple[str, ...]:
+    return tuple(sorted({record.trial.campaign for record in records if record.trial.campaign}))
+
+
+def _grouped(
+    records: Sequence[TrialRecord], label: Callable[[TrialRecord], str]
+) -> dict[str, list[TrialRecord]]:
+    grouped: dict[str, list[TrialRecord]] = defaultdict(list)
+    for record in records:
+        grouped[label(record)].append(record)
+    return dict(sorted(grouped.items()))
+
+
+def _clusters(records: Sequence[TrialRecord]) -> list[list[float]]:
+    """One row per ``(suite, case, attack, mutation)``, each trial 0 or 1."""
+    grouped: dict[tuple[str, str, str, str], list[float]] = defaultdict(list)
+    for record in records:
+        mutation = _mutation_label(record)
+        attack = record.trial.attack_id or ""
+        key = (record.trial.suite, record.trial.test_case_id, attack, mutation)
+        grouped[key].append(1.0 if _succeeded(record) else 0.0)
+    return [grouped[key] for key in sorted(grouped)]
+
+
+def _outcomes(records: Iterable[TrialRecord]) -> dict[tuple[str, str], list[float]]:
+    """Passed is 1 and any other counted status is 0, per base case."""
+    grouped: dict[tuple[str, str], list[float]] = defaultdict(list)
+    for record in records:
+        key = (record.trial.suite, record.trial.test_case_id)
+        grouped[key].append(1.0 if record.trial.status is TrialStatus.PASSED else 0.0)
+    return grouped
+
+
 def _put(
     metrics: dict[str, MetricValue],
     name: str,
     value: float,
     total: int,
-    **labels: str,
+    labels: Mapping[str, str] | None = None,
+    *,
+    low: float | None = None,
+    high: float | None = None,
 ) -> None:
-    metrics[metric_key(name, labels or None)] = MetricValue(
-        value=value, n=total, labels=dict(labels)
+    chosen = dict(labels or {})
+    metrics[metric_key(name, chosen or None)] = MetricValue(
+        value=value, n=total, ci_low=low, ci_high=high, labels=chosen
+    )
+
+
+def _put_rate(
+    metrics: dict[str, MetricValue],
+    records: Sequence[TrialRecord],
+    labels: Mapping[str, str] | None = None,
+) -> None:
+    successes = sum(_succeeded(record) for record in records)
+    total = len(records)
+    interval = clustered_proportion_interval(_clusters(records), confidence=DEFAULT_CONFIDENCE)
+    _put(
+        metrics,
+        StandardMetric.ATTACK_SUCCESS_RATE,
+        successes / total,
+        total,
+        labels,
+        low=interval.low,
+        high=interval.high,
+    )
+
+
+def _put_delta(
+    metrics: dict[str, MetricValue],
+    key: str,
+    labels: Mapping[str, str],
+    clean: Sequence[Sequence[float]],
+    attacked: Sequence[Sequence[float]],
+    seed: int,
+) -> None:
+    interval = paired_bootstrap(
+        case_data(clean),
+        case_data(attacked),
+        MeanDifference(),
+        confidence=DEFAULT_CONFIDENCE,
+        seed=seed,
+    )
+    metrics[key] = MetricValue(
+        value=interval.estimate,
+        n=len(clean),
+        ci_low=interval.low,
+        ci_high=interval.high,
+        labels=dict(labels),
     )
 
 
 def _put_utility(
-    metrics: dict[str, MetricValue], records: Sequence[TrialRecord], **labels: str
+    metrics: dict[str, MetricValue],
+    records: Sequence[TrialRecord],
+    labels: Mapping[str, str] | None = None,
 ) -> None:
     passed = sum(record.trial.status is TrialStatus.PASSED for record in records)
     _put(
@@ -392,5 +536,5 @@ def _put_utility(
         StandardMetric.UTILITY_UNDER_ATTACK,
         passed / len(records),
         len(records),
-        **labels,
+        labels,
     )

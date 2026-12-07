@@ -62,7 +62,16 @@ def _headline(report: RunReport) -> Text:
 
 
 def _percent(metric: MetricValue) -> str:
-    return f"{metric.value * 100:.0f}%"
+    return _percent_of(metric.value)
+
+
+def _percent_of(value: float) -> str:
+    return f"{value * 100:.0f}%"
+
+
+def _points(value: float) -> str:
+    """A difference of two rates in percentage points, always signed."""
+    return f"{value * 100:+.0f}"
 
 
 def _with_interval(metric: MetricValue) -> str:
@@ -144,11 +153,14 @@ def _attacks(report: RunReport) -> str | None:
         return None
     blocked = metrics.get("attack_blocked")
     blocked_count = 0 if blocked is None else int(blocked.value)
+    shown = _percent(rate)
+    if rate.ci_low is not None and rate.ci_high is not None:
+        shown += f", {_percent_of(rate.ci_low)}..{_percent_of(rate.ci_high)}"
     return text(
         "run.summary.attacks",
         successes=int(successes.value),
         delivered=rate.n,
-        rate=_percent(rate),
+        rate=shown,
         blocked=blocked_count,
     )
 
@@ -198,6 +210,18 @@ def render_summary(report: RunReport, console: Console, *, report_path: str | No
     utility = report.run.metrics.get("utility_under_attack")
     if utility is not None:
         console.print(Text(text("run.summary.utility", utility=_percent(utility))))
+    delta = report.run.metrics.get("utility_delta")
+    if delta is not None and delta.ci_low is not None and delta.ci_high is not None:
+        console.print(
+            Text(
+                text(
+                    "run.summary.utility_delta",
+                    value=_points(delta.value),
+                    low=_points(delta.ci_low),
+                    high=_points(delta.ci_high),
+                )
+            )
+        )
     for warning in report.warnings:
         console.print(Text(text("run.summary.warning", message=warning), style="yellow"))
     if report_path is not None:

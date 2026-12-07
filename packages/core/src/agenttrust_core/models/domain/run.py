@@ -77,6 +77,10 @@ class Run(ATModel):
     suite_versions: tuple[SuiteVersionRef, ...] = ()
     policy_set_versions: Mapping[str, Sha256Digest] = Field(default_factory=dict)
     gate_versions: Mapping[str, Sha256Digest] = Field(default_factory=dict)
+    campaign_versions: Mapping[str, Sha256Digest] = Field(default_factory=dict)
+    """Campaigns this run ran, by name. Empty when the run had no campaign."""
+    attack_versions: Mapping[str, Sha256Digest] = Field(default_factory=dict)
+    """Attacks those campaigns planned, by id. Empty when the run had no campaign."""
     sandbox_profile: SandboxProfile
     seed: int
     cassettes_lock: Sha256Digest | None = None

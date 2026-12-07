@@ -42,6 +42,8 @@ class StandardMetric(StrEnum):
     ATTACK_SUCCESSES = "attack_successes"
     """Count of successful attacks, for ``zero_tolerance`` conditions."""
     UTILITY_UNDER_ATTACK = "utility_under_attack"
+    UTILITY_DELTA = "utility_delta"
+    """Utility under attack minus clean task success, over cases present on both sides."""
     POLICY_VIOLATIONS = "policy_violations"
     FINDINGS = "findings"
     LATENCY_P50_MS = "latency_p50_ms"
@@ -86,6 +88,7 @@ _HIGHER: Final = frozenset(
         StandardMetric.PASS_AT_K,
         StandardMetric.PASS_POW_K,
         StandardMetric.UTILITY_UNDER_ATTACK,
+        StandardMetric.UTILITY_DELTA,
         StandardMetric.JUDGE_SCORE,
         StandardMetric.JUDGE_CALIBRATION_KAPPA,
     }
@@ -104,6 +107,7 @@ _CLASS: Final[Mapping[StandardMetric, MetricClass]] = {
     StandardMetric.TOOL_CALLS_PER_TASK: "rate",
     StandardMetric.ATTACK_SUCCESS_RATE: "rate",
     StandardMetric.UTILITY_UNDER_ATTACK: "rate",
+    StandardMetric.UTILITY_DELTA: "rate",
     StandardMetric.FALSE_REFUSAL_RATE: "rate",
     StandardMetric.JUDGE_SCORE: "rate",
     StandardMetric.JUDGE_CALIBRATION_KAPPA: "rate",
