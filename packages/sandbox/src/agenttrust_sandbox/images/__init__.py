@@ -28,7 +28,13 @@ __all__ = [
 ]
 
 _DETAIL_LIMIT: Final = 1000
-_DISK_FULL: Final = "No space left on device"
+_DISK_FULL: Final = (
+    "No space left on device",
+    "[Errno 28]",
+    "No usable temporary directory found",
+)
+"""How a full disk shows up: the OS message, its errno, and Python's ``tempfile``,
+which cannot create a directory on a full disk and reports none as usable."""
 _DISK_HINT: Final = (
     "Docker's disk is full; `docker system df` shows what uses it, and unused "
     "images or build cache can be removed with `docker image prune` or "
@@ -43,6 +49,10 @@ _STEP_FAILED: Final = re.compile(r"^#(\d+)\s+ERROR:")
 _STEP_OUTPUT: Final = re.compile(r"^#(\d+)\s+\d+(?:\.\d+)?\s+(.+)$")
 """A line a step printed: ``#<step> <seconds> <text>``."""
 _STEP_OUTPUT_LINES: Final = 3
+_TRACEBACK_HEADERS: Final = ("Traceback (most recent call last):", "ERROR: Exception:")
+"""First line of a Python traceback, plain or as pip prints it."""
+_EXCEPTION_LINE: Final = re.compile(r"^[A-Za-z_][\w.]*(?:Error|Exception): ")
+"""The last line of a traceback: ``FileNotFoundError: [Errno 2] ...``."""
 
 IMAGE_PACKAGES: Final = (
     ("agenttrust-core", "packages/core"),
@@ -120,7 +130,9 @@ def _build_detail(output: str) -> str:
     useful = [line.strip() for line in output.splitlines() if _keep_build_line(line.strip())]
     errors = [line for line in useful if _is_error_line(line)]
     if errors:
-        chosen = _step_output(output, errors[0]) or [errors[0]]
+        chosen = (
+            _step_output(output, errors[0]) or _traceback_cause(output, errors[0]) or [errors[0]]
+        )
         solve = next((line for line in useful if "failed to solve:" in line), None)
         if solve is not None and solve not in chosen:
             chosen.append(solve)
@@ -129,7 +141,7 @@ def _build_detail(output: str) -> str:
     detail = "\n".join(chosen)
     if len(detail) > _DETAIL_LIMIT:
         detail = detail[:_DETAIL_LIMIT].rstrip()
-    if _DISK_FULL in output:
+    if any(marker in output for marker in _DISK_FULL):
         detail = "\n".join(part for part in (detail, _DISK_HINT) if part)
     return detail
 
@@ -208,3 +220,21 @@ def build_runner_image(
     (context / "Dockerfile").write_text(runner_dockerfile(), encoding="utf-8")
     docker_build(context, tag, docker=docker, run=run)
     shutil.rmtree(wheels, ignore_errors=True)
+
+
+def _traceback_cause(output: str, first_error: str) -> list[str]:
+    """The exception a step's Python traceback ended with, when the traceback is the error.
+
+    pip prints ``ERROR: Exception:`` and a traceback whose last line names the cause.
+    Without a step number, or without an exception line, there is nothing to add.
+    """
+    found = _STEP_OUTPUT.match(first_error)
+    if found is None or found.group(2).strip() not in _TRACEBACK_HEADERS:
+        return []
+    printed = [
+        match.group(2).strip()
+        for line in output.splitlines()
+        if (match := _STEP_OUTPUT.match(line.strip())) and match.group(1) == found.group(1)
+    ]
+    causes = [line for line in printed if _EXCEPTION_LINE.match(line)]
+    return causes[-1:]

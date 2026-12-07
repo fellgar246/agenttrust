@@ -164,6 +164,66 @@ def test_a_buildkit_failure_names_the_cause_and_a_full_disk(tmp_path: Path) -> N
         )
 
 
+_PIP_TRACEBACK_STEP = (
+    'ERROR: failed to solve: process "/bin/sh -c python -m pip install" '
+    "did not complete successfully: exit code: 2"
+)
+_PIP_TEMPDIR = (
+    "FileNotFoundError: [Errno 2] No usable temporary directory found in "
+    "['/tmp', '/var/tmp', '/usr/tmp', '/']"
+)
+_PIP_TRACEBACK = "\n".join(
+    (
+        "#7 [3/4] RUN python -m pip install --no-cache-dir /tmp/wheels/agenttrust_core.whl",
+        "#7 1.046 ERROR: Exception:",
+        "#7 1.046 Traceback (most recent call last):",
+        '#7 1.046   File "/usr/local/lib/python3.12/site-packages/pip/_internal/cli/'
+        'base_command.py", line 106, in _run_wrapper',
+        "#7 1.046     status = _inner_run()",
+        "#7 1.046              ^^^^^^^^^^^^",
+        '#7 1.046   File "/usr/local/lib/python3.12/tempfile.py", line 224, in '
+        "_get_default_tempdir",
+        "#7 1.046     raise FileNotFoundError(_errno.ENOENT,",
+        f"#7 1.046 {_PIP_TEMPDIR}",
+        (
+            '#7 ERROR: process "/bin/sh -c python -m pip install" '
+            "did not complete successfully: exit code: 2"
+        ),
+        _PIP_TRACEBACK_STEP,
+    )
+)
+
+
+def test_a_pip_traceback_shows_its_exception_and_a_full_temp_dir_is_a_full_disk(
+    tmp_path: Path,
+) -> None:
+    detail = f"{_PIP_TEMPDIR}\n{_PIP_TRACEBACK_STEP}\n{_DISK_HINT}"
+    with pytest.raises(ImageBuildError, match=re.escape(_failed(detail))):
+        docker_build(tmp_path, "tag", run=Recorder("docker", stdout=_PIP_TRACEBACK))
+
+
+def test_a_traceback_without_an_exception_line_keeps_the_header(tmp_path: Path) -> None:
+    output = "\n".join(
+        (
+            "#4 [2/2] RUN python -c 'import x'",
+            "#4 0.512 Traceback (most recent call last):",
+            '#4 0.512   File "<string>", line 1, in <module>',
+            '#4 ERROR: process "/bin/sh -c python" did not complete successfully: exit code: 1',
+        )
+    )
+    with pytest.raises(ImageBuildError) as raised:
+        docker_build(tmp_path, "tag", run=Recorder("docker", stdout=output))
+    message = str(raised.value)
+    assert "Traceback (most recent call last):" in message
+    assert _DISK_HINT not in message
+
+
+def test_errno_28_alone_is_a_full_disk(tmp_path: Path) -> None:
+    output = "#5 0.300 ERROR: [Errno 28] while writing the layer"
+    with pytest.raises(ImageBuildError, match=re.escape(_DISK_HINT)):
+        docker_build(tmp_path, "tag", run=Recorder("docker", stdout=output))
+
+
 def test_an_error_in_another_step_is_the_cause(tmp_path: Path) -> None:
     output = """\
 #2 [1/2] RUN true

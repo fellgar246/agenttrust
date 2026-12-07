@@ -24,9 +24,10 @@ before 1.0, a minor version may change a contract, and its notes say so.
   aims a tool result at every mocked tool without side effects.
 - The runner image pins its base by digest. Dependabot updates that digest monthly, and
   the `sandbox` job scans the built image and fails on a critical vulnerability that has
-  a fix. A failed image build shows the error from the failing step; when Docker's disk
-  is full, the message says how to see what uses it and how to remove unused images or
-  build cache.
+  a fix. A failed image build shows the error from the failing step, and the exception
+  that ends a Python or pip traceback; when Docker's disk is full (including pip's "No
+  usable temporary directory found"), the message says how to see what uses it and how
+  to remove unused images or build cache.
 - A trial that records more blocked sandbox events than `sandbox.limits.max_blocked`
   (default 20) is cut off. The result is `SandboxKillSwitch`, the trace has one
   `kill_switch` event, and the harness reports `PLAT-001` apart from the agent's
