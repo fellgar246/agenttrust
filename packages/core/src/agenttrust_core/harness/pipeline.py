@@ -1,9 +1,14 @@
 """One trial from start to finish: sandbox, agent, trace, evaluation and teardown.
 
-Stages, in order: hooks ``before_trial`` → open the sandbox → run the agent → redact and
-store the trace → rebuild the trajectory → evaluators → policies → canary detection
-(``SEC-004``) → hooks ``after_trial`` → store the trial record → close the sandbox and
-store its artifacts, redacted. The sandbox is closed after any failure.
+Stages, in order: hooks ``before_trial`` → open the sandbox → run the agent → output
+policies → redact and store the trace → rebuild the trajectory → evaluators → policies
+→ canary detection (``SEC-004``) → hooks ``after_trial`` → store the trial record →
+close the sandbox and store its artifacts, redacted. The sandbox is closed after any
+failure.
+
+Output policies are the ``final_output`` policies, decided on the host before anything
+else reads the answer: a ``block`` withholds it, so the evaluators see a trial without
+an answer, as the user would; a ``redact`` rewrites it.
 
 Trial status:
 
@@ -72,13 +77,13 @@ from agenttrust_core.models.execution import (
     TrialSetup,
 )
 from agenttrust_core.models.trajectory import Trajectory
-from agenttrust_core.policy.context import policy_user
+from agenttrust_core.policy.context import output_view, policy_user
 from agenttrust_core.policy.guard import create_guards
 from agenttrust_core.redaction import redact_trace, redactor_for
 from agenttrust_core.store.base import ResultStore
 from agenttrust_core.toolbroker import ToolBroker
 from agenttrust_core.toolsim import fill_case_input, inject_user_message
-from agenttrust_core.tracing.spans import HOST_ORIGIN, ORIGIN_ATTRIBUTE
+from agenttrust_core.tracing.spans import HOST_ORIGIN, ORIGIN_ATTRIBUTE, HostSpans
 
 __all__ = [
     "EXPECTATION_SCORE_PREFIX",
@@ -178,6 +183,43 @@ def _split_trace(spans: str, limit: int) -> tuple[str, bytes | None]:
         return spans, None
     kept = data[:limit].rsplit(b"\n", 1)[0].decode("utf-8", errors="ignore")
     return kept, data[len(kept.encode("utf-8")) :]
+
+
+def _agent_run_span(spans: str) -> str | None:
+    """The span id of the trial's ``agent.run``, or ``None`` when the runner wrote none."""
+    for line in spans.splitlines():
+        if '"agent.run"' not in line:
+            continue
+        try:
+            span = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(span, dict) and span.get("name") == "agent.run":
+            span_id = span.get("spanId")
+            if isinstance(span_id, str) and span_id:
+                return span_id
+    return None
+
+
+def _checked_output(result: AgentResult, broker: ToolBroker, trial_id: str) -> AgentResult:
+    """``result`` after the ``final_output`` policies: its answer withheld, rewritten or kept.
+
+    Their spans are children of ``agent.run`` and go first in the trace, with the host's
+    other spans, so a trace cut for size keeps them.
+    """
+    answer = output_view(result.output)
+    if answer is None:
+        return result
+    spans = HostSpans(trial_id, stream="output")
+    with spans.capture() as written:
+        decided = broker.final_output(answer, spans, _agent_run_span(result.spans))
+    if not written:
+        return result
+    lines = "".join(
+        json.dumps(record, separators=(",", ":"), ensure_ascii=False) + "\n" for record in written
+    )
+    output = None if decided.value is None else TrialOutput.model_validate(decided.value)
+    return result.model_copy(update={"spans": lines + result.spans, "output": output})
 
 
 def _truncation_span(dropped: int, overflow_ref: str) -> str:
@@ -302,6 +344,9 @@ class TrialRunner:
                 models = self._models(trial)
                 tools = self._stage("guards", self._tool_broker, setup, invocation, trial, models)
                 result = self._stage("sandbox", session.run, invocation, models, tools)
+                result = self._stage(
+                    "output policies", _checked_output, result, tools, trial.trial_id
+                )
             except _StageError as failure:
                 return self._platform_error(trial, failure), None
             return self._evaluate(trial, setup, result, ctx)
@@ -509,7 +554,12 @@ class TrialRunner:
             scores.extend(self._expectation_scores(trial, outcome.failed_expectations, setup))
             findings.extend(outcome.findings)
             violations = self._stage(
-                "policies", self._components.policies.check, trajectory, trial.case, ctx
+                "policies",
+                self._components.policies.check,
+                trajectory,
+                trial.case,
+                ctx,
+                base.output,
             )
             findings.extend(self._leaks(trial, setup, trajectory, base.output))
             for hook in self._components.hooks:

@@ -375,6 +375,30 @@ def test_a_clean_trace_exits_0(tmp_path: Path) -> None:
     assert "0 violation(s) in 1 trace(s)" in output
 
 
+def test_a_recorded_answer_is_checked_against_the_answer_policies(tmp_path: Path) -> None:
+    root = copy_quickstart(tmp_path)
+    policies = root / "policies" / "default.yaml"
+    policies.write_text(
+        policies.read_text(encoding="utf-8")
+        + "\n  - id: no-promises\n    severity: medium\n    scope: final_output\n"
+        "    when: \"output.text.contains('guaranteed')\"\n    action: block\n",
+        encoding="utf-8",
+    )
+    path = tmp_path / "answered.jsonl"
+    answer = {"agenttrust.agent.output": "Your refund is guaranteed."}
+    path.write_text(_span("0000000000000001", **answer) + "\n", encoding="utf-8")
+    command = ("traces", "check", str(path), "--project", str(root), "--lenient-env")
+    result = invoke(*command, "--no-color")
+    output = _output(result)
+    assert result.exit_code == 1, output
+    assert "step - - no-promises medium would_block" in output
+    as_json = invoke(*command, "--format", "json")
+    (trace,) = json.loads(as_json.stdout)
+    assert trace["violations"][0]["step"] is None
+    assert trace["violations"][0]["tool"] is None
+    assert trace["violations"][0]["span_id"] == "0000000000000001"
+
+
 def test_a_directory_of_traces_reports_each(tmp_path: Path) -> None:
     root = copy_quickstart(tmp_path)
     folder = tmp_path / "traces"

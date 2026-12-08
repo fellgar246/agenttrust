@@ -54,6 +54,7 @@ from agenttrust_core.models.domain import (
     Score,
     SuiteVersionRef,
     TestCase,
+    TrialOutput,
     TrialRecord,
     Violation,
 )
@@ -728,7 +729,11 @@ def test_hooks_adjust_the_setup_and_add_results(
 
     class Violating:
         def check(
-            self, trajectory: Trajectory, case: TestCase, ctx: EvalContext
+            self,
+            trajectory: Trajectory,
+            case: TestCase,
+            ctx: EvalContext,
+            output: TrialOutput | None = None,
         ) -> tuple[Violation, ...]:
             violation = Violation(
                 trial_id=ctx.trial_id,

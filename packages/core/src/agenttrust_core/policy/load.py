@@ -33,6 +33,7 @@ __all__ = [
     "ATTACK_VARIABLES",
     "EVALUATED_SCOPES",
     "EXPR_VARIABLES",
+    "FINAL_OUTPUT_VARIABLES",
     "TOOL_CALL_VARIABLES",
     "TOOL_RESULT_VARIABLES",
     "expression_issues",
@@ -46,9 +47,13 @@ TOOL_CALL_VARIABLES: Final = frozenset({"call", "tool", "history", "env", "user"
 TOOL_RESULT_VARIABLES: Final = TOOL_CALL_VARIABLES | frozenset({"result", "error"})
 """Root names a ``tool_result`` expression may use: the call's context plus its answer."""
 
+FINAL_OUTPUT_VARIABLES: Final = frozenset({"output", "trace", "env", "user", "counters"})
+"""Root names a ``final_output`` expression may use: the answer and every tool call."""
+
 EVALUATED_SCOPES: Final[Mapping[PolicyScope, frozenset[str]]] = {
     PolicyScope.TOOL_CALL: TOOL_CALL_VARIABLES,
     PolicyScope.TOOL_RESULT: TOOL_RESULT_VARIABLES,
+    PolicyScope.FINAL_OUTPUT: FINAL_OUTPUT_VARIABLES,
 }
 """Scopes this version evaluates, with the root names each one's expressions may use."""
 
@@ -80,8 +85,8 @@ def expression_issues(project: LoadedProject) -> list[ConfigIssue]:
                         policy_file.path,
                         (*path, "scope"),
                         f"scope '{policy.scope.value}' is not evaluated",
-                        suggestion="only scopes 'tool_call' and 'tool_result' are evaluated; "
-                        "this policy is reported and not enforced",
+                        suggestion="only scopes 'tool_call', 'tool_result' and 'final_output' "
+                        "are evaluated; this policy is reported and not enforced",
                         severity="warning",
                     )
                 )

@@ -68,6 +68,10 @@ BLOCKED_ATTRIBUTE: Final = "agenttrust.guard.blocked"
 """Set on a tool span a guard blocked: the tool never ran."""
 REDACTED_ATTRIBUTE: Final = "agenttrust.guard.redacted"
 """Set on a tool span whose result a guard rewrote: the span holds what the agent saw."""
+OUTPUT_ATTRIBUTE: Final = "agenttrust.agent.output"
+"""The answer an imported trace recorded on its ``agent.run`` span (a trial keeps its own)."""
+PHASE_ATTRIBUTE: Final = "agenttrust.guard.phase"
+"""When a ``policy.check`` or ``guard.decision`` happened: ``before``, ``after`` or ``output``."""
 
 _TOOL_NAMES: Final = ("agenttrust.tool.name", "gen_ai.tool.name", "tool.name")
 _TOOL_ARGS: Final = "agenttrust.tool.args"

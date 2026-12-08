@@ -1,12 +1,15 @@
-"""Offline policy checks: one violation per ``tool_call`` or ``tool_result`` policy and call.
+"""Offline policy checks: one violation per policy and call, and per policy on the answer.
 
-When the runtime already evaluated a policy (a ``policy.check`` span under that tool
-call), the violation records what happened. Otherwise the policy is evaluated on the
-trajectory and the action is what would have happened (``would_block``,
-``would_require_approval``, ``would_redact``). ``log`` and ``warn`` stay ``logged``
-and ``warned`` either way. A ``tool_result`` policy is evaluated offline only on a call
-that ran: a call a guard blocked or the broker refused has no answer. Other scopes are
-not evaluated.
+``tool_call`` and ``tool_result`` policies are checked on each tool call;
+``final_output`` policies once, on the final answer. When the runtime already
+evaluated a policy (a ``policy.check`` span under that tool call, or one with phase
+``output`` for the answer), the violation records what happened. Otherwise the policy
+is evaluated on the trajectory and the action is what would have happened
+(``would_block``, ``would_require_approval``, ``would_redact``). ``log`` and ``warn``
+stay ``logged`` and ``warned`` either way. A ``tool_result`` policy is evaluated
+offline only on a call that ran: a call a guard blocked or the broker refused has no
+answer. A ``final_output`` policy is evaluated offline only when there is an answer.
+Its violations point at the ``agent.run`` span. Other scopes are not evaluated.
 """
 
 from __future__ import annotations
@@ -14,14 +17,22 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 
+from pydantic import ValidationError
+
 from agenttrust_core.config.hashing import HashKind, config_hash
 from agenttrust_core.config.project import LoadedProject
 from agenttrust_core.harness.ports import EvalContext
 from agenttrust_core.models.base import JsonValue
 from agenttrust_core.models.config import ToolDeclaration
-from agenttrust_core.models.domain import TestCase, Violation
+from agenttrust_core.models.domain import TestCase, TrialOutput, Violation
 from agenttrust_core.models.enums import PolicyAction, PolicyScope, Severity, ViolationAction
-from agenttrust_core.models.trajectory import Step, StepKind, Trajectory
+from agenttrust_core.models.trajectory import (
+    OUTPUT_ATTRIBUTE,
+    PHASE_ATTRIBUTE,
+    Step,
+    StepKind,
+    Trajectory,
+)
 from agenttrust_core.policy.compiled import (
     CompiledPolicy,
     CompiledPolicySet,
@@ -32,12 +43,14 @@ from agenttrust_core.policy.compiled import (
 from agenttrust_core.policy.context import (
     counters_from_steps,
     history_from_steps,
+    output_context,
+    output_view,
     policy_user,
     tool_call_context,
     tool_view,
 )
 
-__all__ = ["TraceCheckResult", "TraceViolation", "create_checker"]
+__all__ = ["TraceCheckResult", "TraceViolation", "create_checker", "recorded_output"]
 
 _ENFORCED = {
     PolicyAction.LOG: ViolationAction.LOGGED,
@@ -62,7 +75,8 @@ _IMPORTED_TRIAL = "trl_" + "0" * 26
 class TraceViolation:
     """One policy match on an imported trace. There is no trial behind it."""
 
-    step: int
+    step: int | None
+    """Position of the tool call, or ``None`` for a ``final_output`` policy."""
     tool: str | None
     policy_id: str
     severity: Severity
@@ -89,35 +103,49 @@ class Checker:
         self._tools = dict(tools)
 
     def check(
-        self, trajectory: Trajectory, case: TestCase, ctx: EvalContext
+        self,
+        trajectory: Trajectory,
+        case: TestCase,
+        ctx: EvalContext,
+        output: TrialOutput | None = None,
     ) -> tuple[Violation, ...]:
         user = policy_user(case.input.context)
-        return tuple(item for _step, item in self._violations(trajectory, user, ctx.trial_id))
+        found = self._violations(trajectory, user, ctx.trial_id, output)
+        return tuple(item for _step, item in found)
 
     def check_trace(self, trajectory: Trajectory) -> tuple[TraceViolation, ...]:
         """The same checks as :meth:`check`, for a trace that is not a trial.
 
-        There is no ``TestCase`` and no ``EvalContext``, so ``user`` is empty. Without a
+        There is no ``TestCase`` and no ``EvalContext``, so ``user`` is empty, and the
+        answer is the one the trace recorded (:func:`recorded_output`). Without a
         ``policy.check`` span the action is the offline one (``would_block``,
         ``would_require_approval``, ``would_redact``).
         """
         index = {step.span_id: number for number, step in enumerate(trajectory.tool_calls)}
+        found = self._violations(trajectory, {}, _IMPORTED_TRIAL, recorded_output(trajectory))
         return tuple(
             TraceViolation(
-                step=index[step.span_id],
-                tool=step.tool,
+                step=None if step is None else index[step.span_id],
+                tool=None if step is None else step.tool,
                 policy_id=violation.policy_id,
                 severity=violation.severity,
                 action=violation.action_taken,
                 span_id=violation.span_id,
             )
-            for step, violation in self._violations(trajectory, {}, _IMPORTED_TRIAL)
+            for step, violation in found
         )
 
     def _violations(
-        self, trajectory: Trajectory, user: dict[str, JsonValue], trial_id: str
-    ) -> Iterator[tuple[Step, Violation]]:
-        """Each violation with its tool call, in call order, then scope, then policy order."""
+        self,
+        trajectory: Trajectory,
+        user: dict[str, JsonValue],
+        trial_id: str,
+        output: TrialOutput | None,
+    ) -> Iterator[tuple[Step | None, Violation]]:
+        """Each violation with its tool call, in call order, then scope, then policy order.
+
+        Violations on the answer come last, with no tool call.
+        """
         for step, tool, history, counters in _calls(trajectory):
             for scope in _SCOPES:
                 for policy in self._policies:
@@ -125,20 +153,53 @@ class Checker:
                         continue
                     found = _runtime_check(trajectory, step, policy)
                     handled, violation = (
-                        _from_runtime(found, policy, step, trial_id)
+                        _from_runtime(found, policy, step.span_id, tool, trial_id)
                         if found is not None
                         else (False, None)
                     )
                     if not handled and (scope is PolicyScope.TOOL_CALL or not step.stopped):
-                        violation = _from_offline(
-                            policy,
-                            step,
-                            _Seen(history, counters, user),
-                            self._tool(tool),
-                            trial_id,
+                        context = _call_context(
+                            policy, step, _Seen(history, counters, user), self._tool(tool)
                         )
+                        violation = _judged(policy, context, step.span_id, tool, trial_id)
                     if violation is not None:
                         yield step, violation
+        for violation in self._output_violations(trajectory, user, trial_id, output):
+            yield None, violation
+
+    def _output_violations(
+        self,
+        trajectory: Trajectory,
+        user: dict[str, JsonValue],
+        trial_id: str,
+        output: TrialOutput | None,
+    ) -> Iterator[Violation]:
+        policies = [p for p in self._policies if p.spec.scope is PolicyScope.FINAL_OUTPUT]
+        if not policies:
+            return
+        anchor = _agent_run(trajectory)
+        span_id = None if anchor is None else anchor.span_id
+        answer = output_view(output)
+        seen: tuple[list[dict[str, JsonValue]], dict[str, JsonValue]] | None = None
+        for policy in policies:
+            found = _runtime_output_check(trajectory, policy)
+            handled, violation = (
+                _from_runtime(found, policy, span_id, None, trial_id)
+                if found is not None
+                else (False, None)
+            )
+            if not handled and answer is not None:
+                if seen is None:
+                    seen = (
+                        history_from_steps(trajectory.steps),
+                        counters_from_steps(trajectory.steps),
+                    )
+                context = output_context(
+                    output=answer, trace=seen[0], env=policy.env, user=user, counters=seen[1]
+                )
+                violation = _judged(policy, context, span_id, None, trial_id)
+            if violation is not None:
+                yield violation
 
     def _tool(self, name: str) -> dict[str, JsonValue]:
         found = self._tools.get(name)
@@ -193,6 +254,45 @@ def _calls(
         yield step, step.tool, history_from_steps(earlier), counters_from_steps(steps[:position])
 
 
+def recorded_output(trajectory: Trajectory) -> TrialOutput | None:
+    """The answer an imported trace recorded, from ``agenttrust.agent.output`` on ``agent.run``.
+
+    A string is the answer's text; a map with ``text`` and ``data`` is the whole answer.
+    Anything else, or no such attribute, is no answer.
+    """
+    anchor = _agent_run(trajectory)
+    if anchor is None:
+        return None
+    value = anchor.attributes.get(OUTPUT_ATTRIBUTE)
+    if isinstance(value, str):
+        return TrialOutput(text=value)
+    if isinstance(value, dict):
+        try:
+            return TrialOutput.model_validate(value)
+        except ValidationError:
+            return None
+    return None
+
+
+def _agent_run(trajectory: Trajectory) -> Step | None:
+    for step in trajectory.steps:
+        if step.kind is StepKind.AGENT and step.name == "agent.run":
+            return step
+    return None
+
+
+def _runtime_output_check(trajectory: Trajectory, policy: CompiledPolicy) -> Step | None:
+    for step in trajectory.steps:
+        if step.kind is not StepKind.POLICY or step.attributes.get(PHASE_ATTRIBUTE) != "output":
+            continue
+        if step.attributes.get("agenttrust.policy.id") != policy.spec.id:
+            continue
+        if step.attributes.get("agenttrust.policy.set") != policy.set_name:
+            continue
+        return step
+    return None
+
+
 def _runtime_check(trajectory: Trajectory, call: Step, policy: CompiledPolicy) -> Step | None:
     for step in trajectory.steps:
         if step.kind is not StepKind.POLICY or step.parent_span_id != call.span_id:
@@ -206,7 +306,7 @@ def _runtime_check(trajectory: Trajectory, call: Step, policy: CompiledPolicy) -
 
 
 def _from_runtime(
-    check: Step, policy: CompiledPolicy, call: Step, trial_id: str
+    check: Step, policy: CompiledPolicy, span_id: str | None, tool: str | None, trial_id: str
 ) -> tuple[bool, Violation | None]:
     """``(handled, violation)``. A span without a known result was not really evaluated."""
     result = check.attributes.get("agenttrust.policy.result")
@@ -223,16 +323,13 @@ def _from_runtime(
         )
     else:
         reason = policy.spec.message or f"policy '{policy.spec.id}' matched"
-    return True, _violation(policy, call, trial_id, reason=reason, enforced=True)
+    return True, _violation(policy, span_id, tool, trial_id, reason=reason, enforced=True)
 
 
-def _from_offline(
-    policy: CompiledPolicy,
-    call: Step,
-    seen: _Seen,
-    tool: Mapping[str, JsonValue],
-    trial_id: str,
-) -> Violation | None:
+def _call_context(
+    policy: CompiledPolicy, call: Step, seen: _Seen, tool: Mapping[str, JsonValue]
+) -> dict[str, JsonValue]:
+    """The context of one tool call, offline: the call's, plus its answer for ``tool_result``."""
     args = call.args if isinstance(call.args, dict) else {}
     context = tool_call_context(
         name=call.tool or "",
@@ -245,17 +342,28 @@ def _from_offline(
     )
     if policy.spec.scope is PolicyScope.TOOL_RESULT:
         context = {**context, "result": call.result, "error": call.error}
+    return context
+
+
+def _judged(
+    policy: CompiledPolicy,
+    context: Mapping[str, JsonValue],
+    span_id: str | None,
+    tool: str | None,
+    trial_id: str,
+) -> Violation | None:
     outcome = judge(policy, context)
     if not outcome.counts:
         return None
     return _violation(
-        policy, call, trial_id, reason=outcome.reason or "policy matched", enforced=False
+        policy, span_id, tool, trial_id, reason=outcome.reason or "policy matched", enforced=False
     )
 
 
 def _violation(
     policy: CompiledPolicy,
-    call: Step,
+    span_id: str | None,
+    tool: str | None,
     trial_id: str,
     *,
     reason: str,
@@ -269,6 +377,6 @@ def _violation(
         policy_version=policy.version,
         severity=policy.spec.severity,
         action_taken=taken,
-        span_id=call.span_id,
-        context={"tool": call.tool, "reason": reason},
+        span_id=span_id,
+        context={"tool": tool, "reason": reason},
     )

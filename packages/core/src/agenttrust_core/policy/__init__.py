@@ -2,9 +2,10 @@
 
 Loading a project compiles every ``when`` and every suite ``expr``. The runtime guard
 evaluates ``tool_call`` policies before each matching tool call and ``tool_result``
-policies on its answer, before the agent sees it. The offline checker turns those
-decisions, and the calls the runtime did not see, into violations. Other scopes are
-reported and not evaluated.
+policies on its answer, before the agent sees it. Once the agent returned, the harness
+asks it about ``final_output`` policies, before the evaluators see the answer. The
+offline checker turns those decisions, and what the runtime did not see, into
+violations. Other scopes are reported and not evaluated.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from agenttrust_core.policy.load import (
     ATTACK_VARIABLES,
     EVALUATED_SCOPES,
     EXPR_VARIABLES,
+    FINAL_OUTPUT_VARIABLES,
     TOOL_CALL_VARIABLES,
     TOOL_RESULT_VARIABLES,
     expression_issues,
@@ -36,6 +38,7 @@ __all__ = [
     "CEL_FUNCTIONS",
     "EVALUATED_SCOPES",
     "EXPR_VARIABLES",
+    "FINAL_OUTPUT_VARIABLES",
     "FUNCTIONS",
     "TOOL_CALL_VARIABLES",
     "TOOL_RESULT_VARIABLES",

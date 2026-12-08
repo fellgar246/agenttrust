@@ -271,7 +271,7 @@ def _print_check(
                 text(
                     "traces.check.violation",
                     trace=result.trace_id,
-                    step=item.step,
+                    step="-" if item.step is None else item.step,
                     tool=item.tool or "-",
                     policy=item.policy_id,
                     severity=item.severity.value,

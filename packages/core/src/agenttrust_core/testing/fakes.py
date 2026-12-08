@@ -472,7 +472,11 @@ class NoPolicies:
     """A policy checker that finds no violation."""
 
     def check(
-        self, trajectory: Trajectory, case: TestCase, ctx: EvalContext
+        self,
+        trajectory: Trajectory,
+        case: TestCase,
+        ctx: EvalContext,
+        output: TrialOutput | None = None,
     ) -> tuple[Violation, ...]:
         return ()
 

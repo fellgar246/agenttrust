@@ -118,12 +118,12 @@ def test_unevaluated_scope_warns_without_failing(project: Path) -> None:
     _edit(
         project / "policies" / "default.yaml",
         "    scope: tool_call\n    match: { tool: send_email }\n",
-        "    scope: final_output\n",
+        "    scope: step\n",
     )
     code, output = _validate("--project", str(project))
     assert code == 0
     assert "warning[CFG-W06]" in output
-    assert "final_output" in output
+    assert "scope 'step' is not evaluated" in output
     assert output.endswith("0 errors, 1 warning in 8 files\n")
 
 

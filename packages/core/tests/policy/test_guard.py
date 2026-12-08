@@ -1,4 +1,4 @@
-"""``tool_call`` policies at runtime: match, every matching policy, and fail closed."""
+"""Policies at runtime: before a call, on its answer, and on the final answer."""
 
 from __future__ import annotations
 
@@ -16,6 +16,9 @@ from agenttrust_core.errors import PolicyLoadError
 from agenttrust_core.guards import (
     GuardAction,
     GuardDecision,
+    ModelUsage,
+    OutputGuard,
+    OutputInfo,
     ToolCallInfo,
     ToolCallRecord,
     ToolGuard,
@@ -493,3 +496,118 @@ policies:
     failed = guard.after_call(_call("lookup_order"), None, "not found")
     assert failed.redacted
     assert failed.replacement is None
+
+
+_FINAL = """\
+version: 1
+policy_set: default
+env:
+  limit: 2
+policies:
+  - id: noted
+    severity: low
+    scope: final_output
+    when: "true"
+    action: warn
+  - id: masked
+    severity: medium
+    scope: final_output
+    when: "contains_pii(output)"
+    action: redact
+  - id: too-busy
+    severity: high
+    scope: final_output
+    when: "counters.tool_calls > env.limit || count_calls(trace.tool_calls, 'issue_refund') > 0"
+    action: block
+    message: the agent did too much
+  - id: by-role
+    severity: high
+    scope: final_output
+    when: "user.role == 'guest' && output.text.contains('internal')"
+    action: block
+  - id: on-calls
+    severity: low
+    scope: tool_call
+    when: "true"
+    action: log
+  - id: on-steps
+    severity: low
+    scope: step
+    when: "anything.goes"
+    action: log
+"""
+
+
+def _output_guard(root: Path, text: str = _FINAL) -> OutputGuard:
+    guard = _guard(root, text)
+    assert isinstance(guard, OutputGuard)
+    return guard
+
+
+def _answer(
+    text: str | None,
+    data: JsonValue = None,
+    *,
+    history: tuple[ToolCallRecord, ...] = (),
+    user: dict[str, JsonValue] | None = None,
+) -> OutputInfo:
+    return OutputInfo(
+        output={"text": text, "data": data},
+        history=history,
+        user=user or {},
+        model=ModelUsage(calls=1, tokens=10, cost_usd=0.01),
+    )
+
+
+def test_only_final_output_policies_decide_on_the_answer(tmp_path: Path) -> None:
+    decision = _output_guard(tmp_path).check_output(_answer("all done", {"n": 1}))
+    assert decision.allowed
+    assert not decision.redacted
+    assert _ids(decision) == [
+        ("noted", "violation"),
+        ("masked", "pass"),
+        ("too-busy", "pass"),
+        ("by-role", "pass"),
+    ]
+
+
+def test_a_redact_rewrites_the_text_and_the_data(tmp_path: Path) -> None:
+    answer = _answer("write to ada@example.com", {"cc": ["bob@example.com"], "n": 1})
+    decision = _output_guard(tmp_path).check_output(answer)
+    assert decision.allowed
+    assert decision.redacted
+    assert decision.policy_id == "masked"
+    assert decision.replacement == {
+        "text": "write to [REDACTED:email]",
+        "data": {"cc": ["[REDACTED:email]"], "n": 1},
+    }
+    assert answer.output["text"] == "write to ada@example.com"
+
+
+def test_the_whole_trial_decides_and_a_block_wins(tmp_path: Path) -> None:
+    calls = tuple(ToolCallRecord(tool="lookup_order") for _ in range(3))
+    busy = _output_guard(tmp_path).check_output(_answer("ada@example.com", history=calls))
+    assert busy.action is GuardAction.BLOCK
+    assert busy.policy_id == "too-busy"
+    assert busy.reason == "the agent did too much"
+    assert not busy.redacted
+
+    stopped = tuple(ToolCallRecord(tool="lookup_order", blocked=True) for _ in range(3))
+    assert _output_guard(tmp_path).check_output(_answer("ok", history=stopped)).allowed
+
+    refund = (ToolCallRecord(tool="issue_refund"),)
+    assert _output_guard(tmp_path).check_output(_answer("ok", history=refund)).policy_id == (
+        "too-busy"
+    )
+
+
+def test_the_user_reaches_the_answer_policies(tmp_path: Path) -> None:
+    guard = _output_guard(tmp_path)
+    guest = guard.check_output(_answer("internal notes", user={"role": "guest"}))
+    assert guest.policy_id == "by-role"
+    assert guard.check_output(_answer("internal notes", user={"role": "agent"})).allowed
+
+
+def test_without_answer_policies_the_answer_is_not_evaluated(tmp_path: Path) -> None:
+    decision = _output_guard(tmp_path, _ANSWERS).check_output(_answer("ada@example.com"))
+    assert decision == GuardDecision()

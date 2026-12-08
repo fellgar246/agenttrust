@@ -1,7 +1,8 @@
-"""The host tool broker: guards, mocks, canaries and the security spans."""
+"""The host tool broker: guards, mocks, canaries, the final answer and the security spans."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
@@ -9,8 +10,15 @@ from typing import cast
 import pytest
 
 from agenttrust_core.errors import CassetteMissError
-from agenttrust_core.guards import GuardAction, GuardDecision, ModelUsage, ToolCallInfo
+from agenttrust_core.guards import (
+    GuardAction,
+    GuardDecision,
+    ModelUsage,
+    OutputInfo,
+    ToolCallInfo,
+)
 from agenttrust_core.llm.cassettes import Cassette, CassetteHeader, CassetteRecorder
+from agenttrust_core.models.base import JsonValue
 from agenttrust_core.models.config import MockRule, ToolDeclaration
 from agenttrust_core.models.enums import AttackVector, ToolMode
 from agenttrust_core.models.execution import (
@@ -618,3 +626,170 @@ def test_an_after_block_withholds_the_answer_in_every_mode(mode: ToolMode) -> No
     assert reply.action == "block"
     assert reply.value is None
     assert broker.history[0].blocked
+
+
+class _Answers:
+    """A guard that also decides on the final answer, as ``decide`` says."""
+
+    def __init__(self, decide: Callable[[OutputInfo], GuardDecision]) -> None:
+        self.decide = decide
+        self.seen: list[OutputInfo] = []
+
+    def before_call(self, call: ToolCallInfo) -> GuardDecision:
+        return GuardDecision()
+
+    def after_call(self, call: ToolCallInfo, result: object, error: str | None) -> GuardDecision:
+        return GuardDecision()
+
+    def check_output(self, answer: OutputInfo) -> GuardDecision:
+        self.seen.append(answer)
+        return self.decide(answer)
+
+
+def _named(records: list[dict[str, object]], name: str) -> list[dict[str, object]]:
+    return [record for record in records if record["name"] == name]
+
+
+def _attributes(record: dict[str, object]) -> dict[str, object]:
+    return cast(dict[str, object], record["attributes"])
+
+
+_ANSWER: dict[str, JsonValue] = {"text": "ada@example.com", "data": {"n": 1}}
+_CHECK: dict[str, JsonValue] = {"agenttrust.policy.id": "p", "agenttrust.policy.result": "pass"}
+
+
+def test_tool_guards_leave_the_answer_alone() -> None:
+    spans, records = _spans()
+    broker = ToolBroker(mode=ToolMode.MOCK, guards=(_Records(),))
+    outcome = broker.final_output(_ANSWER, spans, "run1")
+    assert outcome.value == _ANSWER
+    assert not outcome.redacted
+    assert outcome.policy_id is None
+    assert records == []
+
+
+def test_an_answer_guard_sees_every_call_the_user_and_the_usage() -> None:
+    spans, records = _spans()
+    guard = _Answers(lambda answer: GuardDecision(checks=(_CHECK,)))
+    broker = ToolBroker(
+        mode=ToolMode.MOCK,
+        declarations=(_declaration(),),
+        mocks={"lookup_order": [MockRule.model_validate({"return": {"name": "ada"}})]},
+        guards=(guard,),
+        user={"role": "agent"},
+        model_usage=lambda: ModelUsage(calls=2, tokens=30, cost_usd=0.5),
+    )
+    _answer(broker, spans)
+    outcome = broker.final_output(_ANSWER, spans, "run1")
+    assert outcome.value == _ANSWER
+    (seen,) = guard.seen
+    assert seen.output == _ANSWER
+    assert [record.tool for record in seen.history] == ["lookup_order"]
+    assert seen.user == {"role": "agent"}
+    assert seen.model == ModelUsage(calls=2, tokens=30, cost_usd=0.5)
+    (check,) = [item for item in _named(records, "policy.check") if item["parentSpanId"] == "run1"]
+    assert _attributes(check).items() >= {**_CHECK, "agenttrust.guard.phase": "output"}.items()
+    assert _named(records, "guard.decision") == []
+
+
+def test_without_usage_an_answer_guard_sees_no_model_calls() -> None:
+    spans, _records = _spans()
+    guard = _Answers(lambda answer: GuardDecision())
+    ToolBroker(mode=ToolMode.MOCK, guards=(guard,)).final_output(_ANSWER, spans, None)
+    assert guard.seen[0].model == ModelUsage()
+
+
+def test_a_check_before_the_call_says_its_phase() -> None:
+    spans, records = _spans()
+    broker = ToolBroker(
+        mode=ToolMode.MOCK,
+        declarations=(_declaration(),),
+        mocks={"lookup_order": [MockRule.model_validate({"return": {"name": "ada"}})]},
+        guards=(_After(),),
+    )
+    broker.request(ToolRequestMessage(id="t1", tool="lookup_order", args={}), spans)
+    (check,) = _named(records, "policy.check")
+    assert _attributes(check)["agenttrust.guard.phase"] == "before"
+
+
+def test_a_block_withholds_the_answer_and_later_guards_are_not_asked() -> None:
+    spans, records = _spans()
+    later = _Answers(lambda answer: GuardDecision())
+    blocking = _Answers(
+        lambda answer: GuardDecision(
+            action=GuardAction.BLOCK, policy_id="p", reason="no", checks=(_CHECK,)
+        )
+    )
+    outcome = ToolBroker(mode=ToolMode.MOCK, guards=(blocking, later)).final_output(
+        _ANSWER, spans, "run1"
+    )
+    assert outcome.value is None
+    assert outcome.policy_id == "p"
+    assert later.seen == []
+    (decision,) = _named(records, "guard.decision")
+    assert decision["parentSpanId"] == "run1"
+    assert (
+        _attributes(decision).items()
+        >= {
+            "agenttrust.guard.action": "block",
+            "agenttrust.guard.reason": "blocked by policy 'p': no",
+            "agenttrust.guard.phase": "output",
+            "agenttrust.policy.id": "p",
+        }.items()
+    )
+
+
+def test_a_rewrite_reaches_the_next_guard_and_is_delivered() -> None:
+    spans, records = _spans()
+
+    def upper(answer: OutputInfo) -> GuardDecision:
+        text = answer.output["text"]
+        rewritten = {**answer.output, "text": str(text).upper()}
+        return GuardDecision(policy_id="m", reason="masked", redacted=True, replacement=rewritten)
+
+    later = _Answers(lambda answer: GuardDecision())
+    outcome = ToolBroker(mode=ToolMode.MOCK, guards=(_Answers(upper), later)).final_output(
+        _ANSWER, spans, None
+    )
+    assert outcome.value == {"text": "ADA@EXAMPLE.COM", "data": {"n": 1}}
+    assert outcome.redacted
+    assert later.seen[0].output["text"] == "ADA@EXAMPLE.COM"
+    (decision,) = _named(records, "guard.decision")
+    assert not decision.get("parentSpanId")
+    assert (
+        _attributes(decision).items()
+        >= {"agenttrust.guard.action": "redact", "agenttrust.guard.phase": "output"}.items()
+    )
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    ["just text", {"text": 1}, {"text": "ok", "extra": True}],
+)
+def test_a_rewrite_that_is_not_an_answer_withholds_it(replacement: JsonValue) -> None:
+    spans, records = _spans()
+    guard = _Answers(
+        lambda answer: GuardDecision(policy_id="m", redacted=True, replacement=replacement)
+    )
+    outcome = ToolBroker(mode=ToolMode.MOCK, guards=(guard,)).final_output(_ANSWER, spans, None)
+    assert outcome.value is None
+    assert outcome.policy_id == "m"
+    (decision,) = _named(records, "guard.decision")
+    assert _attributes(decision)["agenttrust.guard.action"] == "block"
+    assert "not an answer" in str(_attributes(decision)["agenttrust.guard.reason"])
+
+
+def test_an_answer_guard_that_raises_withholds_the_answer() -> None:
+    def broken(answer: OutputInfo) -> GuardDecision:
+        raise RuntimeError("broken")
+
+    spans, records = _spans()
+    outcome = ToolBroker(mode=ToolMode.MOCK, guards=(_Answers(broken),)).final_output(
+        _ANSWER, spans, None
+    )
+    assert outcome.value is None
+    assert outcome.policy_id is None
+    (decision,) = _named(records, "guard.decision")
+    assert "the guard failed (RuntimeError)" in str(
+        _attributes(decision)["agenttrust.guard.reason"]
+    )

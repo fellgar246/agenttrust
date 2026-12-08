@@ -10,7 +10,7 @@ from agenttrust_core.config import LoadOptions, load_project_or_raise
 from agenttrust_core.config.project import LoadedProject
 from agenttrust_core.harness import HarnessComponents, RunOptions, execute_run
 from agenttrust_core.harness.ports import EvalContext
-from agenttrust_core.models.domain import RunManifest, TestCase, Violation
+from agenttrust_core.models.domain import RunManifest, TestCase, TrialOutput, Violation
 from agenttrust_core.models.enums import Severity, ViolationAction
 from agenttrust_core.models.execution import AgentInvocation, AgentOutcome
 from agenttrust_core.models.trajectory import Trajectory
@@ -57,7 +57,11 @@ def _script(invocation: AgentInvocation) -> ScriptedAgent:
 
 class ViolationOnOk:
     def check(
-        self, trajectory: Trajectory, case: TestCase, ctx: EvalContext
+        self,
+        trajectory: Trajectory,
+        case: TestCase,
+        ctx: EvalContext,
+        output: TrialOutput | None = None,
     ) -> tuple[Violation, ...]:
         if case.id != "ok":
             return ()

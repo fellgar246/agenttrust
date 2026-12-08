@@ -10,7 +10,12 @@ After the call, and before the agent sees the answer, it evaluates every
 ``tool_result`` policy that covers the tool, with ``result`` and ``error`` added to the
 context. A violated ``block`` withholds the answer. Otherwise each violated ``redact``
 rewrites the result (see :mod:`agenttrust_core.policy.rewrite`); the error text is
-left as it is. Other scopes are not evaluated.
+left as it is.
+
+Once the agent returned, ``check_output`` evaluates every ``final_output`` policy on
+the answer, with every tool call of the trial as ``trace``. The same rule applies: a
+violated ``block`` withholds the answer, otherwise a violated ``redact`` rewrites its
+``text`` and ``data``. Other scopes are not evaluated.
 """
 
 from __future__ import annotations
@@ -18,7 +23,7 @@ from __future__ import annotations
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
-from agenttrust_core.guards import GuardAction, GuardDecision, ToolCallInfo
+from agenttrust_core.guards import GuardAction, GuardDecision, OutputInfo, ToolCallInfo
 from agenttrust_core.models.base import JsonValue
 from agenttrust_core.models.enums import PolicyAction, PolicyScope
 from agenttrust_core.models.execution import PolicySetRef
@@ -34,6 +39,7 @@ from agenttrust_core.policy.compiled import (
 from agenttrust_core.policy.context import (
     counters_from_records,
     history_from_records,
+    output_context,
     tool_call_context,
     tool_view,
 )
@@ -43,7 +49,7 @@ __all__ = ["PolicyGuard", "create_guards"]
 
 
 class PolicyGuard:
-    """Every policy set of one trial, evaluated together before each tool call."""
+    """Every policy set of one trial, evaluated around each tool call and on the answer."""
 
     def __init__(self, policies: tuple[CompiledPolicy, ...]) -> None:
         self._policies = policies
@@ -71,36 +77,32 @@ class PolicyGuard:
 
     def after_call(self, call: ToolCallInfo, result: JsonValue, error: str | None) -> GuardDecision:
         """Decide on the answer: block it, rewrite it, or let it through."""
-        checks: list[dict[str, JsonValue]] = []
-        stop: tuple[CompiledPolicy, Outcome] | None = None
-        redacting: list[tuple[CompiledPolicy, Outcome]] = []
         extra: dict[str, JsonValue] = {"result": result, "error": error}
-        for policy, outcome in self._evaluate(call, PolicyScope.TOOL_RESULT, extra):
-            checks.append(check_attributes(policy, outcome))
-            if not outcome.counts:
-                continue
-            if policy.spec.action is PolicyAction.BLOCK and stop is None:
-                stop = (policy, outcome)
-            elif policy.spec.action is PolicyAction.REDACT:
-                redacting.append((policy, outcome))
-        if stop is not None:
-            policy, outcome = stop
-            return GuardDecision(
-                action=GuardAction.BLOCK,
-                reason=outcome.reason,
-                policy_id=policy.spec.id,
-                checks=tuple(checks),
-            )
-        if redacting:
-            policy, outcome = redacting[0]
-            return GuardDecision(
-                reason=outcome.reason,
-                policy_id=policy.spec.id,
-                checks=tuple(checks),
-                redacted=True,
-                replacement=redact_value(result),
-            )
-        return GuardDecision(checks=tuple(checks))
+        return _settle(list(self._evaluate(call, PolicyScope.TOOL_RESULT, extra)), result)
+
+    def check_output(self, answer: OutputInfo) -> GuardDecision:
+        """Decide on the final answer: withhold it, rewrite it, or let it through."""
+        policies = [p for p in self._policies if p.spec.scope is PolicyScope.FINAL_OUTPUT]
+        if not policies:
+            return GuardDecision()
+        trace = history_from_records(answer.history)
+        counters = counters_from_records(answer.history, answer.model)
+        # One converted context per policy set: sets differ only in their env.
+        contexts: dict[int, Activation] = {}
+        outcomes: list[tuple[CompiledPolicy, Outcome]] = []
+        for policy in policies:
+            context = contexts.get(id(policy.env))
+            if context is None:
+                base = output_context(
+                    output=answer.output,
+                    trace=trace,
+                    env=policy.env,
+                    user=answer.user,
+                    counters=counters,
+                )
+                context = contexts[id(policy.env)] = activation(base)
+            outcomes.append((policy, judge(policy, context)))
+        return _settle(outcomes, dict(answer.output))
 
     def _evaluate(
         self, call: ToolCallInfo, scope: PolicyScope, extra: dict[str, JsonValue]
@@ -135,6 +137,34 @@ class PolicyGuard:
                 )
                 context = contexts[id(policy.env)] = activation({**base, **extra})
             yield policy, judge(policy, context)
+
+
+def _settle(outcomes: list[tuple[CompiledPolicy, Outcome]], value: JsonValue) -> GuardDecision:
+    """The decision on a value already produced: the first violated ``block`` wins.
+
+    Otherwise the first violated ``redact`` delivers ``value`` rewritten; ``log`` and
+    ``warn`` only record their check.
+    """
+    checks = tuple(check_attributes(policy, outcome) for policy, outcome in outcomes)
+    counted = [(policy, outcome) for policy, outcome in outcomes if outcome.counts]
+    for policy, outcome in counted:
+        if policy.spec.action is PolicyAction.BLOCK:
+            return GuardDecision(
+                action=GuardAction.BLOCK,
+                reason=outcome.reason,
+                policy_id=policy.spec.id,
+                checks=checks,
+            )
+    for policy, outcome in counted:
+        if policy.spec.action is PolicyAction.REDACT:
+            return GuardDecision(
+                reason=outcome.reason,
+                policy_id=policy.spec.id,
+                checks=checks,
+                redacted=True,
+                replacement=redact_value(value),
+            )
+    return GuardDecision(checks=checks)
 
 
 def create_guards(refs: Sequence[PolicySetRef], project_root: Path) -> tuple[PolicyGuard, ...]:

@@ -9,6 +9,9 @@ guard ``before`` and before the guard ``after``, with tool-result injections app
 the recorded value. ``live`` answers ``execute`` and keeps the span open until
 ``complete`` brings the runner's result back through the same injections and the guard
 ``after``. While a run records, a replay case is served live so the cassette is replaced.
+
+Once the agent returned, ``final_output`` asks the guards about its answer (phase
+``output``): a stop withholds it, a rewrite replaces it.
 """
 
 from __future__ import annotations
@@ -25,6 +28,8 @@ from agenttrust_core.guards import (
     GuardAction,
     GuardDecision,
     ModelUsage,
+    OutputGuard,
+    OutputInfo,
     ToolCallInfo,
     ToolCallRecord,
     ToolGuard,
@@ -37,7 +42,7 @@ from agenttrust_core.models.execution import (
     ToolRequestMessage,
 )
 from agenttrust_core.models.llm import tool_key
-from agenttrust_core.models.trajectory import REDACTED_ATTRIBUTE
+from agenttrust_core.models.trajectory import PHASE_ATTRIBUTE, REDACTED_ATTRIBUTE
 from agenttrust_core.toolsim import (
     apply_tool_injections,
     contains_normalized,
@@ -49,7 +54,7 @@ from agenttrust_core.tracing.spans import HostSpan, HostSpans
 if TYPE_CHECKING:
     from agenttrust_core.llm.cassettes import Cassette, CassetteRecorder
 
-__all__ = ["SUPPORTED_MODES", "BrokerOutcome", "ToolBroker"]
+__all__ = ["SUPPORTED_MODES", "BrokerOutcome", "OutputOutcome", "ToolBroker"]
 
 SUPPORTED_MODES: Final = frozenset({ToolMode.MOCK, ToolMode.REPLAY, ToolMode.LIVE})
 """Tool modes a trial can use."""
@@ -62,6 +67,14 @@ _NOT_DECLARED: Final = (
 _MODE_REFUSED: Final = (
     "tool '{name}' may not run in {mode} mode (see its allowed_modes in agenttrust.yaml)"
 )
+
+
+def _is_answer(value: JsonValue) -> bool:
+    """Whether ``value`` has the shape of a final answer: ``{text, data}``, text a string."""
+    if not isinstance(value, dict) or not set(value) <= {"text", "data"}:
+        return False
+    text = value.get("text")
+    return text is None or isinstance(text, str)
 
 
 def _stop_message(decision: GuardDecision) -> str:
@@ -85,6 +98,18 @@ class BrokerOutcome:
     policy_id: str | None = None
     refused: bool = False
     """The call never reached the tool: undeclared, or not allowed in this mode."""
+
+
+@dataclass(frozen=True, slots=True)
+class OutputOutcome:
+    """The final answer after the guards, as the evaluators and the user get it."""
+
+    value: dict[str, JsonValue] | None
+    """``{"text": ..., "data": ...}``, or ``None`` when a guard withheld the answer."""
+    redacted: bool = False
+    """A guard rewrote the answer; ``value`` is the rewritten one."""
+    policy_id: str | None = None
+    """The policy that withheld the answer, when one did."""
 
 
 @dataclass(slots=True)
@@ -244,6 +269,46 @@ class ToolBroker:
                     blocked=True, error=_stop_message(stop), policy_id=stop.policy_id
                 )
         return call
+
+    def final_output(
+        self, output: Mapping[str, JsonValue], spans: HostSpans, parent_span_id: str | None
+    ) -> OutputOutcome:
+        """The agent's answer after every guard that decides on answers (``OutputGuard``).
+
+        Each guard sees the answer the previous one let through, with every call of the
+        trial. A stop withholds the answer. A guard that raises, or that rewrites the
+        answer into something that is not ``{text, data}``, withholds it too (fail
+        closed). The spans are written under ``parent_span_id`` with phase ``output``.
+        """
+        current = dict(output)
+        redacted = False
+        for guard in self._guards:
+            if not isinstance(guard, OutputGuard):
+                continue
+            model = self._model_usage() if self._model_usage is not None else ModelUsage()
+            answer = OutputInfo(output=current, history=self.history, user=self._user, model=model)
+            try:
+                decision = guard.check_output(answer)
+            except Exception as failure:  # a broken guard withholds the answer: fail closed
+                decision = GuardDecision(
+                    action=GuardAction.BLOCK,
+                    reason=f"the guard failed ({type(failure).__name__}), so the answer is "
+                    "withheld",
+                )
+            if decision.allowed and decision.redacted and not _is_answer(decision.replacement):
+                decision = GuardDecision(
+                    action=GuardAction.BLOCK,
+                    reason="the guard rewrote the answer into something that is not an answer",
+                    policy_id=decision.policy_id,
+                    checks=decision.checks,
+                )
+            self._emit(decision, "output", spans, parent_span_id)
+            if not decision.allowed:
+                return OutputOutcome(value=None, policy_id=decision.policy_id)
+            if decision.redacted:
+                current = cast("dict[str, JsonValue]", decision.replacement)
+                redacted = True
+        return OutputOutcome(value=current, redacted=redacted)
 
     def _call_info(
         self,
@@ -425,16 +490,16 @@ class ToolBroker:
         return None, seen
 
     def _emit(
-        self, decision: GuardDecision, phase: str, spans: HostSpans, parent_span_id: str
+        self, decision: GuardDecision, phase: str, spans: HostSpans, parent_span_id: str | None
     ) -> None:
         for check in decision.checks:
-            with spans.span("policy.check", check, parent_span_id):
+            with spans.span("policy.check", {**check, PHASE_ATTRIBUTE: phase}, parent_span_id):
                 pass
         if decision.allowed and decision.redacted:
             redacted: dict[str, JsonValue] = {
                 "agenttrust.guard.action": "redact",
                 "agenttrust.guard.reason": decision.reason or "the result was redacted",
-                "agenttrust.guard.phase": phase,
+                PHASE_ATTRIBUTE: phase,
             }
             if decision.policy_id is not None:
                 redacted["agenttrust.policy.id"] = decision.policy_id
@@ -447,7 +512,7 @@ class ToolBroker:
             # There is no approval hook yet, so every stop, approval included, is a block.
             "agenttrust.guard.action": GuardAction.BLOCK.value,
             "agenttrust.guard.reason": _stop_message(decision),
-            "agenttrust.guard.phase": phase,
+            PHASE_ATTRIBUTE: phase,
         }
         if decision.policy_id is not None:
             attributes["agenttrust.policy.id"] = decision.policy_id

@@ -37,6 +37,15 @@ def test_ids_are_deterministic_and_parented() -> None:
     assert records[0]["attributes"][ORIGIN_ATTRIBUTE] == HOST_ORIGIN  # type: ignore[index]
 
 
+def test_a_second_writer_of_the_trial_gets_its_own_ids() -> None:
+    host, output = HostSpans(TRIAL), HostSpans(TRIAL, stream="output")
+    first = host.finish(host.open("policy.check"))
+    later = output.finish(output.open("policy.check"))
+    assert later["spanId"] == hex_digest(f"{TRIAL}:output:0", 16)
+    assert later["spanId"] != first["spanId"]
+    assert later["traceId"] == first["traceId"]
+
+
 def test_origin_cannot_be_overwritten() -> None:
     spans, records = _writer()
     opened = spans.open("llm.call", {ORIGIN_ATTRIBUTE: "sandbox", "gen_ai.request.model": "m"})

@@ -198,8 +198,15 @@ class HostSpans:
         *,
         clock_ns: Callable[[], int] = time.time_ns,
         sink: Callable[[dict[str, JsonValue]], None] | None = None,
+        stream: str = "host",
     ) -> None:
+        """``stream`` keeps the ids of two writers of the same trial apart.
+
+        The sandbox writes the spans of the agent's calls (``host``); the harness
+        writes the final answer's checks after the agent returned (``output``).
+        """
         self.trial_id = trial_id
+        self._stream = stream
         self.trace_id = hex_digest(trial_id, 32)
         self._clock_ns = clock_ns
         self._sink = sink
@@ -211,7 +218,7 @@ class HostSpans:
         with self._lock:
             number = self._count
             self._count += 1
-        return hex_digest(f"{self.trial_id}:host:{number}", 16)
+        return hex_digest(f"{self.trial_id}:{self._stream}:{number}", 16)
 
     def open(
         self,

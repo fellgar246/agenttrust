@@ -151,7 +151,7 @@ def test_a_tool_result_policy_with_a_typo_gets_a_suggestion(make_project: Projec
     assert issue.suggestion == "did you mean 'result'?"
 
 
-@pytest.mark.parametrize("scope", ["final_output", "llm_call", "step"])
+@pytest.mark.parametrize("scope", ["llm_call", "step"])
 def test_unevaluated_scope_warns_and_still_checks_syntax(
     make_project: ProjectFactory, scope: str
 ) -> None:

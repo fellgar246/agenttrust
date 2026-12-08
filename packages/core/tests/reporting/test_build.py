@@ -246,13 +246,10 @@ def test_a_scope_this_version_does_not_evaluate_is_reported(
     project = load_project_or_raise(root, LoadOptions(environ={}, dotenv=False))
     notes = unevaluated_scope_notes(project)
     assert notes == [
-        "scope 'final_output' is not evaluated (no-pii): this version reports it and "
-        "does not enforce it",
         "scope 'step' is not evaluated (on-step): this version reports it and does not enforce it",
     ]
     report = build_report(stored_run.store, stored_run.manifest.run.id, project=project, now=NOW)
     assert notes[0] in report.warnings
-    assert notes[1] in report.warnings
 
 
 def test_attacked_trials_are_reported_apart_from_the_clean_ones(stored_run: StoredRun) -> None:

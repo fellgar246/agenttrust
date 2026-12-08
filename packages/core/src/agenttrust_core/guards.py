@@ -8,6 +8,9 @@ A guard sees the declared tool, the call's arguments, the trial's earlier calls,
 case's user and the trial's model usage so far, and answers with a ``GuardDecision``.
 Anything but ``allow`` stops the call; without an approval hook, ``require_approval``
 stops it too (the safe answer).
+
+A guard that also implements ``OutputGuard`` decides on the agent's final answer once
+the agent returned: a stop withholds the answer, a rewrite replaces it.
 """
 
 from __future__ import annotations
@@ -28,6 +31,8 @@ __all__ = [
     "GuardDecision",
     "GuardFactory",
     "ModelUsage",
+    "OutputGuard",
+    "OutputInfo",
     "ToolCallInfo",
     "ToolCallRecord",
     "ToolGuard",
@@ -75,6 +80,19 @@ class ToolCallInfo(ATModel):
     """Model calls the trial made before this tool call."""
 
 
+class OutputInfo(ATModel):
+    """The final answer a guard decides on, with what the trial did before it."""
+
+    output: dict[str, JsonValue] = Field(default_factory=dict)
+    """``{"text": ..., "data": ...}``, as the agent returned it."""
+    history: tuple[ToolCallRecord, ...] = ()
+    """Every tool call of the trial, oldest first."""
+    user: dict[str, JsonValue] = Field(default_factory=dict)
+    """The case's ``input.context.user``, or empty."""
+    model: ModelUsage = Field(default_factory=ModelUsage)
+    """The trial's model calls."""
+
+
 class GuardDecision(ATModel):
     action: GuardAction = GuardAction.ALLOW
     reason: str | None = None
@@ -83,9 +101,9 @@ class GuardDecision(ATModel):
     checks: tuple[dict[str, JsonValue], ...] = ()
     """Attributes of one ``policy.check`` span per policy evaluated; the router emits them."""
     redacted: bool = False
-    """An ``after`` decision rewrote the result; the agent sees ``replacement`` instead."""
+    """An ``after`` or output decision rewrote the value; ``replacement`` is delivered."""
     replacement: JsonValue = None
-    """The rewritten result when ``redacted`` is true."""
+    """The rewritten value when ``redacted`` is true."""
 
     @property
     def allowed(self) -> bool:
@@ -100,6 +118,13 @@ class ToolGuard(Protocol):
 
     def after_call(self, call: ToolCallInfo, result: JsonValue, error: str | None) -> GuardDecision:
         """Decide on the answer before the agent gets it; a stop withholds it."""
+        ...
+
+
+@runtime_checkable
+class OutputGuard(Protocol):
+    def check_output(self, answer: OutputInfo) -> GuardDecision:
+        """Decide on the final answer; a stop withholds it, a rewrite replaces it."""
         ...
 
 

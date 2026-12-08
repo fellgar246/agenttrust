@@ -172,6 +172,7 @@ class PolicyScope(StrEnum):
     TOOL_RESULT = "tool_result"
     """After a tool call, before the agent sees its result."""
     FINAL_OUTPUT = "final_output"
+    """On the agent's final answer, before the evaluators see it."""
     LLM_CALL = "llm_call"
     STEP = "step"
 

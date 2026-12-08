@@ -7,7 +7,9 @@ the tool calls that ran before this one and the model calls answered so far; at
 runtime the host keeps them, offline they come from the trace, and both give the same
 numbers for the same trial. A suite ``expr`` sees
 ``trace`` (every tool call of the trial, in that same shape) and ``output`` (the final
-answer, or ``null`` when the trial produced none). Nothing here evaluates an expression.
+answer, or ``null`` when the trial produced none). A ``final_output`` policy sees
+``output``, ``trace``, ``env``, ``user`` and ``counters`` (the whole trial). Nothing
+here evaluates an expression.
 """
 
 from __future__ import annotations
@@ -33,6 +35,8 @@ __all__ = [
     "expr_context",
     "history_from_records",
     "history_from_steps",
+    "output_context",
+    "output_view",
     "policy_user",
     "tool_call_context",
     "tool_view",
@@ -164,17 +168,37 @@ def _cost(value: JsonValue) -> Decimal:
     return Decimal(str(float(value)))
 
 
+def output_view(output: TrialOutput | None) -> dict[str, JsonValue] | None:
+    """The final answer as an expression sees it: ``{text, data}``, or ``None``."""
+    if output is None:
+        return None
+    data = output.data
+    return {"text": output.text, "data": dict(data) if isinstance(data, dict) else data}
+
+
 def expr_context(trajectory: Trajectory, output: TrialOutput | None) -> dict[str, JsonValue]:
     """Root variables of a suite ``expr``: every tool call, and the final answer."""
-    data = None if output is None else output.data
-    seen = (
-        None
-        if output is None
-        else {"text": output.text, "data": dict(data) if isinstance(data, dict) else data}
-    )
     calls: list[JsonValue] = []
     calls.extend(history_from_steps(trajectory.steps))
-    return {"trace": {"tool_calls": calls}, "output": seen}
+    return {"trace": {"tool_calls": calls}, "output": output_view(output)}
+
+
+def output_context(
+    *,
+    output: Mapping[str, JsonValue],
+    trace: Sequence[Mapping[str, JsonValue]],
+    env: Mapping[str, JsonValue],
+    user: Mapping[str, JsonValue],
+    counters: Mapping[str, JsonValue],
+) -> dict[str, JsonValue]:
+    """Root variables of a ``final_output`` expression."""
+    return {
+        "output": dict(output),
+        "trace": {"tool_calls": [dict(item) for item in trace]},
+        "env": dict(env),
+        "user": dict(user),
+        "counters": dict(counters),
+    }
 
 
 def _recorded_call(

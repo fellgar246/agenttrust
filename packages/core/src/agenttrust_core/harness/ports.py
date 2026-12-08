@@ -23,6 +23,7 @@ from agenttrust_core.models.domain import (
     MetricValue,
     Score,
     TestCase,
+    TrialOutput,
     TrialRecord,
     Violation,
 )
@@ -205,8 +206,14 @@ class PolicyChecker(Protocol):
     """Policy violations of a trial: offline checks plus runtime guard decisions."""
 
     def check(
-        self, trajectory: Trajectory, case: TestCase, ctx: EvalContext
-    ) -> tuple[Violation, ...]: ...
+        self,
+        trajectory: Trajectory,
+        case: TestCase,
+        ctx: EvalContext,
+        output: TrialOutput | None = None,
+    ) -> tuple[Violation, ...]:
+        """``output`` is the answer the evaluators saw (``None`` when there was none)."""
+        ...
 
 
 @runtime_checkable
