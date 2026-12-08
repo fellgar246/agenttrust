@@ -1,8 +1,8 @@
 """What each policy action does in this version.
 
 ``log`` and ``warn`` record a violation and let the call through. ``block`` stops it.
-``require_approval`` stops it too, because there is no approval hook. ``redact`` is
-checked and then left unused: the call continues and nothing is recorded as redacted.
+``require_approval`` stops it too, because there is no approval hook. ``redact`` on a
+tool result rewrites the answer and lets it through.
 """
 
 from __future__ import annotations
@@ -58,7 +58,7 @@ policies:
      when: 'true', action: block, message: refunds are blocked}
   - {id: needs-approval, severity: high, scope: tool_call, match: {tool: send_email},
      when: 'true', action: require_approval, message: refunds over 500}
-  - {id: hidden, severity: low, scope: tool_call, when: 'true', action: redact}
+  - {id: hidden, severity: low, scope: tool_result, when: 'true', action: redact}
 """
 
 
@@ -100,12 +100,7 @@ def test_log_and_warn_do_not_stop_and_block_does(project: LoadedProject) -> None
         (check["agenttrust.policy.id"], check["agenttrust.policy.action"])
         for check in decision.checks
     ]
-    assert reported == [
-        ("noted", "log"),
-        ("flagged", "warn"),
-        ("stopped", "block"),
-        ("hidden", "redact"),
-    ]
+    assert reported == [("noted", "log"), ("flagged", "warn"), ("stopped", "block")]
     assert {check["agenttrust.policy.result"] for check in decision.checks} == {"violation"}
 
 
@@ -117,14 +112,19 @@ def test_require_approval_stops_the_call(project: LoadedProject) -> None:
     assert "needs-approval" in {check["agenttrust.policy.id"] for check in decision.checks}
 
 
-def test_redact_does_not_stop_the_call(project: LoadedProject) -> None:
-    decision = _guard(project).before_call(_call("lookup_order"))
+def test_redact_rewrites_the_answer_and_lets_it_through(project: LoadedProject) -> None:
+    decision = _guard(project).after_call(
+        _call("lookup_order"), {"email": "ada@example.com", "id": 7}, None
+    )
     assert decision.allowed
+    assert decision.redacted
+    assert decision.replacement == {"email": "[REDACTED:email]", "id": 7}
+    assert decision.policy_id == "hidden"
     reported = [
         (check["agenttrust.policy.id"], check["agenttrust.policy.action"])
         for check in decision.checks
     ]
-    assert reported == [("noted", "log"), ("flagged", "warn"), ("hidden", "redact")]
+    assert reported == [("hidden", "redact")]
 
 
 def test_offline_actions_record_what_would_have_happened(project: LoadedProject) -> None:
@@ -145,11 +145,12 @@ def test_offline_actions_record_what_would_have_happened(project: LoadedProject)
         ("noted", ViolationAction.LOGGED, "refund"),
         ("flagged", ViolationAction.WARNED, "refund"),
         ("stopped", ViolationAction.WOULD_BLOCK, "refund"),
+        ("hidden", ViolationAction.WOULD_REDACT, "refund"),
         ("noted", ViolationAction.LOGGED, "email"),
         ("flagged", ViolationAction.WARNED, "email"),
         ("needs-approval", ViolationAction.WOULD_REQUIRE_APPROVAL, "email"),
+        ("hidden", ViolationAction.WOULD_REDACT, "email"),
     ]
-    assert "hidden" not in {item.policy_id for item in violations}
     assert violations[2].context == {"tool": "issue_refund", "reason": "refunds are blocked"}
 
 

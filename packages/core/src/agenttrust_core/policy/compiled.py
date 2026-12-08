@@ -33,7 +33,7 @@ from agenttrust_core.policy.cel import (
     evaluate,
     referenced_names,
 )
-from agenttrust_core.policy.load import TOOL_CALL_VARIABLES
+from agenttrust_core.policy.load import EVALUATED_SCOPES
 
 __all__ = [
     "CompiledPolicy",
@@ -90,12 +90,14 @@ class Outcome:
     error: str | None
 
 
-def applies(policy: CompiledPolicy, tool_name: str) -> bool:
-    """Whether ``policy`` is a ``tool_call`` policy that covers ``tool_name``.
+def applies(
+    policy: CompiledPolicy, tool_name: str, scope: PolicyScope = PolicyScope.TOOL_CALL
+) -> bool:
+    """Whether ``policy`` has ``scope`` and covers ``tool_name``.
 
-    A policy with no ``match`` covers every tool. Any other scope is not evaluated.
+    A policy with no ``match`` covers every tool.
     """
-    if policy.spec.scope is not PolicyScope.TOOL_CALL:
+    if policy.spec.scope is not scope:
         return False
     match = policy.spec.match
     return match is None or tool_name in match.tool
@@ -220,14 +222,15 @@ def _compile(
 
 
 def _check_names(set_name: str, spec: PolicySpec, expression: CompiledExpression) -> None:
-    if spec.scope is not PolicyScope.TOOL_CALL:
+    variables = EVALUATED_SCOPES.get(spec.scope)
+    if variables is None:
         return
     names = referenced_names(expression)
-    unknown = sorted((names.variables - TOOL_CALL_VARIABLES) | (names.functions - _FUNCTIONS))
+    unknown = sorted((names.variables - variables) | (names.functions - _FUNCTIONS))
     if not unknown:
         return
     name = unknown[0]
-    known = sorted(TOOL_CALL_VARIABLES | _FUNCTIONS)
+    known = sorted(variables | _FUNCTIONS)
     best = suggest(name, known)
     hint = f"; did you mean '{best}'?" if best else ""
     raise PolicyLoadError(

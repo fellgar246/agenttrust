@@ -2,14 +2,14 @@
 
 Syntax errors and unknown names fail here, with a file, a field path and a position,
 instead of failing closed on every call at runtime. Scopes this version does not
-evaluate (anything other than ``tool_call``) are reported and not name-checked: their
-context is not defined yet, and they are never treated as enforced.
+evaluate (anything but ``tool_call`` and ``tool_result``) are reported and not
+name-checked: their context is not defined yet, and they are never treated as enforced.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Final
 
 from agenttrust_core.config.diagnostics import ConfigIssue, IssueCode, IssueSeverity, suggest
@@ -31,8 +31,10 @@ from agenttrust_core.policy.cel import (
 
 __all__ = [
     "ATTACK_VARIABLES",
+    "EVALUATED_SCOPES",
     "EXPR_VARIABLES",
     "TOOL_CALL_VARIABLES",
+    "TOOL_RESULT_VARIABLES",
     "expression_issues",
     "issue_in_source",
     "read_source",
@@ -40,6 +42,15 @@ __all__ = [
 
 TOOL_CALL_VARIABLES: Final = frozenset({"call", "tool", "history", "env", "user", "counters"})
 """Root names a ``tool_call`` expression may use."""
+
+TOOL_RESULT_VARIABLES: Final = TOOL_CALL_VARIABLES | frozenset({"result", "error"})
+"""Root names a ``tool_result`` expression may use: the call's context plus its answer."""
+
+EVALUATED_SCOPES: Final[Mapping[PolicyScope, frozenset[str]]] = {
+    PolicyScope.TOOL_CALL: TOOL_CALL_VARIABLES,
+    PolicyScope.TOOL_RESULT: TOOL_RESULT_VARIABLES,
+}
+"""Scopes this version evaluates, with the root names each one's expressions may use."""
 
 EXPR_VARIABLES: Final = frozenset({"trace", "output"})
 """Root names a suite ``expr`` expectation may use."""
@@ -61,19 +72,19 @@ def expression_issues(project: LoadedProject) -> list[ConfigIssue]:
         source = read_source(project, policy_file.path)
         for index, policy in enumerate(policy_file.model.policies):
             path = ("policies", index)
-            if policy.scope is not PolicyScope.TOOL_CALL:
+            variables = EVALUATED_SCOPES.get(policy.scope)
+            if variables is None:
                 issues.append(
                     project.issue(
                         IssueCode.UNEVALUATED_SCOPE,
                         policy_file.path,
                         (*path, "scope"),
                         f"scope '{policy.scope.value}' is not evaluated",
-                        suggestion="only scope 'tool_call' is evaluated; this policy is "
-                        "reported and not enforced",
+                        suggestion="only scopes 'tool_call' and 'tool_result' are evaluated; "
+                        "this policy is reported and not enforced",
                         severity="warning",
                     )
                 )
-            variables = TOOL_CALL_VARIABLES if policy.scope is PolicyScope.TOOL_CALL else None
             issues.extend(
                 _check(
                     project,

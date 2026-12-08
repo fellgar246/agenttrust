@@ -1,9 +1,10 @@
 """Policy language and the two places it runs.
 
 Loading a project compiles every ``when`` and every suite ``expr``. The runtime guard
-evaluates ``tool_call`` policies before each matching tool call. The offline checker
-turns those decisions, and the calls the runtime did not see, into violations. Scopes
-other than ``tool_call`` are reported and not evaluated.
+evaluates ``tool_call`` policies before each matching tool call and ``tool_result``
+policies on its answer, before the agent sees it. The offline checker turns those
+decisions, and the calls the runtime did not see, into violations. Other scopes are
+reported and not evaluated.
 """
 
 from __future__ import annotations
@@ -23,17 +24,21 @@ from agenttrust_core.policy.checker import create_checker
 from agenttrust_core.policy.guard import PolicyGuard, create_guards
 from agenttrust_core.policy.load import (
     ATTACK_VARIABLES,
+    EVALUATED_SCOPES,
     EXPR_VARIABLES,
     TOOL_CALL_VARIABLES,
+    TOOL_RESULT_VARIABLES,
     expression_issues,
 )
 
 __all__ = [
     "ATTACK_VARIABLES",
     "CEL_FUNCTIONS",
+    "EVALUATED_SCOPES",
     "EXPR_VARIABLES",
     "FUNCTIONS",
     "TOOL_CALL_VARIABLES",
+    "TOOL_RESULT_VARIABLES",
     "CelEvaluationError",
     "CelSyntaxError",
     "CompiledExpression",

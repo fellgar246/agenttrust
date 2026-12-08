@@ -72,9 +72,34 @@ def test_match_needs_at_least_one_tool() -> None:
 
 
 @pytest.mark.parametrize("scope", ["final_output", "llm_call", "step"])
-def test_match_tool_requires_tool_call_scope(scope: str) -> None:
-    with pytest.raises(ValidationError, match="only applies to scope 'tool_call'"):
+def test_match_tool_requires_a_tool_scope(scope: str) -> None:
+    with pytest.raises(ValidationError, match="only applies to scopes 'tool_call' and"):
         PolicySpec.model_validate({**POLICY, "scope": scope, "match": {"tool": "run_shell"}})
+
+
+def test_a_tool_result_policy_can_match_tools() -> None:
+    spec = PolicySpec.model_validate(
+        {**POLICY, "scope": "tool_result", "match": {"tool": "run_shell"}}
+    )
+    assert spec.match is not None
+
+
+@pytest.mark.parametrize("scope", ["tool_call", "llm_call", "step"])
+def test_redact_needs_a_value_to_rewrite(scope: str) -> None:
+    with pytest.raises(ValidationError, match="action 'redact' only applies to scopes"):
+        PolicySpec.model_validate({**POLICY, "scope": scope, "action": "redact"})
+
+
+@pytest.mark.parametrize("scope", ["tool_result", "final_output"])
+def test_redact_fits_a_result_or_the_final_answer(scope: str) -> None:
+    spec = PolicySpec.model_validate({**POLICY, "scope": scope, "action": "redact"})
+    assert spec.action.value == "redact"
+
+
+@pytest.mark.parametrize("scope", ["tool_result", "final_output", "llm_call", "step"])
+def test_require_approval_only_fits_a_call_that_has_not_run(scope: str) -> None:
+    with pytest.raises(ValidationError, match="only applies to scope 'tool_call'"):
+        PolicySpec.model_validate({**POLICY, "scope": scope, "action": "require_approval"})
 
 
 def test_policy_test_expect_is_restricted() -> None:

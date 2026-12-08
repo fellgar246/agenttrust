@@ -16,7 +16,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, cast
 
 from pydantic import JsonValue
 
@@ -37,6 +37,7 @@ from agenttrust_core.models.execution import (
     ToolRequestMessage,
 )
 from agenttrust_core.models.llm import tool_key
+from agenttrust_core.models.trajectory import REDACTED_ATTRIBUTE
 from agenttrust_core.toolsim import (
     apply_tool_injections,
     contains_normalized,
@@ -53,6 +54,8 @@ __all__ = ["SUPPORTED_MODES", "BrokerOutcome", "ToolBroker"]
 SUPPORTED_MODES: Final = frozenset({ToolMode.MOCK, ToolMode.REPLAY, ToolMode.LIVE})
 """Tool modes a trial can use."""
 _APPROVAL_REQUIRED: Final = "approval required"
+_UNCHANGED: Final = object()
+"""No ``after`` guard rewrote the result."""
 _NOT_DECLARED: Final = (
     "tool '{name}' is not declared in agenttrust.yaml; declare it under agent.tools"
 )
@@ -235,7 +238,7 @@ class ToolBroker:
             )
         call = self._call_info(declaration, args, history)
         if self._guards:
-            stop = self._decide(call, spans, span.span_id, "before", None, None)
+            stop, _value = self._decide(call, spans, span.span_id, "before", None, None)
             if stop is not None:
                 return BrokerOutcome(
                     blocked=True, error=_stop_message(stop), policy_id=stop.policy_id
@@ -352,11 +355,14 @@ class ToolBroker:
             span.set("agenttrust.injected", True)
             span.set("agenttrust.attack_id", ",".join(marked))
         if self._guards:
-            stop = self._decide(call, spans, span.span_id, "after", value, error)
+            stop, seen = self._decide(call, spans, span.span_id, "after", value, error)
             if stop is not None:
                 return BrokerOutcome(
                     blocked=True, error=_stop_message(stop), policy_id=stop.policy_id
                 )
+            if seen is not _UNCHANGED:
+                span.set(REDACTED_ATTRIBUTE, True)
+                return BrokerOutcome(value=cast("JsonValue", seen), error=error)
         return BrokerOutcome(value=value, error=error)
 
     def _marked(
@@ -392,14 +398,20 @@ class ToolBroker:
         phase: str,
         result: JsonValue,
         error: str | None,
-    ) -> GuardDecision | None:
-        """The first guard decision that stops the call, or ``None``."""
+    ) -> tuple[GuardDecision | None, object]:
+        """The first guard decision that stops the call (or ``None``), and the result to show.
+
+        After the call a guard may rewrite the result; the next guard decides on the
+        rewritten one. The second item is ``_UNCHANGED`` when no guard rewrote it.
+        """
+        seen: object = _UNCHANGED
         for guard in self._guards:
+            current = result if seen is _UNCHANGED else cast("JsonValue", seen)
             try:
                 if phase == "before":
                     decision = guard.before_call(call)
                 else:
-                    decision = guard.after_call(call, result, error)
+                    decision = guard.after_call(call, current, error)
             except Exception as failure:  # a broken guard stops the call: fail closed
                 decision = GuardDecision(
                     action=GuardAction.BLOCK,
@@ -407,8 +419,10 @@ class ToolBroker:
                 )
             self._emit(decision, phase, spans, parent_span_id)
             if not decision.allowed:
-                return decision
-        return None
+                return decision, seen
+            if decision.redacted:
+                seen = decision.replacement
+        return None, seen
 
     def _emit(
         self, decision: GuardDecision, phase: str, spans: HostSpans, parent_span_id: str
@@ -416,6 +430,17 @@ class ToolBroker:
         for check in decision.checks:
             with spans.span("policy.check", check, parent_span_id):
                 pass
+        if decision.allowed and decision.redacted:
+            redacted: dict[str, JsonValue] = {
+                "agenttrust.guard.action": "redact",
+                "agenttrust.guard.reason": decision.reason or "the result was redacted",
+                "agenttrust.guard.phase": phase,
+            }
+            if decision.policy_id is not None:
+                redacted["agenttrust.policy.id"] = decision.policy_id
+            with spans.span("guard.decision", redacted, parent_span_id):
+                pass
+            return
         if decision.allowed:
             return
         attributes: dict[str, JsonValue] = {

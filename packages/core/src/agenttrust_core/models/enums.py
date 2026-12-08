@@ -150,6 +150,8 @@ class ViolationAction(StrEnum):
     """The policy would have blocked the call; nothing enforced it (an imported trace)."""
     WOULD_REQUIRE_APPROVAL = "would_require_approval"
     """The policy would have required approval; nothing enforced it."""
+    WOULD_REDACT = "would_redact"
+    """The policy would have redacted the value; nothing enforced it."""
 
 
 class PolicyAction(StrEnum):
@@ -166,6 +168,9 @@ class PolicyScope(StrEnum):
     """Event a policy is evaluated against."""
 
     TOOL_CALL = "tool_call"
+    """Before a tool call runs."""
+    TOOL_RESULT = "tool_result"
+    """After a tool call, before the agent sees its result."""
     FINAL_OUTPUT = "final_output"
     LLM_CALL = "llm_call"
     STEP = "step"

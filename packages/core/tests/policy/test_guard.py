@@ -13,7 +13,13 @@ from agenttrust_core.config.diagnostics import validate_tree
 from agenttrust_core.config.hashing import HashKind, config_hash
 from agenttrust_core.config.yaml_io import read_yaml_file
 from agenttrust_core.errors import PolicyLoadError
-from agenttrust_core.guards import GuardAction, ToolCallInfo, ToolCallRecord, ToolGuard
+from agenttrust_core.guards import (
+    GuardAction,
+    GuardDecision,
+    ToolCallInfo,
+    ToolCallRecord,
+    ToolGuard,
+)
 from agenttrust_core.harness.planning import invocation_for, plan_run
 from agenttrust_core.models.base import JsonValue
 from agenttrust_core.models.config import PolicySetFile, ToolDeclaration
@@ -382,3 +388,108 @@ def test_a_project_with_policies_loads_its_guard(tmp_path: Path) -> None:
     )
     (guard,) = create_guards(refs, project.root)
     assert guard.before_call(_call("issue_refund")).policy_id == "first"
+
+
+_ANSWERS = """\
+version: 1
+policy_set: default
+policies:
+  - id: noted
+    severity: low
+    scope: tool_result
+    when: "true"
+    action: log
+  - id: masked
+    severity: medium
+    scope: tool_result
+    match: {tool: lookup_order}
+    when: "contains_pii(result)"
+    action: redact
+  - id: also-masked
+    severity: medium
+    scope: tool_result
+    match: {tool: lookup_order}
+    when: "result.missing > 0"
+    action: redact
+  - id: withheld
+    severity: high
+    scope: tool_result
+    match: {tool: lookup_order}
+    when: "has(result.secret)"
+    action: block
+    message: the answer holds a secret
+  - id: second-block
+    severity: high
+    scope: tool_result
+    match: {tool: lookup_order}
+    when: "has(result.secret)"
+    action: block
+  - id: before
+    severity: high
+    scope: tool_call
+    match: {tool: lookup_order}
+    when: "true"
+    action: log
+"""
+
+
+def _ids(decision: GuardDecision) -> list[tuple[JsonValue, JsonValue]]:
+    return [
+        (check["agenttrust.policy.id"], check["agenttrust.policy.result"])
+        for check in decision.checks
+    ]
+
+
+def test_after_the_call_only_tool_result_policies_run(tmp_path: Path) -> None:
+    decision = _guard(tmp_path, _ANSWERS).after_call(_call("send_email"), {"ok": True}, None)
+    assert decision.allowed
+    assert not decision.redacted
+    assert _ids(decision) == [("noted", "violation")]
+
+
+def test_a_redact_rewrites_and_an_error_fails_closed_into_redacting(tmp_path: Path) -> None:
+    answer: JsonValue = {"email": "ada@example.com", "n": 1}
+    decision = _guard(tmp_path, _ANSWERS).after_call(_call("lookup_order"), answer, None)
+    assert decision.allowed
+    assert decision.redacted
+    assert decision.replacement == {"email": "[REDACTED:email]", "n": 1}
+    assert answer == {"email": "ada@example.com", "n": 1}
+    assert decision.policy_id == "masked"
+    assert _ids(decision) == [
+        ("noted", "violation"),
+        ("masked", "violation"),
+        ("also-masked", "error"),
+        ("withheld", "pass"),
+        ("second-block", "pass"),
+    ]
+
+
+def test_a_block_wins_over_a_redact_and_names_the_first_block(tmp_path: Path) -> None:
+    decision = _guard(tmp_path, _ANSWERS).after_call(
+        _call("lookup_order"), {"email": "ada@example.com", "secret": "x"}, None
+    )
+    assert decision.action is GuardAction.BLOCK
+    assert decision.policy_id == "withheld"
+    assert decision.reason == "the answer holds a secret"
+    assert not decision.redacted
+
+
+def test_a_clean_answer_passes_untouched(tmp_path: Path) -> None:
+    clean = """\
+version: 1
+policy_set: default
+policies:
+  - id: masked
+    severity: medium
+    scope: tool_result
+    when: "contains_pii(result) || error != null"
+    action: redact
+"""
+    guard = _guard(tmp_path, clean)
+    decision = guard.after_call(_call("lookup_order"), {"n": 1}, None)
+    assert decision.allowed
+    assert not decision.redacted
+    assert _ids(decision) == [("masked", "pass")]
+    failed = guard.after_call(_call("lookup_order"), None, "not found")
+    assert failed.redacted
+    assert failed.replacement is None

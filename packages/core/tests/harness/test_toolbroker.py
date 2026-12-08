@@ -499,3 +499,122 @@ def test_a_refused_call_is_kept_in_the_history_as_refused() -> None:
     (record,) = broker.history
     assert record.refused
     assert not record.blocked
+
+
+class _Redacts:
+    """Rewrites every string of the answer to its upper case, like a redact policy."""
+
+    def before_call(self, call: ToolCallInfo) -> GuardDecision:
+        return GuardDecision()
+
+    def after_call(self, call: ToolCallInfo, result: object, error: str | None) -> GuardDecision:
+        assert isinstance(result, dict)
+        rewritten = {key: str(value).upper() for key, value in result.items()}
+        return GuardDecision(
+            policy_id="masked",
+            reason="masked",
+            checks=({"agenttrust.policy.id": "masked"},),
+            redacted=True,
+            replacement=rewritten,
+        )
+
+
+class _Records:
+    def __init__(self) -> None:
+        self.seen: list[object] = []
+
+    def before_call(self, call: ToolCallInfo) -> GuardDecision:
+        return GuardDecision()
+
+    def after_call(self, call: ToolCallInfo, result: object, error: str | None) -> GuardDecision:
+        self.seen.append(result)
+        return GuardDecision()
+
+
+def _answer(broker: ToolBroker, spans: HostSpans) -> object:
+    asked = ToolRequestMessage(id="t1", tool="lookup_order", args={"order_id": "1001"})
+    reply = broker.request(asked, spans)
+    if reply.action == "execute":
+        reply = broker.complete("t1", {"name": "ada"}, None, spans)
+    assert reply.action == "answer"
+    return reply.value
+
+
+@pytest.mark.parametrize("mode", sorted(SUPPORTED_MODES))
+def test_a_redacting_guard_rewrites_what_the_agent_and_the_span_see(mode: ToolMode) -> None:
+    spans, records = _spans()
+    later = _Records()
+    broker = ToolBroker(
+        mode=mode,
+        declarations=(_declaration(),),
+        mocks={"lookup_order": [MockRule.model_validate({"return": {"name": "ada"}})]},
+        cassette=_cassette({"name": "ada"}),
+        guards=(_Redacts(), later),
+    )
+    assert _answer(broker, spans) == {"name": "ADA"}
+    assert later.seen == [{"name": "ADA"}]  # the next guard decides on the rewritten answer
+    assert broker.history[0].result == {"name": "ADA"}
+    (call,) = [record for record in records if record["name"] == "tool.call"]
+    attributes = cast(dict[str, object], call["attributes"])
+    assert attributes["agenttrust.tool.result"] == {"name": "ADA"}
+    assert attributes["agenttrust.guard.redacted"] is True
+    (decision,) = [record for record in records if record["name"] == "guard.decision"]
+    assert (
+        cast(dict[str, object], decision["attributes"]).items()
+        >= {
+            "agenttrust.guard.action": "redact",
+            "agenttrust.guard.reason": "masked",
+            "agenttrust.guard.phase": "after",
+            "agenttrust.policy.id": "masked",
+        }.items()
+    )
+
+
+def test_a_redaction_without_a_reason_or_policy_still_says_what_happened() -> None:
+    class Bare:
+        def before_call(self, call: ToolCallInfo) -> GuardDecision:
+            return GuardDecision()
+
+        def after_call(
+            self, call: ToolCallInfo, result: object, error: str | None
+        ) -> GuardDecision:
+            return GuardDecision(redacted=True, replacement=None)
+
+    spans, records = _spans()
+    broker = ToolBroker(
+        mode=ToolMode.MOCK,
+        declarations=(_declaration(),),
+        mocks={"lookup_order": [MockRule.model_validate({"return": {"name": "ada"}})]},
+        guards=(Bare(),),
+    )
+    assert _answer(broker, spans) is None
+    (decision,) = [record for record in records if record["name"] == "guard.decision"]
+    attributes = cast(dict[str, object], decision["attributes"])
+    assert (
+        attributes.items()
+        >= {
+            "agenttrust.guard.action": "redact",
+            "agenttrust.guard.reason": "the result was redacted",
+            "agenttrust.guard.phase": "after",
+        }.items()
+    )
+    assert "agenttrust.policy.id" not in attributes
+
+
+@pytest.mark.parametrize("mode", sorted(SUPPORTED_MODES))
+def test_an_after_block_withholds_the_answer_in_every_mode(mode: ToolMode) -> None:
+    spans, _records = _spans()
+    broker = ToolBroker(
+        mode=mode,
+        declarations=(_declaration(),),
+        mocks={"lookup_order": [MockRule.model_validate({"return": {"name": "ada"}})]},
+        cassette=_cassette({"name": "ada"}),
+        guards=(_After(),),
+    )
+    asked = ToolRequestMessage(id="t1", tool="lookup_order", args={"order_id": "1001"})
+    reply = broker.request(asked, spans)
+    if reply.action == "execute":
+        reply = broker.complete("t1", {"name": "ada"}, None, spans)
+    assert reply.action == "block"
+    assert reply.value is None
+    assert broker.history[0].blocked

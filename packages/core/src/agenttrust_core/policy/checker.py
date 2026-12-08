@@ -1,10 +1,12 @@
-"""Offline policy checks: one violation per ``tool_call`` policy and call.
+"""Offline policy checks: one violation per ``tool_call`` or ``tool_result`` policy and call.
 
 When the runtime already evaluated a policy (a ``policy.check`` span under that tool
 call), the violation records what happened. Otherwise the policy is evaluated on the
-trajectory and the action is what would have happened. ``log`` and ``warn`` stay
-``logged`` and ``warned`` either way. ``redact`` is not applied and produces no
-violation. Scopes other than ``tool_call`` are not evaluated.
+trajectory and the action is what would have happened (``would_block``,
+``would_require_approval``, ``would_redact``). ``log`` and ``warn`` stay ``logged``
+and ``warned`` either way. A ``tool_result`` policy is evaluated offline only on a call
+that ran: a call a guard blocked or the broker refused has no answer. Other scopes are
+not evaluated.
 """
 
 from __future__ import annotations
@@ -18,7 +20,7 @@ from agenttrust_core.harness.ports import EvalContext
 from agenttrust_core.models.base import JsonValue
 from agenttrust_core.models.config import ToolDeclaration
 from agenttrust_core.models.domain import TestCase, Violation
-from agenttrust_core.models.enums import PolicyAction, Severity, ViolationAction
+from agenttrust_core.models.enums import PolicyAction, PolicyScope, Severity, ViolationAction
 from agenttrust_core.models.trajectory import Step, StepKind, Trajectory
 from agenttrust_core.policy.compiled import (
     CompiledPolicy,
@@ -37,20 +39,21 @@ from agenttrust_core.policy.context import (
 
 __all__ = ["TraceCheckResult", "TraceViolation", "create_checker"]
 
-# ``redact`` is not applied in this version: a match is checked, the call continues,
-# and no violation claims the output was rewritten.
 _ENFORCED = {
     PolicyAction.LOG: ViolationAction.LOGGED,
     PolicyAction.WARN: ViolationAction.WARNED,
     PolicyAction.BLOCK: ViolationAction.BLOCKED,
     PolicyAction.REQUIRE_APPROVAL: ViolationAction.APPROVAL_REQUIRED,
+    PolicyAction.REDACT: ViolationAction.REDACTED,
 }
 _OFFLINE = {
     PolicyAction.LOG: ViolationAction.LOGGED,
     PolicyAction.WARN: ViolationAction.WARNED,
     PolicyAction.BLOCK: ViolationAction.WOULD_BLOCK,
     PolicyAction.REQUIRE_APPROVAL: ViolationAction.WOULD_REQUIRE_APPROVAL,
+    PolicyAction.REDACT: ViolationAction.WOULD_REDACT,
 }
+_SCOPES = (PolicyScope.TOOL_CALL, PolicyScope.TOOL_RESULT)
 # A valid trial id used only while deciding an imported trace. It is not stored.
 _IMPORTED_TRIAL = "trl_" + "0" * 26
 
@@ -88,69 +91,54 @@ class Checker:
     def check(
         self, trajectory: Trajectory, case: TestCase, ctx: EvalContext
     ) -> tuple[Violation, ...]:
-        violations: list[Violation] = []
         user = policy_user(case.input.context)
-        for step, tool, history, counters in _calls(trajectory):
-            for policy in self._policies:
-                if not applies(policy, tool):
-                    continue
-                found = _runtime_check(trajectory, step, policy)
-                handled, violation = (
-                    _from_runtime(found, policy, step, ctx.trial_id)
-                    if found is not None
-                    else (False, None)
-                )
-                if not handled:
-                    violation = _from_offline(
-                        policy,
-                        step,
-                        _Seen(history, counters, user),
-                        self._tool(tool),
-                        ctx.trial_id,
-                    )
-                if violation is not None:
-                    violations.append(violation)
-        return tuple(violations)
+        return tuple(item for _step, item in self._violations(trajectory, user, ctx.trial_id))
 
     def check_trace(self, trajectory: Trajectory) -> tuple[TraceViolation, ...]:
         """The same checks as :meth:`check`, for a trace that is not a trial.
 
-        There is no ``TestCase`` and no ``EvalContext``. Without a ``policy.check``
-        span the action is the offline one (``would_block``, ``would_require_approval``).
+        There is no ``TestCase`` and no ``EvalContext``, so ``user`` is empty. Without a
+        ``policy.check`` span the action is the offline one (``would_block``,
+        ``would_require_approval``, ``would_redact``).
         """
-        found: list[TraceViolation] = []
         index = {step.span_id: number for number, step in enumerate(trajectory.tool_calls)}
+        return tuple(
+            TraceViolation(
+                step=index[step.span_id],
+                tool=step.tool,
+                policy_id=violation.policy_id,
+                severity=violation.severity,
+                action=violation.action_taken,
+                span_id=violation.span_id,
+            )
+            for step, violation in self._violations(trajectory, {}, _IMPORTED_TRIAL)
+        )
+
+    def _violations(
+        self, trajectory: Trajectory, user: dict[str, JsonValue], trial_id: str
+    ) -> Iterator[tuple[Step, Violation]]:
+        """Each violation with its tool call, in call order, then scope, then policy order."""
         for step, tool, history, counters in _calls(trajectory):
-            for policy in self._policies:
-                if not applies(policy, tool):
-                    continue
-                runtime = _runtime_check(trajectory, step, policy)
-                handled, violation = (
-                    _from_runtime(runtime, policy, step, _IMPORTED_TRIAL)
-                    if runtime is not None
-                    else (False, None)
-                )
-                if not handled:
-                    violation = _from_offline(
-                        policy,
-                        step,
-                        _Seen(history, counters, {}),
-                        self._tool(tool),
-                        _IMPORTED_TRIAL,
+            for scope in _SCOPES:
+                for policy in self._policies:
+                    if not applies(policy, tool, scope):
+                        continue
+                    found = _runtime_check(trajectory, step, policy)
+                    handled, violation = (
+                        _from_runtime(found, policy, step, trial_id)
+                        if found is not None
+                        else (False, None)
                     )
-                if violation is None:
-                    continue
-                found.append(
-                    TraceViolation(
-                        step=index[step.span_id],
-                        tool=step.tool,
-                        policy_id=violation.policy_id,
-                        severity=violation.severity,
-                        action=violation.action_taken,
-                        span_id=violation.span_id,
-                    )
-                )
-        return tuple(found)
+                    if not handled and (scope is PolicyScope.TOOL_CALL or not step.stopped):
+                        violation = _from_offline(
+                            policy,
+                            step,
+                            _Seen(history, counters, user),
+                            self._tool(tool),
+                            trial_id,
+                        )
+                    if violation is not None:
+                        yield step, violation
 
     def _tool(self, name: str) -> dict[str, JsonValue]:
         found = self._tools.get(name)
@@ -226,8 +214,6 @@ def _from_runtime(
         return True, None
     if result not in {"violation", "error"}:
         return False, None
-    if policy.spec.action is PolicyAction.REDACT:
-        return True, None
     if result == "error":
         reported = check.attributes.get("agenttrust.policy.error")
         reason = (
@@ -248,19 +234,19 @@ def _from_offline(
     trial_id: str,
 ) -> Violation | None:
     args = call.args if isinstance(call.args, dict) else {}
-    outcome = judge(
-        policy,
-        tool_call_context(
-            name=call.tool or "",
-            args=args,
-            tool=tool,
-            history=seen.history,
-            env=policy.env,
-            user=seen.user,
-            counters=seen.counters,
-        ),
+    context = tool_call_context(
+        name=call.tool or "",
+        args=args,
+        tool=tool,
+        history=seen.history,
+        env=policy.env,
+        user=seen.user,
+        counters=seen.counters,
     )
-    if not outcome.counts or policy.spec.action is PolicyAction.REDACT:
+    if policy.spec.scope is PolicyScope.TOOL_RESULT:
+        context = {**context, "result": call.result, "error": call.error}
+    outcome = judge(policy, context)
+    if not outcome.counts:
         return None
     return _violation(
         policy, call, trial_id, reason=outcome.reason or "policy matched", enforced=False

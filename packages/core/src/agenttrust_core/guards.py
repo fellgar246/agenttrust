@@ -82,6 +82,10 @@ class GuardDecision(ATModel):
     """The policy that decided, when one did."""
     checks: tuple[dict[str, JsonValue], ...] = ()
     """Attributes of one ``policy.check`` span per policy evaluated; the router emits them."""
+    redacted: bool = False
+    """An ``after`` decision rewrote the result; the agent sees ``replacement`` instead."""
+    replacement: JsonValue = None
+    """The rewritten result when ``redacted`` is true."""
 
     @property
     def allowed(self) -> bool:

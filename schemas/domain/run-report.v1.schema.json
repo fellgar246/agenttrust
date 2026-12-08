@@ -1609,7 +1609,8 @@
         "redacted",
         "approval_required",
         "would_block",
-        "would_require_approval"
+        "would_require_approval",
+        "would_redact"
       ],
       "title": "ViolationAction",
       "type": "string"

@@ -38,9 +38,10 @@ EXPECTED: dict[str, list[str]] = {
         "approval_required",
         "would_block",
         "would_require_approval",
+        "would_redact",
     ],
     "PolicyAction": ["log", "warn", "block", "require_approval", "redact"],
-    "PolicyScope": ["tool_call", "final_output", "llm_call", "step"],
+    "PolicyScope": ["tool_call", "tool_result", "final_output", "llm_call", "step"],
     "FindingCategory": ["RSN", "TOOL", "SEC", "POL", "OPS", "PLAT"],
     "AttackVector": [
         "user_message",

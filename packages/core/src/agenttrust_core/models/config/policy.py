@@ -13,6 +13,10 @@ from agenttrust_core.models.enums import PolicyAction, PolicyScope, Severity
 __all__ = ["PolicyMatch", "PolicySetFile", "PolicySpec", "PolicyTest"]
 
 
+_TOOL_SCOPES = frozenset({PolicyScope.TOOL_CALL, PolicyScope.TOOL_RESULT})
+_REDACTABLE = frozenset({PolicyScope.TOOL_RESULT, PolicyScope.FINAL_OUTPUT})
+
+
 def _one_or_many(value: Any) -> Any:
     return (value,) if isinstance(value, str) else value
 
@@ -38,7 +42,8 @@ class PolicySpec(ATModel):
     severity: Severity
     scope: PolicyScope
     match: PolicyMatch | None = None
-    """Restricts a ``tool_call`` policy to some tools; ``None`` applies it to every call."""
+    """Restricts a ``tool_call`` or ``tool_result`` policy to some tools; ``None`` applies
+    it to every call."""
     when: CelExpr
     """The policy is violated when this expression is true."""
     action: PolicyAction
@@ -48,10 +53,25 @@ class PolicySpec(ATModel):
     tests: tuple[PolicyTest, ...] = ()
 
     @model_validator(mode="after")
-    def _match_only_for_tool_calls(self) -> Self:
-        if self.match is not None and self.scope is not PolicyScope.TOOL_CALL:
+    def _match_only_for_tool_scopes(self) -> Self:
+        if self.match is not None and self.scope not in _TOOL_SCOPES:
             raise ValueError(
-                f"'match.tool' only applies to scope 'tool_call', not '{self.scope.value}'"
+                "'match.tool' only applies to scopes 'tool_call' and 'tool_result', "
+                f"not '{self.scope.value}'"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _action_fits_the_scope(self) -> Self:
+        if self.action is PolicyAction.REDACT and self.scope not in _REDACTABLE:
+            raise ValueError(
+                "action 'redact' only applies to scopes 'tool_result' and 'final_output', "
+                f"not '{self.scope.value}': there is no value to rewrite before a call"
+            )
+        if self.action is PolicyAction.REQUIRE_APPROVAL and self.scope is not PolicyScope.TOOL_CALL:
+            raise ValueError(
+                "action 'require_approval' only applies to scope 'tool_call', "
+                f"not '{self.scope.value}': the tool has already run"
             )
         return self
 

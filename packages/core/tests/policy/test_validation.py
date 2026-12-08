@@ -135,6 +135,22 @@ def test_quickstart_names_are_accepted(make_project: ProjectFactory) -> None:
     assert _issues(root) == []
 
 
+def test_a_tool_result_policy_reads_the_answer(make_project: ProjectFactory) -> None:
+    when = "contains_pii(result) || error != null || counters.tool_calls > 0"
+    assert _issues(_policy(make_project, when=when, scope="tool_result")) == []
+
+
+def test_the_answer_is_not_known_before_the_call(make_project: ProjectFactory) -> None:
+    issue = _only(_issues(_policy(make_project, when="result == null")), "CFG-016")
+    assert issue.message == "unknown name 'result' in policy 'checked'"
+
+
+def test_a_tool_result_policy_with_a_typo_gets_a_suggestion(make_project: ProjectFactory) -> None:
+    root = _policy(make_project, when="contains_pii(reslt)", scope="tool_result")
+    issue = _only(_issues(root), "CFG-016")
+    assert issue.suggestion == "did you mean 'result'?"
+
+
 @pytest.mark.parametrize("scope", ["final_output", "llm_call", "step"])
 def test_unevaluated_scope_warns_and_still_checks_syntax(
     make_project: ProjectFactory, scope: str

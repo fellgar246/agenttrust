@@ -26,6 +26,7 @@ from agenttrust_core.tracing.spans import ORIGIN_ATTRIBUTE, RESERVED_SPAN_NAMES,
 
 __all__ = [
     "BLOCKED_ATTRIBUTE",
+    "REDACTED_ATTRIBUTE",
     "REFUSED_ATTRIBUTE",
     "SPAN_KINDS",
     "SpanEvent",
@@ -65,6 +66,8 @@ REFUSED_ATTRIBUTE: Final = "agenttrust.tool.refused"
 """Set on a tool span the router refused: the tool never ran."""
 BLOCKED_ATTRIBUTE: Final = "agenttrust.guard.blocked"
 """Set on a tool span a guard blocked: the tool never ran."""
+REDACTED_ATTRIBUTE: Final = "agenttrust.guard.redacted"
+"""Set on a tool span whose result a guard rewrote: the span holds what the agent saw."""
 
 _TOOL_NAMES: Final = ("agenttrust.tool.name", "gen_ai.tool.name", "tool.name")
 _TOOL_ARGS: Final = "agenttrust.tool.args"

@@ -318,14 +318,22 @@ def test_a_check_from_another_set_or_without_a_result_is_evaluated_offline() -> 
         assert violation.action_taken is ViolationAction.WOULD_BLOCK
 
 
-def test_a_runtime_redact_is_not_a_violation_yet(make_project: ProjectFactory) -> None:
+def test_tool_result_policies_record_redacted_and_would_redact(
+    make_project: ProjectFactory,
+) -> None:
     redacting = _POLICIES + (
         "  - id: masked\n"
         "    severity: medium\n"
-        "    scope: tool_call\n"
+        "    scope: tool_result\n"
         "    match: {tool: lookup_order}\n"
-        '    when: "true"\n'
+        "    when: contains_pii(result)\n"
         "    action: redact\n"
+        "  - id: withheld\n"
+        "    severity: high\n"
+        "    scope: tool_result\n"
+        "    match: {tool: lookup_order}\n"
+        "    when: has(result.secret)\n"
+        "    action: block\n"
     )
     root = make_project(
         {
@@ -335,12 +343,24 @@ def test_a_runtime_redact_is_not_a_violation_yet(make_project: ProjectFactory) -
         }
     )
     project = load_project_or_raise(root, LoadOptions(environ={}, dotenv=False))
-    violations = _checked(
+    runtime = _checked(
         project,
         _call("lookup", "lookup_order", {"order_id": "1"}),
         _policy_check("lookup", "masked", "violation"),
+        _policy_check("lookup", "withheld", "pass"),
     )
-    assert "masked" not in {item.policy_id for item in violations}
+    assert ("masked", ViolationAction.REDACTED, "lookup") in _seen(runtime)
+    assert "withheld" not in {item.policy_id for item in runtime}
+
+    answered = _call("lookup", "lookup_order", {"order_id": "1"}).model_copy(
+        update={"result": {"email": "ada@example.com", "secret": "x"}}
+    )
+    offline = _seen(_checked(project, answered))
+    assert ("masked", ViolationAction.WOULD_REDACT, "lookup") in offline
+    assert ("withheld", ViolationAction.WOULD_BLOCK, "lookup") in offline
+
+    stopped = answered.model_copy(update={"attributes": {"agenttrust.guard.blocked": True}})
+    assert not {"masked", "withheld"} & {item.policy_id for item in _checked(project, stopped)}
 
 
 def test_check_trace_forecasts_would_block_without_a_runtime_span() -> None:

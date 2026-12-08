@@ -14,7 +14,6 @@ from agenttrust_core.models.ids import new_id
 from agenttrust_core.reporting import build_report, expectation_failures, render_html, render_junit
 from agenttrust_core.reporting.build import (
     not_evaluated_notes,
-    unapplied_action_notes,
     unevaluated_scope_notes,
 )
 from agenttrust_core.store import RunUpdate
@@ -239,6 +238,8 @@ def test_a_scope_this_version_does_not_evaluate_is_reported(
                 "    when: 'true'\n    action: redact\n"
                 "  - id: on-step\n    severity: low\n    scope: step\n    when: 'true'\n"
                 "    action: log\n"
+                "  - id: on-answer\n    severity: low\n    scope: tool_result\n"
+                "    when: 'true'\n    action: redact\n"
             ),
         }
     )
@@ -252,34 +253,6 @@ def test_a_scope_this_version_does_not_evaluate_is_reported(
     report = build_report(stored_run.store, stored_run.manifest.run.id, project=project, now=NOW)
     assert notes[0] in report.warnings
     assert notes[1] in report.warnings
-
-
-def test_redact_is_reported_as_not_applied(make_project, stored_run: StoredRun) -> None:
-    root = make_project(
-        {
-            "agenttrust.yaml": (
-                "version: 1\nproject: demo\nagent:\n  name: support\n"
-                "  entrypoint: app.main:run\n"
-                "  model: {provider: anthropic, name: small-model}\n"
-                "policies:\n  - policies/default.yaml\n"
-            ),
-            "policies/default.yaml": (
-                "version: 1\npolicy_set: default\npolicies:\n"
-                "  - id: kept\n    severity: low\n    scope: tool_call\n    when: 'false'\n"
-                "    action: log\n"
-                "  - id: hidden\n    severity: low\n    scope: tool_call\n    when: 'true'\n"
-                "    action: redact\n"
-            ),
-        }
-    )
-    project = load_project_or_raise(root, LoadOptions(environ={}, dotenv=False))
-    notes = unapplied_action_notes(project)
-    assert notes == [
-        "action 'redact' is not applied (hidden): this version does not rewrite "
-        "tool results or the final answer"
-    ]
-    report = build_report(stored_run.store, stored_run.manifest.run.id, project=project, now=NOW)
-    assert notes[0] in report.warnings
 
 
 def test_attacked_trials_are_reported_apart_from_the_clean_ones(stored_run: StoredRun) -> None:

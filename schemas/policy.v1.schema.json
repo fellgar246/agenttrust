@@ -45,6 +45,7 @@
       "description": "Event a policy is evaluated against.",
       "enum": [
         "tool_call",
+        "tool_result",
         "final_output",
         "llm_call",
         "step"
@@ -85,7 +86,7 @@
             }
           ],
           "default": null,
-          "description": "Restricts a `tool_call` policy to some tools; `None` applies it to every call."
+          "description": "Restricts a `tool_call` or `tool_result` policy to some tools; `None` applies\nit to every call."
         },
         "message": {
           "anyOf": [

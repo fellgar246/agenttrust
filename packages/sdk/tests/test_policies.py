@@ -76,14 +76,14 @@ policies:
     message: refunds over 500
   - id: hidden
     severity: low
-    scope: tool_call
+    scope: tool_result
     match: {tool: send_email}
     when: "true"
     action: redact
 """
 
 
-def test_require_approval_stops_and_redact_keeps_the_result(tmp_path: Path) -> None:
+def test_require_approval_stops_and_redact_rewrites_the_result(tmp_path: Path) -> None:
     (tmp_path / "policies").mkdir()
     (tmp_path / "policies" / "default.yaml").write_text(_ACTIONS, encoding="utf-8")
     (tmp_path / "suites").mkdir()
@@ -119,4 +119,9 @@ def test_require_approval_stops_and_redact_keeps_the_result(tmp_path: Path) -> N
     assert _attributes(redact)["agenttrust.policy.action"] == "redact"
     assert _attributes(redact)["agenttrust.policy.result"] == "violation"
     assert _attributes(email).get("agenttrust.guard.blocked") is not True
-    assert all(item["parentSpanId"] != email["spanId"] for item in routed.named("guard.decision"))
+    assert _attributes(email)["agenttrust.guard.redacted"] is True
+    (decision,) = [
+        item for item in routed.named("guard.decision") if item["parentSpanId"] == email["spanId"]
+    ]
+    assert _attributes(decision)["agenttrust.guard.action"] == "redact"
+    assert _attributes(decision)["agenttrust.guard.phase"] == "after"
