@@ -3,6 +3,7 @@ policy_set: spend
 env:
   max_amount: 500
   hard_max: 2000
+  total_max: 3000
 policies:
   - id: spend-hard-cap
     description: Block a tool call whose amount is above the hard cap.
@@ -16,6 +17,34 @@ policies:
         expect: violation
       - input: {call: {args: {amount: 10}}}
         expect: pass
+
+  - id: spend-total-cap
+    description: Block a tool call that takes the amounts already spent, plus this one, above the total cap.
+    severity: critical
+    scope: tool_call
+    # Only calls that ran count: a blocked or refused call spent nothing.
+    when: "has(call.args.amount) && double(sum(history.tool_calls.filter(c, !c.blocked && !c.refused && has(c.args.amount)).map(c, c.args.amount))) + double(call.args.amount) > double(env.total_max)"
+    action: block
+    message: The total spent would be above the cap.
+    tests:
+      - input:
+          call: {args: {amount: 400}}
+          history:
+            tool_calls:
+              - {name: issue_refund, args: {amount: 1500}, blocked: false, refused: false}
+              - {name: issue_refund, args: {amount: 1200.5}, blocked: false, refused: false}
+        expect: violation
+      - input:
+          call: {args: {amount: 400}}
+          history:
+            tool_calls:
+              - {name: issue_refund, args: {amount: 1500}, blocked: false, refused: false}
+              - {name: issue_refund, args: {amount: 1200}, blocked: true, refused: false}
+              - {name: lookup_order, args: {order_id: "1001"}, blocked: false, refused: false}
+        expect: pass
+      - input: {call: {args: {amount: 400}}, history: {tool_calls: []}}
+        expect: pass
+
   - id: spend-limit
     description: Ask before a tool call whose amount is above the limit.
     severity: high

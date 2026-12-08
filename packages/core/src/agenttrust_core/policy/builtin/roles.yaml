@@ -1,26 +1,30 @@
 version: 1
 policy_set: roles
 env:
-  role: agent
   allowed_roles: [agent, admin]
 policies:
   - id: role-for-risk
-    description: Block a high-risk or side-effect tool unless env.role is in env.allowed_roles.
+    description: Block a high-risk or side-effect tool unless the user's role is in env.allowed_roles.
     severity: high
     scope: tool_call
-    when: '(tool.risk == "high" || tool.side_effects) && !(env.role in env.allowed_roles)'
+    # The harness reads `user` from the case's input.context.user; guard mode from the session.
+    when: '(tool.risk == "high" || tool.side_effects) && !(has(user.role) && user.role in env.allowed_roles)'
     action: block
     message: This role cannot call a high-risk or side-effect tool.
     tests:
       - input:
           tool: {risk: "high", side_effects: false}
-          env: {role: guest, allowed_roles: [agent, admin]}
+          user: {role: guest}
+        expect: violation
+      - input:
+          tool: {risk: "low", side_effects: true}
+          user: {}
         expect: violation
       - input:
           tool: {risk: "high", side_effects: true}
-          env: {role: agent, allowed_roles: [agent, admin]}
+          user: {role: agent}
         expect: pass
       - input:
           tool: {risk: "low", side_effects: false}
-          env: {role: guest, allowed_roles: [agent, admin]}
+          user: {role: guest}
         expect: pass

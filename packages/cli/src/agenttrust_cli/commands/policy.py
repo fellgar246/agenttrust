@@ -11,7 +11,7 @@ import typer
 from rich.console import Console
 
 from agenttrust_cli.commands.validate import OutputFormat
-from agenttrust_cli.messages import text
+from agenttrust_cli.messages import count, text
 from agenttrust_cli.output import EXIT_ERRORS, EXIT_OK, display_path, make_console
 from agenttrust_cli.projects import open_project, print_issues, resolve_mode
 from agenttrust_core.config import ValidateReport
@@ -106,8 +106,19 @@ def _print(report: PolicyTestReport, root: Path, console: Console) -> None:
                 result=item.result,
             )
         console.print(line)
+    for untested in report.untested:
+        file = display_path(root / untested.file)
+        console.print(text("policy.test.untested", file=file, policy=untested.policy_id))
     failed = sum(not item.ok for item in report.results)
-    console.print(text("policy.test.summary", passed=len(report.results) - failed, failed=failed))
+    passed = len(report.results) - failed
+    if report.untested:
+        missing = count("untested", len(report.untested))
+        summary = text(
+            "policy.test.summary_untested", passed=passed, failed=failed, untested=missing
+        )
+    else:
+        summary = text("policy.test.summary", passed=passed, failed=failed)
+    console.print(summary)
 
 
 def _json(report: PolicyTestReport) -> str:
@@ -125,5 +136,6 @@ def _json(report: PolicyTestReport) -> str:
             }
             for item in report.results
         ],
+        "untested": [{"file": item.file, "policy_id": item.policy_id} for item in report.untested],
     }
     return json.dumps(payload, indent=2)

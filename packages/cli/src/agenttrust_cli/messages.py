@@ -38,13 +38,17 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "policy.test.help": (
             "Run the examples declared on each policy. An example passes when the "
             "expression is true and it expects a violation, or false and it expects a "
-            "pass. Exit code 0 when every example behaves as declared, 1 when one does "
-            "not or the configuration has errors, 2 when the project cannot be read."
+            "pass. An input may only use the names the policy's scope provides. Policies "
+            "without examples are listed and do not fail the run. Exit code 0 when every "
+            "example behaves as declared, 1 when one does not or the configuration has "
+            "errors, 2 when the project cannot be read."
         ),
         "policy.test.passed": "{file}: {policy} example {number}: passed",
         "policy.test.failed": "{file}: {policy} example {number}: expected {expect}, got {result}",
         "policy.test.error": "{file}: {policy} example {number}: could not be evaluated: {reason}",
         "policy.test.summary": "{passed} passed, {failed} failed",
+        "policy.test.untested": "{file}: {policy}: no examples",
+        "policy.test.summary_untested": "{passed} passed, {failed} failed, {untested}",
         "policy.packages.help": "List the built-in policy packages and the rules in each one.",
         "policy.packages.set": "{name}",
         "policy.packages.policy": "  {id} ({action}, {severity}): {description}",
@@ -61,6 +65,8 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "count.warning.other": "{n} warnings",
         "count.file.one": "1 file",
         "count.file.other": "{n} files",
+        "count.untested.one": "1 policy without examples",
+        "count.untested.other": "{n} policies without examples",
         # init
         "init.help": (
             "Create a project with a valid example configuration, an example agent that "
@@ -557,5 +563,5 @@ def text(key: str, **values: object) -> str:
 
 
 def count(kind: str, n: int) -> str:
-    """``1 error``, ``2 errors``… for ``kind`` in ``error``, ``warning`` and ``file``."""
+    """``1 error``, ``2 errors``… for ``kind`` in ``error``, ``warning``, ``file``, ``untested``."""
     return text(f"count.{kind}.{'one' if n == 1 else 'other'}", n=n)

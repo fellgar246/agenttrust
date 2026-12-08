@@ -1,3 +1,10 @@
+# A test case answers the request with `approvals`; the first matching rule decides and
+# no matching rule is a no:
+#
+#   approvals:
+#     - {policy: high-risk-confirmation, tool: issue_refund, decision: approve}
+#
+# In guard mode, the application's `approve` callback answers instead.
 version: 1
 policy_set: high-risk
 policies:

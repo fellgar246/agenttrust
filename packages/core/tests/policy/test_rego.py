@@ -22,14 +22,24 @@ def _context(env: dict[str, JsonValue], raw: dict[str, JsonValue]) -> dict[str, 
     return context
 
 
+# Rules that use a macro, a function Rego does not have, or another scope.
+_NOT_TRANSLATED = {
+    "pii": ("pii-in-args", "pii-in-tool-result"),
+    "spend": ("spend-total-cap",),
+}
+
+
 def test_built_in_packages_translate_and_match_cel() -> None:
     for name in PACKAGES:
         model = load_package(name)
         translation = translate(model)
-        assert translation.unsupported == ()
+        skipped = _NOT_TRANSLATED.get(name, ())
+        assert translation.unsupported == skipped
         assert f"# policy_set: {name}" in translation.source
         assert "default deny := set()" in translation.source
         for policy in model.policies:
+            if policy.id in skipped:
+                continue
             assert f'"policy": "{policy.id}"' in translation.source
             for case in policy.tests:
                 context = _context(dict(model.env), dict(case.input))

@@ -143,6 +143,8 @@ def test_the_function_allow_list_is_this_set() -> None:
                 "all",
                 "filter",
                 "map",
+                "int",
+                "double",
             }
         )
         == CEL_FUNCTIONS
@@ -162,6 +164,7 @@ def test_the_function_allow_list_is_this_set() -> None:
         ("[1, 2, 3].all(n, n > 0) && ![1, 2, 3].all(n, n > 1)", {}),
         ("[1, 2, 3].filter(n, n > 1).size() == 2", {}),
         ("[1, 2, 3].map(n, n + 1)[0] == 2", {}),
+        ("double(amount) + 0.5 == 2.5 && int(total) == 3", {"amount": 2, "total": 3.7}),
     ],
 )
 def test_each_allowed_cel_function_evaluates(source: str, context: dict[str, object]) -> None:

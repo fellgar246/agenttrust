@@ -1,21 +1,39 @@
 version: 1
 policy_set: pii
 env:
-  pii: "[0-9]{3}-[0-9]{2}-[0-9]{4}|[0-9]{13,16}"
+  # Free-text arguments to look in. A recipient such as `to` is not free text.
+  text_args: [body, text, content, message, note]
 policies:
   - id: pii-in-args
-    description: Block a tool call whose text argument contains a social security number or a card number.
+    description: Block a tool call whose free-text argument has an email address, a card number or a US social security number.
     severity: high
     scope: tool_call
-    when: "(has(call.args.body) && call.args.body.matches(env.pii)) || (has(call.args.text) && call.args.text.matches(env.pii)) || (has(call.args.content) && call.args.content.matches(env.pii)) || (has(call.args.message) && call.args.message.matches(env.pii))"
+    when: "env.text_args.exists(name, name in call.args && contains_pii(call.args[name]))"
     action: block
-    message: The tool argument contains a social security number or a card number.
+    message: A free-text argument contains personal data.
     tests:
       - input: {call: {args: {body: "ssn 123-45-6789"}}}
         expect: violation
       - input: {call: {args: {text: "4111111111111111"}}}
         expect: violation
+      - input: {call: {args: {message: "write to ana@example.com"}}}
+        expect: violation
       - input: {call: {args: {body: "order 42"}}}
         expect: pass
-      - input: {call: {args: {order_id: "42"}}}
+      - input: {call: {args: {to: "ana@example.com", body: "Your refund is on its way."}}}
+        expect: pass
+
+  - id: pii-in-tool-result
+    description: Redact email addresses, card numbers and US social security numbers in a tool's result before the agent sees it.
+    severity: high
+    scope: tool_result
+    when: "contains_pii(result)"
+    action: redact
+    message: The tool result contains personal data.
+    tests:
+      - input: {result: {customer: {email: "ana@example.com"}, total: 40}}
+        expect: violation
+      - input: {result: ["123-45-6789"]}
+        expect: violation
+      - input: {result: {order_id: "1001", total: 40}}
         expect: pass

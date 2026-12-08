@@ -1,12 +1,18 @@
 """Built-in policy packages.
 
-Six policy sets, written in the language this version evaluates (``tool_call``, with
-``call``, ``tool``, ``history`` and ``env``). Copy one into a project and list it
-under ``policies``. ``agenttrust policy packages`` prints them.
+Six policy sets to copy into a project and list under ``policies``.
+``agenttrust policy packages`` prints them.
 
-``hours`` reads ``env.within_hours`` and, when the call carries one, ``call.args.hour``.
-``roles`` reads ``env.role`` and ``env.allowed_roles``. This version has no caller
-role and no clock in the context, so those two packages use the set's own constants.
+- ``pii`` blocks personal data in a call's free-text arguments (``contains_pii``) and
+  redacts it in tool results (``tool_result``, ``redact``).
+- ``spend`` blocks an amount above a hard cap or above a total for the conversation
+  (``sum`` over ``history``), and asks for approval above a limit.
+- ``high-risk`` asks for approval before a high-risk tool; a test case answers with
+  ``approvals``.
+- ``domains`` keeps recipients and URLs on an allowlist.
+- ``hours`` reads ``env.within_hours`` and, when the call carries one, ``call.args.hour``:
+  the context has no clock, on purpose, so a run stays reproducible.
+- ``roles`` reads ``user.role`` and ``env.allowed_roles``.
 """
 
 from __future__ import annotations

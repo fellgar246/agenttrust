@@ -341,7 +341,8 @@ uv run agenttrust gate check production --project examples/langgraph-support
 
 Each policy can carry examples: an input and whether it should be a violation.
 `agenttrust policy test` runs them without running the agent, and `policy packages`
-lists the built-in packages.
+lists the built-in packages. The [policies guide](docs/guides/policies.md) covers the
+language, scopes, actions, approvals and the SDK's guard mode.
 
 ```bash
 uv run agenttrust policy test --project examples/quickstart
@@ -350,7 +351,8 @@ uv run agenttrust policy test --project examples/quickstart
 ```
 examples/quickstart/policies/default.yaml: no-external-email example 1: passed
 examples/quickstart/policies/default.yaml: no-external-email example 2: passed
-2 passed, 0 failed
+examples/quickstart/policies/default.yaml: refund-requires-verification: no examples
+2 passed, 0 failed, 1 policy without examples
 ```
 
 ## Compare runs

@@ -82,7 +82,7 @@ def test_unknown_name_suggests_the_closest_variable(make_project: ProjectFactory
     ("when", "name"),
     [
         ("history.tool_calls.exists_one(c, c.blocked)", "exists_one"),
-        ("int(call.name) == 1", "int"),
+        ("string(call.name) == 'x'", "string"),
     ],
 )
 def test_functions_beyond_this_version_are_rejected(
@@ -110,7 +110,7 @@ def test_tool_call_context_names_are_accepted(make_project: ProjectFactory) -> N
 def test_the_new_functions_are_accepted(make_project: ProjectFactory) -> None:
     when = (
         "contains_pii(call.args) || count_calls(history.tool_calls, 'issue_refund') > 1"
-        " || sum([1, 2]) > 2"
+        " || sum([1, 2]) > 2 || double(sum([1, 2])) + 0.5 > double(int(2.5))"
     )
     assert _issues(_policy(make_project, when=when)) == []
 

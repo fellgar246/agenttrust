@@ -51,9 +51,15 @@ CEL_FUNCTIONS: Final = frozenset(
         "all",
         "filter",
         "map",
+        "int",
+        "double",
     }
 )
-"""CEL functions and macros available besides :data:`FUNCTIONS`."""
+"""CEL functions and macros available besides :data:`FUNCTIONS`.
+
+``int`` and ``double`` convert a number, so an expression can compare or add an int and
+a double (CEL has no implicit conversion: ``1 + 1.5`` is an error).
+"""
 
 # Macros bind their first argument as a local name (``list.exists(c, c.name == 'x')``).
 _MACROS: Final = frozenset({"exists", "all", "exists_one", "filter", "map"})
