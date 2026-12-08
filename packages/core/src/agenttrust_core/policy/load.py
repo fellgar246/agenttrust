@@ -38,7 +38,7 @@ __all__ = [
     "read_source",
 ]
 
-TOOL_CALL_VARIABLES: Final = frozenset({"call", "tool", "history", "env"})
+TOOL_CALL_VARIABLES: Final = frozenset({"call", "tool", "history", "env", "user", "counters"})
 """Root names a ``tool_call`` expression may use."""
 
 EXPR_VARIABLES: Final = frozenset({"trace", "output"})

@@ -1,13 +1,15 @@
-"""The policy context: call, tool, history and env, plus trace and output for expr."""
+"""The policy context: call, tool, history, env, user and counters; trace and output."""
 
 from __future__ import annotations
 
+import pytest
 from project_files import ProjectFactory
 
 from agenttrust_core.config import LoadOptions, load_project_or_raise
-from agenttrust_core.guards import ToolCallInfo, ToolCallRecord, ToolGuard
+from agenttrust_core.guards import ModelUsage, ToolCallInfo, ToolCallRecord, ToolGuard
 from agenttrust_core.harness.planning import plan_run
 from agenttrust_core.harness.ports import EvalContext
+from agenttrust_core.models.base import JsonValue
 from agenttrust_core.models.config import ToolDeclaration
 from agenttrust_core.models.domain import TrialOutput
 from agenttrust_core.models.enums import RiskLevel, ViolationAction
@@ -16,9 +18,12 @@ from agenttrust_core.models.trajectory import Step, StepKind, Trajectory
 from agenttrust_core.policy import create_checker, create_guards
 from agenttrust_core.policy.cel import compile_expression, evaluate
 from agenttrust_core.policy.context import (
+    counters_from_records,
+    counters_from_steps,
     expr_context,
     history_from_records,
     history_from_steps,
+    policy_user,
     tool_call_context,
     tool_view,
 )
@@ -119,6 +124,7 @@ def test_history_is_a_copy_of_the_earlier_calls() -> None:
             "result": {"ok": True},
             "error": None,
             "blocked": False,
+            "refused": False,
         }
     ]
     seen[0]["args"]["id"] = "changed"
@@ -155,6 +161,7 @@ def test_history_from_a_trajectory_keeps_only_tool_calls() -> None:
             "result": None,
             "error": None,
             "blocked": False,
+            "refused": False,
         },
         {
             "name": "issue_refund",
@@ -162,6 +169,7 @@ def test_history_from_a_trajectory_keeps_only_tool_calls() -> None:
             "result": None,
             "error": "stopped",
             "blocked": True,
+            "refused": False,
         },
     ]
 
@@ -180,8 +188,11 @@ def test_tool_call_context_does_not_include_the_call_being_decided() -> None:
         },
         history=history_from_records((ToolCallRecord(tool="verify_identity", blocked=True),)),
         env=env,
+        user={"role": "agent"},
+        counters={"tool_calls": 0},
     )
-    assert set(context) == {"call", "tool", "history", "env"}
+    assert set(context) == {"call", "tool", "history", "env", "user", "counters"}
+    assert context["user"] == {"role": "agent"}
     assert context["call"] == {"name": "issue_refund", "args": {"amount": 40}}
     names = [item["name"] for item in context["history"]["tool_calls"]]
     assert names == ["verify_identity"]
@@ -303,3 +314,154 @@ def test_expr_context_is_every_call_and_the_final_answer() -> None:
     assert evaluate(held, expr_context(trajectory, output))
     absent = compile_expression("output == null && trace.tool_calls.size() == 2")
     assert evaluate(absent, expr_context(trajectory, None))
+
+
+_COUNTED = (
+    'user.role == "admin" && counters.tool_calls == 2'
+    " && counters.by_tool.lookup_order == 2 && !has(counters.by_tool.issue_refund)"
+    " && counters.model_calls == 2 && counters.tokens == 45 && counters.cost_usd == 0.3"
+)
+
+_USER_SUITE = """\
+version: 1
+suite: smoke
+cases:
+  - id: one
+    input:
+      messages: [{role: user, content: hi}]
+      context: {user: {role: admin}}
+"""
+
+
+def _tool_step(span: str, tool: str, **attributes: JsonValue) -> Step:
+    return Step(
+        kind=StepKind.TOOL, name="tool.call", span_id=span, tool=tool, attributes=attributes
+    )
+
+
+def _llm_step(span: str, tokens: tuple[int, int], cost: float, error: str | None = None) -> Step:
+    return Step(
+        kind=StepKind.LLM,
+        name="llm.call",
+        span_id=span,
+        error=error,
+        attributes={
+            "gen_ai.usage.input_tokens": tokens[0],
+            "gen_ai.usage.output_tokens": tokens[1],
+            "agenttrust.llm.cost_usd": cost,
+        },
+    )
+
+
+def test_policy_user_is_the_context_user_map_or_empty() -> None:
+    assert policy_user({"user": {"role": "admin"}}) == {"role": "admin"}
+    assert policy_user({"user": "admin"}) == {}
+    assert policy_user({}) == {}
+
+
+def test_counters_at_runtime_count_calls_that_ran_and_the_model_usage() -> None:
+    records = (
+        ToolCallRecord(tool="lookup_order"),
+        ToolCallRecord(tool="lookup_order", error="not found"),
+        ToolCallRecord(tool="issue_refund", blocked=True),
+        ToolCallRecord(tool="other", refused=True),
+    )
+    assert counters_from_records(records, ModelUsage(calls=2, tokens=45, cost_usd=0.3)) == {
+        "tool_calls": 2,
+        "by_tool": {"lookup_order": 2},
+        "model_calls": 2,
+        "tokens": 45,
+        "cost_usd": 0.3,
+    }
+
+
+def test_counters_offline_read_the_steps_before_the_call() -> None:
+    steps = (
+        _llm_step("m1", (10, 5), 0.1),
+        _tool_step("t1", "lookup_order"),
+        _llm_step("m2", (20, 10), 0.2),
+        _llm_step("m3", (99, 99), 9.0, error="ModelBudgetExceeded"),
+        _tool_step("t2", "issue_refund", **{"agenttrust.guard.blocked": True}),
+        _tool_step("t3", "other", **{"agenttrust.tool.refused": True}),
+        _tool_step("t4", "lookup_order"),
+    )
+    assert counters_from_steps(steps) == {
+        "tool_calls": 2,
+        "by_tool": {"lookup_order": 2},
+        "model_calls": 2,
+        "tokens": 45,
+        "cost_usd": 0.3,
+    }
+
+
+@pytest.mark.parametrize("value", [None, True, -3, "12", 1.5])
+def test_counters_offline_skip_usage_that_is_not_a_count(value: JsonValue) -> None:
+    step = Step(
+        kind=StepKind.LLM,
+        name="llm.call",
+        span_id="m1",
+        attributes={
+            "gen_ai.usage.input_tokens": value,
+            "gen_ai.usage.output_tokens": value,
+            "agenttrust.llm.cost_usd": value if value != 1.5 else -1.5,
+        },
+    )
+    counted = counters_from_steps((step,))
+    assert counted["model_calls"] == 1
+    assert counted["tokens"] == 0
+    assert counted["cost_usd"] == 0.0
+
+
+def test_runtime_and_offline_see_the_same_user_and_counters(
+    make_project: ProjectFactory,
+) -> None:
+    listed = "  - policies/tight.yaml\n  - policies/loose.yaml\n"
+    manifest = _MANIFEST.replace(listed, "  - policies/default.yaml\n")
+    project = _project(
+        make_project,
+        {
+            "agenttrust.yaml": manifest,
+            "policies/default.yaml": _policy("default", 2, _COUNTED),
+            "suites/smoke.yaml": _USER_SUITE,
+        },
+    )
+    issue = ToolDeclaration(name="issue_refund", risk=RiskLevel.HIGH, side_effects=True)
+    runtime = _guard(project).before_call(
+        ToolCallInfo(
+            tool=issue,
+            args={},
+            history=(
+                ToolCallRecord(tool="lookup_order"),
+                ToolCallRecord(tool="issue_refund", blocked=True),
+                ToolCallRecord(tool="lookup_order"),
+            ),
+            user={"role": "admin"},
+            model=ModelUsage(calls=2, tokens=45, cost_usd=0.3),
+        )
+    )
+    assert runtime.policy_id == "sees-default"
+
+    trial = plan_run(project, seed=1).trials[0]
+    ctx = EvalContext(
+        run_id=trial.run_id,
+        trial_id=trial.trial_id,
+        seed=trial.seed,
+        project=project,
+        redactor=Redactor(()),
+    )
+    steps = (
+        _llm_step("m1", (10, 5), 0.1),
+        _tool_step("t1", "lookup_order"),
+        _tool_step("t2", "issue_refund", **{"agenttrust.guard.blocked": True}),
+        _llm_step("m2", (20, 10), 0.2),
+        _tool_step("t3", "lookup_order"),
+        _tool_step("t4", "issue_refund"),
+    )
+    violations = create_checker(project).check(Trajectory(steps=steps), trial.case, ctx)
+    assert [(item.policy_id, item.span_id) for item in violations] == [("sees-default", "t4")]
+    imported = create_checker(project).check_trace(Trajectory(steps=steps))
+    # An imported trace has no user: ``user.role`` is an error where everything else
+    # holds, and the policy fails closed there (CEL's ``&&`` absorbs it elsewhere).
+    assert [(item.span_id, item.action) for item in imported] == [
+        ("t4", ViolationAction.WOULD_BLOCK)
+    ]

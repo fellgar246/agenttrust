@@ -14,6 +14,7 @@ from collections.abc import Callable
 from decimal import Decimal
 
 from agenttrust_core.errors import ModelBudgetExceededError, ModelUnavailableError
+from agenttrust_core.guards import ModelUsage
 from agenttrust_core.models.config.manifest import SandboxLimits
 from agenttrust_core.models.llm import ModelRequest, ModelResponse
 
@@ -37,6 +38,9 @@ class TrialModels:
         self._calls = 0
         self._spend = Decimal(0)
         self._closed = False
+        self._answered = 0
+        self._tokens = 0
+        self._cost = Decimal(0)
 
     def __call__(self, request: ModelRequest) -> ModelResponse:
         """Answer ``request``, or refuse it when the attempt is over or over budget.
@@ -67,10 +71,23 @@ class TrialModels:
                 )
             self._calls += 1
         response = self._inner(request)
-        if response.source == "live":
-            with self._lock:
+        with self._lock:
+            if response.source == "live":
                 self._spend += response.cost_usd
+            self._answered += 1
+            self._tokens += response.usage.input_tokens + response.usage.output_tokens
+            # The same rounding as the ``llm.call`` span, so offline counters agree.
+            self._cost += Decimal(str(float(response.cost_usd)))
         return response
+
+    def usage(self) -> ModelUsage:
+        """Answered calls, their tokens and their cost so far, as policies see them.
+
+        Unlike the caps, a replayed answer counts with the cost it recorded: this is
+        what the ``llm.call`` spans of the trial say, so the offline checker agrees.
+        """
+        with self._lock:
+            return ModelUsage(calls=self._answered, tokens=self._tokens, cost_usd=float(self._cost))
 
     def close(self) -> None:
         """Refuse every later call. Safe to call more than once."""

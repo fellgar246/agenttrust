@@ -395,6 +395,17 @@ def test_a_fixture_document_injection_is_handed_to_the_broker(
     assert broker._documents == (planted,)
 
 
+def test_the_broker_gets_the_case_user_for_the_policies(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    with_user = trial.case.input.model_copy(update={"context": {"user": {"role": "agent"}}})
+    planned = trial.model_copy(update={"case": trial.case.model_copy(update={"input": with_user})})
+    broker = _ran_input(project, store, planned, BaseTrialHook())[1]
+    assert isinstance(broker, ToolBroker)
+    assert broker._user == {"role": "agent"}
+    assert broker._model_usage is None  # no model gateway in this run
+
+
 def test_a_policy_that_cannot_be_loaded_fails_before_the_agent(
     project: LoadedProject,
     store: BlobResultStore,

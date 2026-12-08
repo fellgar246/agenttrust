@@ -27,7 +27,7 @@ from agenttrust_core.redaction.detectors import (
     redact_marked,
     redact_patterns,
 )
-from agenttrust_core.redaction.pii import credit_card_spans, email_spans
+from agenttrust_core.redaction.pii import PII_DETECTORS
 from agenttrust_core.redaction.values import Redactor, encoded_forms
 
 __all__ = ["LayeredRedactor", "RedactionRules"]
@@ -47,8 +47,6 @@ class _ExtraRedactor(Protocol):
 # What an earlier layer wrote. A later layer must not rewrite it. Names may contain
 # a hyphen (``internal-token``); the built-in types do not.
 _MARKER_ONLY = re.compile(r"\[REDACTED(?::[A-Za-z0-9_-]+)?\]")
-
-_PII = {"email": email_spans, "credit_card": credit_card_spans}
 
 
 @dataclass(slots=True)
@@ -226,7 +224,7 @@ class LayeredRedactor:
             text = redact_entropy(text, keep=keep)
         spans: list[tuple[int, int, str]] = []
         for kind in sorted(self.rules.pii):
-            spans.extend(_PII[kind](text))
+            spans.extend(PII_DETECTORS[kind](text))
         for detector in self.rules.detectors:
             spans.extend(
                 (start, end, f"[REDACTED:{detector.name}]") for start, end in detector.find(text)

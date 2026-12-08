@@ -26,7 +26,12 @@ from agenttrust_core.policy.compiled import (
     judge,
     load_policy_set,
 )
-from agenttrust_core.policy.context import history_from_records, tool_call_context, tool_view
+from agenttrust_core.policy.context import (
+    counters_from_records,
+    history_from_records,
+    tool_call_context,
+    tool_view,
+)
 
 __all__ = ["PolicyGuard", "create_guards"]
 
@@ -39,6 +44,7 @@ class PolicyGuard:
 
     def before_call(self, call: ToolCallInfo) -> GuardDecision:
         history = history_from_records(call.history)
+        counters = counters_from_records(call.history, call.model)
         tool = tool_view(call.tool)
         checks: list[dict[str, JsonValue]] = []
         stop: Outcome | None = None
@@ -58,6 +64,8 @@ class PolicyGuard:
                         tool=tool,
                         history=history,
                         env=policy.env,
+                        user=call.user,
+                        counters=counters,
                     )
                 )
             outcome = judge(policy, context)

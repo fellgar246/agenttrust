@@ -119,10 +119,11 @@ class SandboxConfig(ATModel):
 
 
 class PiiKind(StrEnum):
-    """Payload-only detectors a project turns on. Both are off unless listed."""
+    """Payload-only detectors a project turns on. All are off unless listed."""
 
     EMAIL = "email"
     CREDIT_CARD = "credit_card"
+    SSN = "ssn"
 
 
 class RedactionPattern(ATModel):

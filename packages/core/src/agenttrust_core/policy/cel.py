@@ -19,10 +19,11 @@ import celpy
 import lark
 from celpy.adapter import json_to_cel
 from celpy.celparser import CELParseError
-from celpy.celtypes import BoolType, StringType
+from celpy.celtypes import BoolType, DoubleType, IntType, StringType
 from celpy.evaluation import CELEvalError, CELFunction
 
 from agenttrust_core.models.base import JsonValue
+from agenttrust_core.redaction.pii import PII_DETECTORS
 
 __all__ = [
     "CEL_FUNCTIONS",
@@ -212,9 +213,60 @@ def in_allowlist(value: object, allowlist: object) -> BoolType | CELEvalError:
     return BoolType(_allowed(text, entries))
 
 
+def contains_pii(value: object) -> BoolType:
+    """Whether any text in ``value`` has an email, a Luhn-valid card number or a US SSN.
+
+    Maps (their values) and lists are searched all the way down. Numbers, booleans and
+    ``null`` hold no text, so they never match.
+    """
+    return BoolType(any(_has_pii(text) for text in _texts(value)))
+
+
+def count_calls(calls: object, name: object) -> IntType | CELEvalError:
+    """How many entries of a list of calls have this ``name`` and actually ran.
+
+    An entry a guard blocked or the router refused (``blocked`` or ``refused`` true)
+    did not run and is not counted. Works on ``history.tool_calls`` and
+    ``trace.tool_calls``.
+    """
+    wanted = _text(name)
+    if wanted is None:
+        return CELEvalError("count_calls() needs a tool name")
+    if not _is_list(calls):
+        return CELEvalError("count_calls() needs a list of calls")
+    total = 0
+    for entry in cast(Sequence[object], calls):
+        if not isinstance(entry, Mapping):
+            return CELEvalError("count_calls() needs a list of calls")
+        # ``MapType.get`` raises on a missing key, so look the keys up first.
+        stopped = any(key in entry and _is_true(entry[key]) for key in ("blocked", "refused"))
+        if "name" in entry and entry["name"] == wanted and not stopped:
+            total += 1
+    return IntType(total)
+
+
+def sum_of(values: object) -> IntType | DoubleType | CELEvalError:
+    """The sum of a list of numbers: an int when every item is an int, else a double.
+
+    An empty list is ``0``. Any item that is not a number, booleans included, is an
+    error.
+    """
+    if not _is_list(values):
+        return CELEvalError("sum() needs a list of numbers")
+    items = cast(Sequence[object], values)
+    if any(_is_bool(item) or not isinstance(item, int | float) for item in items):
+        return CELEvalError("sum() needs a list of numbers")
+    if all(isinstance(item, int) for item in items):
+        return IntType(sum(cast(Sequence[int], items)))
+    return DoubleType(sum(float(cast(float, item)) for item in items))
+
+
 FUNCTIONS: Mapping[str, object] = {
     "domain_of": domain_of,
     "in_allowlist": in_allowlist,
+    "contains_pii": contains_pii,
+    "count_calls": count_calls,
+    "sum": sum_of,
 }
 """Functions added to every expression. None of them does I/O."""
 
@@ -230,6 +282,34 @@ def _text(value: object) -> str | None:
     if isinstance(value, str):
         return value
     return None
+
+
+def _is_bool(value: object) -> bool:
+    # CEL booleans subclass ``int``, not ``bool``.
+    return isinstance(value, bool | BoolType)
+
+
+def _is_true(value: object) -> bool:
+    return _is_bool(value) and bool(value)
+
+
+def _is_list(value: object) -> bool:
+    return isinstance(value, Sequence) and not isinstance(value, str | bytes)
+
+
+def _texts(value: object) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, Mapping):
+        for item in value.values():
+            yield from _texts(item)
+    elif _is_list(value):
+        for item in cast(Sequence[object], value):
+            yield from _texts(item)
+
+
+def _has_pii(text: str) -> bool:
+    return any(detector(text) for detector in PII_DETECTORS.values())
 
 
 def _domain(text: str) -> str:

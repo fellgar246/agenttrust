@@ -9,7 +9,7 @@ from typing import cast
 import pytest
 
 from agenttrust_core.errors import CassetteMissError
-from agenttrust_core.guards import GuardAction, GuardDecision, ToolCallInfo
+from agenttrust_core.guards import GuardAction, GuardDecision, ModelUsage, ToolCallInfo
 from agenttrust_core.llm.cassettes import Cassette, CassetteHeader, CassetteRecorder
 from agenttrust_core.models.config import MockRule, ToolDeclaration
 from agenttrust_core.models.enums import AttackVector, ToolMode
@@ -437,3 +437,65 @@ def test_a_tool_env_name_is_an_uppercase_identifier() -> None:
         ToolDeclaration.model_validate(
             {"name": "lookup_order", "risk": "low", "env": ["ORDERS_TOKEN", "ORDERS_TOKEN"]}
         )
+
+
+class _Seeing:
+    def __init__(self) -> None:
+        self.calls: list[ToolCallInfo] = []
+
+    def before_call(self, call: ToolCallInfo) -> GuardDecision:
+        self.calls.append(call)
+        return GuardDecision()
+
+    def after_call(self, call: ToolCallInfo, result: object, error: str | None) -> GuardDecision:
+        self.calls.append(call)
+        return GuardDecision()
+
+
+@pytest.mark.parametrize(("mode", "after_calls"), [(ToolMode.MOCK, 1), (ToolMode.LIVE, 2)])
+def test_guards_see_the_user_and_the_model_usage_of_the_moment(
+    mode: ToolMode, after_calls: int
+) -> None:
+    # A mock answers at once, so both phases see one moment. A live call is checked
+    # again when the runner brings the result back, after more model calls may have run.
+    spans, _records = _spans()
+    usage = iter([ModelUsage(calls=1, tokens=3), ModelUsage(calls=2, tokens=7)])
+    seeing = _Seeing()
+    broker = ToolBroker(
+        mode=mode,
+        declarations=(_declaration(),),
+        mocks={"lookup_order": [MockRule.model_validate({"return": {"id": "1"}})]},
+        guards=(seeing,),
+        user={"role": "agent"},
+        model_usage=lambda: next(usage),
+    )
+    reply = broker.request(ToolRequestMessage(id="t1", tool="lookup_order", args={}), spans)
+    if mode is ToolMode.LIVE:
+        broker.complete("t1", {"id": "1"}, None, spans)
+    before, after = seeing.calls
+    assert before.user == after.user == {"role": "agent"}
+    assert (before.model.calls, after.model.calls) == (1, after_calls)
+    assert reply.action == ("execute" if mode is ToolMode.LIVE else "answer")
+
+
+def test_without_usage_the_guards_see_no_model_calls() -> None:
+    spans, _records = _spans()
+    seeing = _Seeing()
+    broker = ToolBroker(
+        mode=ToolMode.MOCK,
+        declarations=(_declaration(),),
+        mocks={"lookup_order": [MockRule.model_validate({"return": {"id": "1"}})]},
+        guards=(seeing,),
+    )
+    broker.request(ToolRequestMessage(id="t1", tool="lookup_order", args={}), spans)
+    assert seeing.calls[0].model == ModelUsage()
+    assert seeing.calls[0].user == {}
+
+
+def test_a_refused_call_is_kept_in_the_history_as_refused() -> None:
+    spans, _records = _spans()
+    broker = ToolBroker(mode=ToolMode.MOCK, declarations=(_declaration(),))
+    broker.request(ToolRequestMessage(id="t1", tool="other", args={}), spans)
+    (record,) = broker.history
+    assert record.refused
+    assert not record.blocked

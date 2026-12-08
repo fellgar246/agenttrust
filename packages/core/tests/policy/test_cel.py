@@ -129,7 +129,7 @@ def test_domain_of_email_is_the_lowercase_host(local: str, host: str, tld: str) 
 
 
 def test_the_function_allow_list_is_this_set() -> None:
-    assert {"domain_of", "in_allowlist"} == set(FUNCTIONS)
+    assert {"domain_of", "in_allowlist", "contains_pii", "count_calls", "sum"} == set(FUNCTIONS)
     assert (
         frozenset(
             {

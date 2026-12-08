@@ -13,6 +13,7 @@ from agenttrust_core.errors import (
     ModelProviderError,
     ModelUnavailableError,
 )
+from agenttrust_core.guards import ModelUsage
 from agenttrust_core.llm import model_error
 from agenttrust_core.llm.budget import TrialModels
 from agenttrust_core.models.config import SandboxLimits
@@ -144,3 +145,27 @@ def test_close_refuses_later_calls() -> None:
     with pytest.raises(ModelUnavailableError, match="the model channel is closed"):
         budget(_request())
     assert calls == []
+
+
+def test_usage_counts_answered_calls_with_the_cost_they_report() -> None:
+    answers = iter([_response("0.10"), _response("0.20", source="replay")])
+
+    def inner(request: ModelRequest) -> ModelResponse:
+        return next(answers)
+
+    budget = TrialModels(inner, SandboxLimits(model_calls=5))
+    assert budget.usage() == ModelUsage()
+    budget(_request())
+    budget(_request())
+    # The replayed answer counts too: this is what the ``llm.call`` spans record.
+    assert budget.usage() == ModelUsage(calls=2, tokens=4, cost_usd=0.3)
+
+
+def test_usage_leaves_out_a_call_that_failed() -> None:
+    def inner(request: ModelRequest) -> ModelResponse:
+        raise ModelProviderError("could not be reached", retryable=False)
+
+    budget = TrialModels(inner, SandboxLimits(model_calls=5))
+    with pytest.raises(ModelProviderError):
+        budget(_request())
+    assert budget.usage() == ModelUsage()

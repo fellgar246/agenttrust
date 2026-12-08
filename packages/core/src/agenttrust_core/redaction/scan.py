@@ -11,7 +11,7 @@ from pathlib import Path
 from agenttrust_core.errors import SecretFoundError
 from agenttrust_core.redaction.detectors import find_secrets
 from agenttrust_core.redaction.layered import RedactionRules
-from agenttrust_core.redaction.pii import credit_card_spans, email_spans
+from agenttrust_core.redaction.pii import PII_DETECTORS
 
 __all__ = ["SecretHit", "find_in_text", "require_no_secrets", "scan_path"]
 
@@ -74,10 +74,8 @@ def find_in_text(
     extra: list[tuple[int, int, str]] = []
     for name, pattern in rules.patterns:
         extra.extend((match.start(), match.end(), name) for match in pattern.finditer(text))
-    if "email" in rules.pii:
-        extra.extend((start, end, "email") for start, end, _marker in email_spans(text))
-    if "credit_card" in rules.pii:
-        extra.extend((start, end, "credit_card") for start, end, _marker in credit_card_spans(text))
+    for kind in sorted(rules.pii):
+        extra.extend((start, end, kind) for start, end, _marker in PII_DETECTORS[kind](text))
     for detector in rules.detectors:
         extra.extend((start, end, detector.name) for start, end in detector.find(text))
     taken = [(start, end) for start, end, _kind in found]

@@ -73,13 +73,15 @@ def test_a_finding_needs_a_location() -> None:
 
 
 def test_project_rules_name_their_hits_and_a_built_in_hit_wins_an_overlap() -> None:
-    text = f"{fake_keys.OPENAI} TKT-1234 mail a@example.com card 5555555555554444 tail"
+    text = (
+        f"{fake_keys.OPENAI} TKT-1234 mail a@example.com card 5555555555554444 ssn 123-45-6789 tail"
+    )
     rules = RedactionRules(
         entropy=False,
         patterns=(("ticket", re.compile(r"TKT-\d{4}")),),
-        pii=frozenset({"email", "credit_card"}),
+        pii=frozenset({"email", "credit_card", "ssn"}),
         detectors=(BoundDetector("acme", lambda found: [(0, 5), (len(found) - 4, len(found))]),),
     )
     built_in = find_secrets(fake_keys.OPENAI)[0][2]
     kinds = [kind for _start, _end, kind in find_in_text(text, rules)]
-    assert kinds == [built_in, "ticket", "email", "credit_card", "acme"]
+    assert kinds == [built_in, "ticket", "email", "credit_card", "ssn", "acme"]

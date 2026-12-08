@@ -283,10 +283,11 @@
       "type": "string"
     },
     "PiiKind": {
-      "description": "Payload-only detectors a project turns on. Both are off unless listed.",
+      "description": "Payload-only detectors a project turns on. All are off unless listed.",
       "enum": [
         "email",
-        "credit_card"
+        "credit_card",
+        "ssn"
       ],
       "title": "PiiKind",
       "type": "string"

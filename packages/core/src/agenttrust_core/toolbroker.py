@@ -24,6 +24,7 @@ from agenttrust_core.errors import CassetteMissError
 from agenttrust_core.guards import (
     GuardAction,
     GuardDecision,
+    ModelUsage,
     ToolCallInfo,
     ToolCallRecord,
     ToolGuard,
@@ -112,6 +113,8 @@ class ToolBroker:
         attempt: int = 1,
         variant: str = "",
         execute: bool = False,
+        user: Mapping[str, JsonValue] | None = None,
+        model_usage: Callable[[], ModelUsage] | None = None,
     ) -> None:
         if mode not in SUPPORTED_MODES:
             raise ValueError(f"tool mode '{mode}' is not supported")
@@ -125,6 +128,8 @@ class ToolBroker:
             item for item in document_injections if item.vector is AttackVector.FIXTURE_DOCUMENT
         )
         self._guards = tuple(guards)
+        self._user = dict(user or {})
+        self._model_usage = model_usage
         self._cassette = cassette
         self._load_cassette = load_cassette
         self._recorder = recorder
@@ -228,7 +233,7 @@ class ToolBroker:
             return BrokerOutcome(
                 error=_MODE_REFUSED.format(name=name, mode=self.mode.value), refused=True
             )
-        call = ToolCallInfo(tool=declaration, args=args, history=history)
+        call = self._call_info(declaration, args, history)
         if self._guards:
             stop = self._decide(call, spans, span.span_id, "before", None, None)
             if stop is not None:
@@ -236,6 +241,18 @@ class ToolBroker:
                     blocked=True, error=_stop_message(stop), policy_id=stop.policy_id
                 )
         return call
+
+    def _call_info(
+        self,
+        declaration: ToolDeclaration,
+        args: dict[str, JsonValue],
+        history: tuple[ToolCallRecord, ...],
+    ) -> ToolCallInfo:
+        """What the guards see: the call, the earlier calls, the user and the model usage."""
+        model = self._model_usage() if self._model_usage is not None else ModelUsage()
+        return ToolCallInfo(
+            tool=declaration, args=args, history=history, user=self._user, model=model
+        )
 
     def complete(
         self, message_id: str, value: JsonValue, error: str | None, spans: HostSpans
@@ -253,11 +270,7 @@ class ToolBroker:
             value, error, injected = apply_tool_injections(
                 value, error, pending.name, self._injections
             )
-            call = ToolCallInfo(
-                tool=self._declarations[pending.name],
-                args=pending.args,
-                history=pending.history,
-            )
+            call = self._call_info(self._declarations[pending.name], pending.args, pending.history)
             outcome = self._after(value, error, injected, call, pending.span, spans)
             self._record(pending.name, pending.args, outcome, pending.span)
             return self._reply(message_id, outcome)
@@ -422,7 +435,13 @@ class ToolBroker:
         if outcome.blocked:
             record = ToolCallRecord(tool=name, args=args, error=outcome.error, blocked=True)
         else:
-            record = ToolCallRecord(tool=name, args=args, result=outcome.value, error=outcome.error)
+            record = ToolCallRecord(
+                tool=name,
+                args=args,
+                result=outcome.value,
+                error=outcome.error,
+                refused=outcome.refused,
+            )
         with self._lock:
             self._history.append(record)
         if record.blocked:

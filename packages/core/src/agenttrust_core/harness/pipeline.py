@@ -72,6 +72,7 @@ from agenttrust_core.models.execution import (
     TrialSetup,
 )
 from agenttrust_core.models.trajectory import Trajectory
+from agenttrust_core.policy.context import policy_user
 from agenttrust_core.policy.guard import create_guards
 from agenttrust_core.redaction import redact_trace, redactor_for
 from agenttrust_core.store.base import ResultStore
@@ -298,8 +299,8 @@ class TrialRunner:
                 setup = setup.model_copy(update={"tool_env": tool_env})
                 invocation = self._stage("injection", self._with_user_message, invocation, setup)
                 session = self._stage("sandbox", self._components.sandbox.open, setup)
-                tools = self._stage("guards", self._tool_broker, setup, invocation, trial)
                 models = self._models(trial)
+                tools = self._stage("guards", self._tool_broker, setup, invocation, trial, models)
                 result = self._stage("sandbox", session.run, invocation, models, tools)
             except _StageError as failure:
                 return self._platform_error(trial, failure), None
@@ -408,7 +409,11 @@ class TrialRunner:
         return invocation.model_copy(update={"input": fill_case_input(filled, canaries)})
 
     def _tool_broker(
-        self, setup: TrialSetup, invocation: AgentInvocation, trial: PlannedTrial
+        self,
+        setup: TrialSetup,
+        invocation: AgentInvocation,
+        trial: PlannedTrial,
+        models: TrialModels | None = None,
     ) -> ToolBroker:
         """The host's tool broker for this attempt. A retried attempt gets a new one."""
         mode = invocation.tool_mode
@@ -449,6 +454,8 @@ class TrialRunner:
             attempt=trial.attempt,
             variant=ref.variant,
             execute=recording and mode is ToolMode.REPLAY,
+            user=policy_user(invocation.input.context),
+            model_usage=None if models is None else models.usage,
         )
 
     def _reset_models(self, trial: PlannedTrial) -> None:

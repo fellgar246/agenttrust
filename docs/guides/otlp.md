@@ -102,9 +102,11 @@ redaction:
   A pattern must compile and must not match the empty string. Fifty is the limit.
 - `entropy: false` leaves high-entropy tokens in place. Known key formats are
   still redacted.
-- `pii` is `email`, `credit_card`, or both. Both are off unless listed, and both
-  run only on payloads. A card number is 13 to 19 digits, optional spaces or
-  hyphens, and it must pass the Luhn check.
+- `pii` lists any of `email`, `credit_card` and `ssn`. All are off unless listed,
+  and all run only on payloads. A card number is 13 to 19 digits, optional spaces
+  or hyphens, and it must pass the Luhn check. An SSN is `ddd-dd-dddd`, skipping
+  numbers that are never issued (area `000`, `666` or `9xx`, group `00`, serial
+  `0000`).
 - `detectors` names entry points in the `agenttrust.redaction_detectors` group.
   Each object's `find` returns `(start, end)` ranges. The configured name is the
   marker. An exception while redacting a trial stores an error and no trace.

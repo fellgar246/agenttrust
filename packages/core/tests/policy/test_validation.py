@@ -81,9 +81,6 @@ def test_unknown_name_suggests_the_closest_variable(make_project: ProjectFactory
 @pytest.mark.parametrize(
     ("when", "name"),
     [
-        ("contains_pii(call.name)", "contains_pii"),
-        ("count_calls(call.name) > 0", "count_calls"),
-        ("sum(env.amounts) > 0", "sum"),
         ("history.tool_calls.exists_one(c, c.blocked)", "exists_one"),
         ("int(call.name) == 1", "int"),
     ],
@@ -103,16 +100,26 @@ def test_unknown_function_is_rejected(make_project: ProjectFactory) -> None:
 
 
 def test_tool_call_context_names_are_accepted(make_project: ProjectFactory) -> None:
-    when = "call.name == tool.name && history.tool_calls.size() == 0 && size(env) == 0"
+    when = (
+        "call.name == tool.name && history.tool_calls.size() == 0 && size(env) == 0"
+        " && size(user) == 0 && counters.tool_calls == 0"
+    )
+    assert _issues(_policy(make_project, when=when)) == []
+
+
+def test_the_new_functions_are_accepted(make_project: ProjectFactory) -> None:
+    when = (
+        "contains_pii(call.args) || count_calls(history.tool_calls, 'issue_refund') > 1"
+        " || sum([1, 2]) > 2"
+    )
     assert _issues(_policy(make_project, when=when)) == []
 
 
 @pytest.mark.parametrize(
     ("when", "name"),
     [
-        ("user.id == 1", "user"),
         ("role == call.name", "role"),
-        ("counters.calls > 0", "counters"),
+        ("clock.hour > 9", "clock"),
     ],
 )
 def test_context_beyond_this_version_is_rejected(

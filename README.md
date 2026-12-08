@@ -399,8 +399,8 @@ uv run agenttrust scan report.json --project .
 
 `scan --project` also reports the project's own patterns. Without a project, the
 built-in detectors run as before. A `redaction:` block in `agenttrust.yaml` adds
-patterns, can turn entropy off, and can opt in to `email` and `credit_card` on
-payloads. It does not change the agent version.
+patterns, can turn entropy off, and can opt in to `email`, `credit_card` and `ssn`
+on payloads. It does not change the agent version.
 
 `agenttrust traces export` sends a stored run to an OTLP/HTTP collector, one JSON
 request per trial. `agenttrust traces check` runs this project's policies on an

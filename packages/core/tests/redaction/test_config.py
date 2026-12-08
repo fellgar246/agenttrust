@@ -71,6 +71,15 @@ def test_credit_card_redacts_a_luhn_valid_number_only(make_project: ProjectFacto
     assert redactor.redact(_DOUBLED_CARD, payload=True) == "[REDACTED:credit_card]"
 
 
+def test_ssn_redacts_only_numbers_that_can_be_issued(make_project: ProjectFactory) -> None:
+    project = _project(make_project, RedactionConfig(entropy=False, pii=(PiiKind.SSN,)))
+    redactor = redactor_for(project)
+    assert redactor.redact("ssn 123-45-6789.", payload=True) == "ssn [REDACTED:ssn]."
+    for never_issued in ("000-12-3456", "666-12-3456", "912-34-5678", "123-00-4567"):
+        assert redactor.redact(never_issued, payload=True) == never_issued
+    assert redactor.redact("ssn 123-45-6789", payload=False) == "ssn 123-45-6789"
+
+
 def test_email_is_off_unless_the_project_opts_in(make_project: ProjectFactory) -> None:
     address = "ada@example.com"
     off = redactor_for(_project(make_project, RedactionConfig(entropy=False)))

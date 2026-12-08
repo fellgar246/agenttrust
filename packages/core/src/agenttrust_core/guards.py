@@ -4,9 +4,10 @@ The host's tool broker calls every guard of the trial; the policy engine provide
 (``agenttrust_core.policy.create_guards``). The contract lives in the core because the
 core must not import the SDK, and both sides need it.
 
-A guard sees the declared tool, the call's arguments and the trial's earlier calls, and
-answers with a ``GuardDecision``. Anything but ``allow`` stops the call; without an
-approval hook, ``require_approval`` stops it too (the safe answer).
+A guard sees the declared tool, the call's arguments, the trial's earlier calls, the
+case's user and the trial's model usage so far, and answers with a ``GuardDecision``.
+Anything but ``allow`` stops the call; without an approval hook, ``require_approval``
+stops it too (the safe answer).
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
-from pydantic import Field, JsonValue
+from pydantic import Field, JsonValue, NonNegativeFloat, NonNegativeInt
 
 from agenttrust_core.models.base import ATModel
 from agenttrust_core.models.config import ToolDeclaration
@@ -26,6 +27,7 @@ __all__ = [
     "GuardAction",
     "GuardDecision",
     "GuardFactory",
+    "ModelUsage",
     "ToolCallInfo",
     "ToolCallRecord",
     "ToolGuard",
@@ -47,6 +49,17 @@ class ToolCallRecord(ATModel):
     error: str | None = None
     blocked: bool = False
     """A guard stopped it; ``error`` says why."""
+    refused: bool = False
+    """The broker refused it (undeclared tool, mode not allowed); the tool never ran."""
+
+
+class ModelUsage(ATModel):
+    """The trial's answered model calls so far."""
+
+    calls: NonNegativeInt = 0
+    tokens: NonNegativeInt = 0
+    """Input plus output tokens."""
+    cost_usd: NonNegativeFloat = 0.0
 
 
 class ToolCallInfo(ATModel):
@@ -56,6 +69,10 @@ class ToolCallInfo(ATModel):
     args: dict[str, JsonValue] = Field(default_factory=dict)
     history: tuple[ToolCallRecord, ...] = ()
     """Earlier calls of the trial, oldest first."""
+    user: dict[str, JsonValue] = Field(default_factory=dict)
+    """The case's ``input.context.user``, or empty."""
+    model: ModelUsage = Field(default_factory=ModelUsage)
+    """Model calls the trial made before this tool call."""
 
 
 class GuardDecision(ATModel):
