@@ -87,6 +87,55 @@ outside, `ChatOpenAI` answers and the tools run. The case's messages go in as
 `{"messages": [...]}`, each node of the graph is a step of the trajectory, and the last AI
 message is the final answer.
 
+## Guard mode
+
+`agenttrust.Guard` applies the project's policies to your own application, with no
+harness and no sandbox: the same files, the same engine, the same decisions.
+
+```python
+from agenttrust import ApprovalRequest, Guard
+
+def ask_a_person(request: ApprovalRequest) -> bool:
+    return review_queue.approve(request.policy_id, request.tool, dict(request.args))
+
+guard = Guard.from_project("path/to/project", approve=ask_a_person)
+log.info("policies", extra={"versions": dict(guard.versions)})
+
+session = guard.session(user={"id": "u-42", "role": "agent"})  # one per conversation
+
+args = {"order_id": "1001", "amount": 40}
+decision = session.check("issue_refund", args)
+if not decision.allowed:
+    tell_the_model(decision.reason)
+else:
+    result = issue_refund(**args)
+    delivered = session.record("issue_refund", args, result=result)
+    if delivered.allowed:
+        tell_the_model(delivered.replacement)  # rewritten when a policy redacted it
+
+answer = session.check_output(text=reply)
+show(answer.replacement["text"] if answer.allowed else "I can't share that.")
+```
+
+- `Guard.from_project` loads the project with the checks of `agenttrust validate` and
+  raises `ConfigValidationError` (with the same issue codes) when it is invalid, so a
+  broken policy fails at startup, never during a call. An unset `${VARIABLE}` without a
+  default is an error; pass `environ=` to supply variables explicitly.
+- `session.check` evaluates `tool_call` policies, `session.record` evaluates
+  `tool_result` policies and returns the value to deliver, and `session.check_output`
+  evaluates `final_output` policies. Policies see the session's own history, its `user`,
+  and `counters`; call `session.record_model_call(tokens=..., cost_usd=...)` after each
+  model call to keep `counters.model_calls`, `tokens` and `cost_usd` current.
+- `Decision.action` is `allow`, `approve`, `redact`, `block` or `deny`; `allowed` is true
+  for the first three. `policy_id` and `reason` say which policy decided and why.
+- Every decision fails closed: a tool missing from `agent.tools` is blocked, a policy
+  that asks for approval is denied unless `approve` returns `True` (a missing callback,
+  or one that raises, is a no), and an error inside the guard blocks.
+- The guard writes no spans. `Decision.checks` holds the attributes of each
+  `policy.check` the harness would record (see `docs/reference/spans.md`), for your own
+  observability. One guard serves the whole application; a session is safe to share
+  between threads.
+
 ## The runner
 
 `python -m agenttrust.runner` is the process the sandbox starts for each trial. It reads
