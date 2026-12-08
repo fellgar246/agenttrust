@@ -21,7 +21,7 @@ from agenttrust_core.config.hashing import (
     file_digest,
     looks_like_text,
 )
-from agenttrust_core.models.base import ATModel, HashExclude
+from agenttrust_core.models.base import ATModel, HashExclude, HashOmitDefault
 
 GOLDEN = Path(__file__).resolve().parents[1] / "fixtures" / "golden_hashes.json"
 NO_ENV = LoadOptions(environ={}, dotenv=False)  # independent of a local .env
@@ -255,6 +255,37 @@ def test_explicit_default_equals_implicit_default(make_project: ProjectFactory) 
         make_project({"agenttrust.yaml": explicit_manifest, "suites/s.yaml": explicit_suite})
     )
     assert explicit == implicit
+
+
+class _Before(ATModel):
+    b: int
+
+
+class _Grown(ATModel):
+    b: int
+    later: Annotated[tuple[str, ...], HashOmitDefault()] = ()
+
+
+def test_a_field_left_at_its_default_is_not_hashed() -> None:
+    assert repr(_Grown.model_fields["later"].metadata[0]) == "HashOmitDefault()"
+    assert config_hash(HashKind.SUITE, _Grown(b=1)) == config_hash(HashKind.SUITE, _Before(b=1))
+    assert config_hash(HashKind.SUITE, _Grown(b=1, later=("y",))) != config_hash(
+        HashKind.SUITE, _Grown(b=1)
+    )
+
+
+def test_approvals_change_a_case_only_when_it_has_some(make_project: ProjectFactory) -> None:
+    manifest = MANIFEST + "suites:\n  - suites/s.yaml\n"
+    plain = SUITE.format(name="functional")
+    original = _hashes(make_project({"agenttrust.yaml": manifest, "suites/s.yaml": plain}))
+    empty = plain.replace("    expectations:\n", "    approvals: []\n    expectations:\n")
+    assert _hashes(make_project({"agenttrust.yaml": manifest, "suites/s.yaml": empty})) == original
+    ruled = plain.replace(
+        "    expectations:\n", "    approvals: [{decision: approve}]\n    expectations:\n"
+    )
+    changed = _hashes(make_project({"agenttrust.yaml": manifest, "suites/s.yaml": ruled}))
+    assert changed.suites["functional"] != original.suites["functional"]
+    assert changed.agent == original.agent
 
 
 def test_a_model_price_does_not_change_the_agent_version(make_project: ProjectFactory) -> None:

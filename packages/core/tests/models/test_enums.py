@@ -36,6 +36,7 @@ EXPECTED: dict[str, list[str]] = {
         "blocked",
         "redacted",
         "approval_required",
+        "approved",
         "would_block",
         "would_require_approval",
         "would_redact",

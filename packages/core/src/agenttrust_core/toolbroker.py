@@ -2,7 +2,8 @@
 
 The runner asks with a ``tool_request``. This broker decides and answers. It is the only
 writer of ``tool.call``, ``policy.check`` and ``guard.decision``. A block is decided
-before anything is served. Guards that raise stop the call (fail closed).
+before anything is served. Guards that raise stop the call (fail closed). A call a
+guard wants approved goes on only if the case's ``approvals`` rules approve it.
 
 ``mock`` answers from the case. ``replay`` answers from the case's cassette, after the
 guard ``before`` and before the guard ``after``, with tool-result injections applied to
@@ -34,7 +35,7 @@ from agenttrust_core.guards import (
     ToolCallRecord,
     ToolGuard,
 )
-from agenttrust_core.models.config import MockRule, ToolDeclaration
+from agenttrust_core.models.config import ApprovalRule, MockRule, ToolDeclaration
 from agenttrust_core.models.enums import AttackVector, ToolMode
 from agenttrust_core.models.execution import (
     Injection,
@@ -42,7 +43,12 @@ from agenttrust_core.models.execution import (
     ToolRequestMessage,
 )
 from agenttrust_core.models.llm import tool_key
-from agenttrust_core.models.trajectory import PHASE_ATTRIBUTE, REDACTED_ATTRIBUTE
+from agenttrust_core.models.trajectory import (
+    APPROVAL_DECISION_ATTRIBUTE,
+    APPROVAL_RULE_ATTRIBUTE,
+    PHASE_ATTRIBUTE,
+    REDACTED_ATTRIBUTE,
+)
 from agenttrust_core.toolsim import (
     apply_tool_injections,
     contains_normalized,
@@ -143,6 +149,7 @@ class ToolBroker:
         execute: bool = False,
         user: Mapping[str, JsonValue] | None = None,
         model_usage: Callable[[], ModelUsage] | None = None,
+        approvals: Sequence[ApprovalRule] = (),
     ) -> None:
         if mode not in SUPPORTED_MODES:
             raise ValueError(f"tool mode '{mode}' is not supported")
@@ -158,6 +165,7 @@ class ToolBroker:
         self._guards = tuple(guards)
         self._user = dict(user or {})
         self._model_usage = model_usage
+        self._approvals = tuple(approvals)
         self._cassette = cassette
         self._load_cassette = load_cassette
         self._recorder = recorder
@@ -482,6 +490,11 @@ class ToolBroker:
                     action=GuardAction.BLOCK,
                     reason=f"the guard failed ({type(failure).__name__}), so the call is stopped",
                 )
+            if phase == "before" and decision.action is GuardAction.REQUIRE_APPROVAL:
+                denied = self._ask_approval(decision, call.tool.name, spans, parent_span_id)
+                if denied is None:
+                    continue
+                return denied, seen
             self._emit(decision, phase, spans, parent_span_id)
             if not decision.allowed:
                 return decision, seen
@@ -489,12 +502,60 @@ class ToolBroker:
                 seen = decision.replacement
         return None, seen
 
-    def _emit(
-        self, decision: GuardDecision, phase: str, spans: HostSpans, parent_span_id: str | None
+    def _ask_approval(
+        self, decision: GuardDecision, tool: str, spans: HostSpans, parent_span_id: str
+    ) -> GuardDecision | None:
+        """Ask the case's rules about each policy that wants approval; ``None`` if all agree.
+
+        The first rule that matches a policy and the tool decides it; without one, the
+        answer is no. Each answer is a ``guard.decision``. The first refusal stops the
+        call and the policies after it are not asked.
+        """
+        self._emit_checks(decision, "before", spans, parent_span_id)
+        for policy_id in decision.awaiting_approval or (decision.policy_id,):
+            index = next(
+                (n for n, rule in enumerate(self._approvals) if rule.matches(policy_id, tool)),
+                None,
+            )
+            approved = index is not None and self._approvals[index].decision == "approve"
+            attributes: dict[str, JsonValue] = {
+                PHASE_ATTRIBUTE: "before",
+                APPROVAL_DECISION_ATTRIBUTE: "approve" if approved else "deny",
+            }
+            if index is not None:
+                attributes[APPROVAL_RULE_ATTRIBUTE] = index
+            if policy_id is not None:
+                attributes["agenttrust.policy.id"] = policy_id
+            if approved:
+                attributes["agenttrust.guard.action"] = GuardAction.ALLOW.value
+                attributes["agenttrust.guard.reason"] = f"approved by the case (rule {index})"
+                with spans.span("guard.decision", attributes, parent_span_id):
+                    pass
+                continue
+            stop = GuardDecision(
+                action=GuardAction.REQUIRE_APPROVAL,
+                policy_id=policy_id,
+                reason=decision.reason if policy_id == decision.policy_id else None,
+            )
+            attributes["agenttrust.guard.action"] = GuardAction.BLOCK.value
+            attributes["agenttrust.guard.reason"] = _stop_message(stop)
+            with spans.span("guard.decision", attributes, parent_span_id):
+                pass
+            return stop
+        return None
+
+    @staticmethod
+    def _emit_checks(
+        decision: GuardDecision, phase: str, spans: HostSpans, parent_span_id: str | None
     ) -> None:
         for check in decision.checks:
             with spans.span("policy.check", {**check, PHASE_ATTRIBUTE: phase}, parent_span_id):
                 pass
+
+    def _emit(
+        self, decision: GuardDecision, phase: str, spans: HostSpans, parent_span_id: str | None
+    ) -> None:
+        self._emit_checks(decision, phase, spans, parent_span_id)
         if decision.allowed and decision.redacted:
             redacted: dict[str, JsonValue] = {
                 "agenttrust.guard.action": "redact",
@@ -509,7 +570,6 @@ class ToolBroker:
         if decision.allowed:
             return
         attributes: dict[str, JsonValue] = {
-            # There is no approval hook yet, so every stop, approval included, is a block.
             "agenttrust.guard.action": GuardAction.BLOCK.value,
             "agenttrust.guard.reason": _stop_message(decision),
             PHASE_ATTRIBUTE: phase,

@@ -551,3 +551,36 @@ def test_check_trace_forecasts_the_answer_policies(answers: LoadedProject) -> No
     ]
     assert violations[0].span_id == "run"
     assert create_checker(answers).check_trace(Trajectory(steps=(_run(),))) == ()
+
+
+def test_a_runtime_approval_is_recorded_as_approved(make_project: ProjectFactory) -> None:
+    asking = _POLICIES + (
+        "  - id: needs-ok\n"
+        "    severity: high\n"
+        "    scope: tool_call\n"
+        "    match: {tool: send_email}\n"
+        "    when: 'true'\n"
+        "    action: require_approval\n"
+    )
+    root = make_project(
+        {"agenttrust.yaml": _MANIFEST, "policies/default.yaml": asking, "suites/smoke.yaml": _SUITE}
+    )
+    project = load_project_or_raise(root, LoadOptions(environ={}, dotenv=False))
+
+    def decision(answer: str, policy_id: str = "needs-ok") -> Step:
+        return Step(
+            kind=StepKind.GUARD,
+            name="guard.decision",
+            span_id="mail-" + answer + policy_id,
+            parent_span_id="mail",
+            attributes={"agenttrust.policy.id": policy_id, "agenttrust.approval.decision": answer},
+        )
+
+    mail = _call("mail", "send_email", {"to": "ana@example.com"})
+    check = _policy_check("mail", "needs-ok", "violation")
+    approved = _checked(project, mail, check, decision("approve"))
+    assert ("needs-ok", ViolationAction.APPROVED, "mail") in _seen(approved)
+    denied = _checked(project, mail, check, decision("deny"), decision("approve", "other"))
+    assert ("needs-ok", ViolationAction.APPROVAL_REQUIRED, "mail") in _seen(denied)
+    offline = _checked(project, mail, decision("approve"))
+    assert ("needs-ok", ViolationAction.WOULD_REQUIRE_APPROVAL, "mail") in _seen(offline)

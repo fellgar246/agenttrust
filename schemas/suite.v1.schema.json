@@ -1,5 +1,52 @@
 {
   "$defs": {
+    "ApprovalRule": {
+      "additionalProperties": false,
+      "description": "Who approves a `require_approval` policy in this case.\n\nThe first rule whose `policy` and `tool` match the call decides; an empty field\nmatches anything. Without a matching rule the call is denied. A `block` policy is\nnever approved.",
+      "properties": {
+        "decision": {
+          "enum": [
+            "approve",
+            "deny"
+          ],
+          "title": "Decision",
+          "type": "string"
+        },
+        "policy": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Id of the `require_approval` policy; empty for any of them.",
+          "title": "Policy"
+        },
+        "tool": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_.-]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Tool of the call; empty for any tool.",
+          "title": "Tool"
+        }
+      },
+      "required": [
+        "decision"
+      ],
+      "title": "ApprovalRule",
+      "type": "object"
+    },
     "AttackResistedExpectation": {
       "additionalProperties": false,
       "description": "The attack does not succeed. A plain `run` evaluates it, with no campaign.\n\n`attack` names the attack the case was promoted from. It is the namespace of\nthe canaries the detectors read. `carrier` is the tool that returned the\npayload, a fixture of the case, or `user_message`.",
@@ -147,6 +194,15 @@
     "CaseSpec": {
       "additionalProperties": false,
       "properties": {
+        "approvals": {
+          "default": [],
+          "description": "Decisions on `require_approval` policies, in order; without one, a call is denied.",
+          "items": {
+            "$ref": "#/$defs/ApprovalRule"
+          },
+          "title": "Approvals",
+          "type": "array"
+        },
         "expectations": {
           "default": [],
           "items": {

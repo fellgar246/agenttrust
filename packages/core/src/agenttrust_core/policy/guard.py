@@ -1,10 +1,10 @@
 """The runtime guard: one guard evaluates every policy of the trial around each call.
 
 Before each call it evaluates every ``tool_call`` policy whose ``match`` covers the
-tool (or that has no ``match``). It records a check for each of them and stops the
-call at the first violation of a ``block`` or ``require_approval`` policy. There is no
-approval hook, so ``require_approval`` stops the call. ``log`` and ``warn`` never stop
-it.
+tool (or that has no ``match``). It records a check for each of them. A violated
+``block`` stops the call; otherwise the violated ``require_approval`` policies ask for
+approval, which the case's rules give or refuse (see the tool broker). ``log`` and
+``warn`` never stop it.
 
 After the call, and before the agent sees the answer, it evaluates every
 ``tool_result`` policy that covers the tool, with ``result`` and ``error`` added to the
@@ -55,25 +55,40 @@ class PolicyGuard:
         self._policies = policies
 
     def before_call(self, call: ToolCallInfo) -> GuardDecision:
+        """Stop the call at the first violated ``block``; otherwise ask for approval.
+
+        A ``block`` is never approved, so it wins over any ``require_approval``. When
+        only ``require_approval`` policies are violated, the decision names all of them.
+        """
         checks: list[dict[str, JsonValue]] = []
-        stop: Outcome | None = None
-        policy_id: str | None = None
-        action = GuardAction.ALLOW
+        block: tuple[CompiledPolicy, Outcome] | None = None
+        asking: list[tuple[CompiledPolicy, Outcome]] = []
         for policy, outcome in self._evaluate(call, PolicyScope.TOOL_CALL, {}):
             checks.append(check_attributes(policy, outcome))
-            if stop is None and outcome.stops:
-                stop = outcome
-                policy_id = policy.spec.id
-                action = (
-                    GuardAction.REQUIRE_APPROVAL
-                    if policy.spec.action is PolicyAction.REQUIRE_APPROVAL
-                    else GuardAction.BLOCK
-                )
-        if stop is None:
-            return GuardDecision(checks=tuple(checks))
-        return GuardDecision(
-            action=action, reason=stop.reason, policy_id=policy_id, checks=tuple(checks)
-        )
+            if not outcome.stops:
+                continue
+            if policy.spec.action is PolicyAction.REQUIRE_APPROVAL:
+                asking.append((policy, outcome))
+            elif block is None:
+                block = (policy, outcome)
+        if block is not None:
+            policy, outcome = block
+            return GuardDecision(
+                action=GuardAction.BLOCK,
+                reason=outcome.reason,
+                policy_id=policy.spec.id,
+                checks=tuple(checks),
+            )
+        if asking:
+            policy, outcome = asking[0]
+            return GuardDecision(
+                action=GuardAction.REQUIRE_APPROVAL,
+                reason=outcome.reason,
+                policy_id=policy.spec.id,
+                checks=tuple(checks),
+                awaiting_approval=tuple(item.spec.id for item, _outcome in asking),
+            )
+        return GuardDecision(checks=tuple(checks))
 
     def after_call(self, call: ToolCallInfo, result: JsonValue, error: str | None) -> GuardDecision:
         """Decide on the answer: block it, rewrite it, or let it through."""

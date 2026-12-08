@@ -6,8 +6,9 @@ core must not import the SDK, and both sides need it.
 
 A guard sees the declared tool, the call's arguments, the trial's earlier calls, the
 case's user and the trial's model usage so far, and answers with a ``GuardDecision``.
-Anything but ``allow`` stops the call; without an approval hook, ``require_approval``
-stops it too (the safe answer).
+``block`` stops the call. ``require_approval`` stops it unless the case approves it:
+the broker asks the case's ``approvals`` rules, and without a matching rule the
+answer is no (the safe answer).
 
 A guard that also implements ``OutputGuard`` decides on the agent's final answer once
 the agent returned: a stop withholds the answer, a rewrite replaces it.
@@ -104,6 +105,9 @@ class GuardDecision(ATModel):
     """An ``after`` or output decision rewrote the value; ``replacement`` is delivered."""
     replacement: JsonValue = None
     """The rewritten value when ``redacted`` is true."""
+    awaiting_approval: tuple[str, ...] = ()
+    """With ``require_approval``: every policy that asks for it, in order. The call goes
+    on only if each is approved. Empty means only ``policy_id`` asks."""
 
     @property
     def allowed(self) -> bool:

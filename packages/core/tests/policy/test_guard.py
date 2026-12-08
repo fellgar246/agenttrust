@@ -298,17 +298,18 @@ policies:
 """
 
 
-def test_one_guard_evaluates_every_set_and_stops_at_the_first_one(tmp_path: Path) -> None:
+def test_one_guard_evaluates_every_set_and_a_block_beats_an_approval(tmp_path: Path) -> None:
     alpha = _file(tmp_path, "policies/alpha.yaml", _ALPHA)
     beta = _file(tmp_path, "policies/beta.yaml", _BETA)
     (guard,) = create_guards((alpha, beta), tmp_path)
 
     refund = guard.before_call(_call("issue_refund"))
     assert (refund.action, refund.policy_id, refund.reason) == (
-        GuardAction.REQUIRE_APPROVAL,
-        "needs-ok",
-        "ask first",
+        GuardAction.BLOCK,
+        "hard-stop",
+        "too late",
     )
+    assert refund.awaiting_approval == ()
     reported = [
         (
             check["agenttrust.policy.set"],
@@ -349,6 +350,36 @@ def test_one_guard_evaluates_every_set_and_stops_at_the_first_one(tmp_path: Path
     assert isinstance(failed["agenttrust.policy.error"], str)
     assert secret not in (stopped.reason or "")
     assert secret not in str(stopped.checks)
+
+
+def test_the_first_violated_block_decides(tmp_path: Path) -> None:
+    blocks = """\
+version: 1
+policy_set: default
+policies:
+  - {id: asks, severity: high, scope: tool_call, when: "true", action: require_approval}
+  - {id: first-stop, severity: high, scope: tool_call, when: "true", action: block}
+  - {id: second-stop, severity: high, scope: tool_call, when: "true", action: block}
+"""
+    decision = _guard(tmp_path, blocks).before_call(_call("issue_refund"))
+    assert (decision.action, decision.policy_id) == (GuardAction.BLOCK, "first-stop")
+
+
+def test_every_policy_that_asks_for_approval_is_named(tmp_path: Path) -> None:
+    asking = """\
+version: 1
+policy_set: default
+policies:
+  - {id: first-ask, severity: high, scope: tool_call, when: "true", action: require_approval,
+     message: ask first}
+  - {id: noted, severity: low, scope: tool_call, when: "true", action: log}
+  - {id: second-ask, severity: high, scope: tool_call, when: "true", action: require_approval}
+  - {id: quiet-ask, severity: high, scope: tool_call, when: "false", action: require_approval}
+"""
+    decision = _guard(tmp_path, asking).before_call(_call("issue_refund"))
+    assert decision.action is GuardAction.REQUIRE_APPROVAL
+    assert (decision.policy_id, decision.reason) == ("first-ask", "ask first")
+    assert decision.awaiting_approval == ("first-ask", "second-ask")
 
 
 def test_a_non_boolean_result_stops_when_on_error_blocks(tmp_path: Path) -> None:

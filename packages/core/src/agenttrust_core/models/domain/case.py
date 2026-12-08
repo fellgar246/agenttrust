@@ -9,7 +9,7 @@ from pydantic import Field
 
 from agenttrust_core.models.base import ATModel, CaseId, RelPath, Sha256Digest
 from agenttrust_core.models.config.common import ToolName
-from agenttrust_core.models.config.suite import CaseInput, Expectation, MockRule
+from agenttrust_core.models.config.suite import ApprovalRule, CaseInput, Expectation, MockRule
 from agenttrust_core.models.enums import Severity, ToolMode
 
 
@@ -28,6 +28,8 @@ class TestCase(ATModel):
     fixtures: Mapping[str, RelPath] = Field(default_factory=dict)
     tool_mode: ToolMode
     mocks: Mapping[ToolName, tuple[MockRule, ...]] = Field(default_factory=dict)
+    approvals: tuple[ApprovalRule, ...] = ()
+    """Decisions on ``require_approval`` policies; the host's tool broker applies them."""
     expectations: tuple[Expectation, ...] = ()
     repeat: Annotated[int, Field(ge=1)]
     tags: tuple[str, ...] = ()

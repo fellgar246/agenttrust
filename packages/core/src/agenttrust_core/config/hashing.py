@@ -25,7 +25,7 @@ import rfc8785
 from pydantic import BaseModel, Field
 
 from agenttrust_core.config.positions import YamlPath, format_path
-from agenttrust_core.models.base import ATModel, HashExclude, Sha256Digest
+from agenttrust_core.models.base import ATModel, HashExclude, HashOmitDefault, Sha256Digest
 
 __all__ = [
     "HASH_PREFIX",
@@ -100,12 +100,20 @@ def _excluded(model: type[BaseModel], name: str) -> bool:
     return any(isinstance(item, HashExclude) for item in model.model_fields[name].metadata)
 
 
+def _omitted(value: BaseModel, name: str) -> bool:
+    """A ``HashOmitDefault`` field that holds its default."""
+    field = type(value).model_fields[name]
+    if not any(isinstance(item, HashOmitDefault) for item in field.metadata):
+        return False
+    return bool(getattr(value, name) == field.get_default(call_default_factory=True))
+
+
 def _strip_excluded(value: Any, dumped: Any) -> None:
-    """Remove ``HashExclude`` fields from ``dumped``, the JSON dump of ``value``."""
+    """Remove ``HashExclude`` fields, and defaulted ``HashOmitDefault`` ones, from ``dumped``."""
     if isinstance(value, BaseModel):
         for name, field in type(value).model_fields.items():
             key = field.alias or name
-            if _excluded(type(value), name):
+            if _excluded(type(value), name) or _omitted(value, name):
                 dumped.pop(key, None)
             else:  # model_dump includes every field
                 _strip_excluded(getattr(value, name), dumped[key])

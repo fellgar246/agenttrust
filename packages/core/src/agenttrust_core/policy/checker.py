@@ -5,7 +5,9 @@
 evaluated a policy (a ``policy.check`` span under that tool call, or one with phase
 ``output`` for the answer), the violation records what happened. Otherwise the policy
 is evaluated on the trajectory and the action is what would have happened
-(``would_block``, ``would_require_approval``, ``would_redact``). ``log`` and ``warn``
+(``would_block``, ``would_require_approval``, ``would_redact``). A ``require_approval``
+the case approved at runtime (a ``guard.decision`` with ``approve`` for that policy
+under the call) is ``approved``. ``log`` and ``warn``
 stay ``logged`` and ``warned`` either way. A ``tool_result`` policy is evaluated
 offline only on a call that ran: a call a guard blocked or the broker refused has no
 answer. A ``final_output`` policy is evaluated offline only when there is an answer.
@@ -27,6 +29,7 @@ from agenttrust_core.models.config import ToolDeclaration
 from agenttrust_core.models.domain import TestCase, TrialOutput, Violation
 from agenttrust_core.models.enums import PolicyAction, PolicyScope, Severity, ViolationAction
 from agenttrust_core.models.trajectory import (
+    APPROVAL_DECISION_ATTRIBUTE,
     OUTPUT_ATTRIBUTE,
     PHASE_ATTRIBUTE,
     Step,
@@ -153,7 +156,14 @@ class Checker:
                         continue
                     found = _runtime_check(trajectory, step, policy)
                     handled, violation = (
-                        _from_runtime(found, policy, step.span_id, tool, trial_id)
+                        _from_runtime(
+                            found,
+                            policy,
+                            step.span_id,
+                            tool,
+                            trial_id,
+                            approved=_approved(trajectory, step, policy),
+                        )
                         if found is not None
                         else (False, None)
                     )
@@ -305,8 +315,27 @@ def _runtime_check(trajectory: Trajectory, call: Step, policy: CompiledPolicy) -
     return None
 
 
+def _approved(trajectory: Trajectory, call: Step, policy: CompiledPolicy) -> bool:
+    """Whether the case approved ``policy`` on ``call`` at runtime."""
+    if policy.spec.action is not PolicyAction.REQUIRE_APPROVAL:
+        return False
+    return any(
+        step.kind is StepKind.GUARD
+        and step.parent_span_id == call.span_id
+        and step.attributes.get("agenttrust.policy.id") == policy.spec.id
+        and step.attributes.get(APPROVAL_DECISION_ATTRIBUTE) == "approve"
+        for step in trajectory.steps
+    )
+
+
 def _from_runtime(
-    check: Step, policy: CompiledPolicy, span_id: str | None, tool: str | None, trial_id: str
+    check: Step,
+    policy: CompiledPolicy,
+    span_id: str | None,
+    tool: str | None,
+    trial_id: str,
+    *,
+    approved: bool = False,
 ) -> tuple[bool, Violation | None]:
     """``(handled, violation)``. A span without a known result was not really evaluated."""
     result = check.attributes.get("agenttrust.policy.result")
@@ -323,7 +352,9 @@ def _from_runtime(
         )
     else:
         reason = policy.spec.message or f"policy '{policy.spec.id}' matched"
-    return True, _violation(policy, span_id, tool, trial_id, reason=reason, enforced=True)
+    return True, _violation(
+        policy, span_id, tool, trial_id, reason=reason, enforced=True, approved=approved
+    )
 
 
 def _call_context(
@@ -368,9 +399,10 @@ def _violation(
     *,
     reason: str,
     enforced: bool,
+    approved: bool = False,
 ) -> Violation:
     action = policy.spec.action
-    taken = (_ENFORCED if enforced else _OFFLINE)[action]
+    taken = ViolationAction.APPROVED if approved else (_ENFORCED if enforced else _OFFLINE)[action]
     return Violation(
         trial_id=trial_id,
         policy_id=policy.spec.id,

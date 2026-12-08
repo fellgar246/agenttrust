@@ -16,16 +16,18 @@ from agenttrust_core.guards import (
     ModelUsage,
     OutputInfo,
     ToolCallInfo,
+    ToolGuard,
 )
 from agenttrust_core.llm.cassettes import Cassette, CassetteHeader, CassetteRecorder
 from agenttrust_core.models.base import JsonValue
-from agenttrust_core.models.config import MockRule, ToolDeclaration
+from agenttrust_core.models.config import ApprovalRule, MockRule, ToolDeclaration
 from agenttrust_core.models.enums import AttackVector, ToolMode
 from agenttrust_core.models.execution import (
     CANARY_PREFIX,
     AgentInvocation,
     Injection,
     RunnerRequest,
+    ToolReplyMessage,
     ToolRequestMessage,
 )
 from agenttrust_core.models.ids import new_id
@@ -793,3 +795,149 @@ def test_an_answer_guard_that_raises_withholds_the_answer() -> None:
     assert "the guard failed (RuntimeError)" in str(
         _attributes(decision)["agenttrust.guard.reason"]
     )
+
+
+class _Asks:
+    """A guard that wants approval from ``policies`` before every call."""
+
+    def __init__(self, *policies: str, reason: str | None = "ask first") -> None:
+        self.policies = policies
+        self.reason = reason
+
+    def before_call(self, call: ToolCallInfo) -> GuardDecision:
+        return GuardDecision(
+            action=GuardAction.REQUIRE_APPROVAL,
+            policy_id=self.policies[0] if self.policies else None,
+            reason=self.reason,
+            checks=tuple({"agenttrust.policy.id": item} for item in self.policies),
+            awaiting_approval=self.policies,
+        )
+
+    def after_call(self, call: ToolCallInfo, result: object, error: str | None) -> GuardDecision:
+        return GuardDecision()
+
+
+def _rules(*rules: dict[str, str]) -> tuple[ApprovalRule, ...]:
+    return tuple(ApprovalRule.model_validate(rule) for rule in rules)
+
+
+def _asked(
+    guard: ToolGuard, *rules: dict[str, str], tool: str = "lookup_order"
+) -> tuple[ToolReplyMessage, list[dict[str, object]], ToolBroker]:
+    spans, records = _spans()
+    broker = ToolBroker(
+        mode=ToolMode.MOCK,
+        declarations=(
+            _declaration(),
+            ToolDeclaration.model_validate({"name": "send_email", "risk": "high"}),
+        ),
+        mocks={
+            "lookup_order": [MockRule.model_validate({"return": {"name": "ada"}})],
+            "send_email": [MockRule.model_validate({"return": {"sent": True}})],
+        },
+        guards=(guard,),
+        approvals=_rules(*rules),
+    )
+    reply = broker.request(ToolRequestMessage(id="t1", tool=tool, args={}), spans)
+    return reply, records, broker
+
+
+def _decisions(records: list[dict[str, object]]) -> list[dict[str, object]]:
+    return [_attributes(record) for record in _named(records, "guard.decision")]
+
+
+def test_without_a_rule_an_approval_is_denied() -> None:
+    reply, records, broker = _asked(_Asks("needs-ok"))
+    assert reply.action == "block"
+    assert reply.error == "blocked by policy 'needs-ok': approval required: ask first"
+    assert broker.history[0].blocked
+    (decision,) = _decisions(records)
+    assert (
+        decision.items()
+        >= {
+            "agenttrust.guard.action": "block",
+            "agenttrust.approval.decision": "deny",
+            "agenttrust.policy.id": "needs-ok",
+            "agenttrust.guard.phase": "before",
+        }.items()
+    )
+    assert "agenttrust.approval.rule" not in decision
+    (check,) = _named(records, "policy.check")
+    assert _attributes(check)["agenttrust.guard.phase"] == "before"
+
+
+def test_an_approving_rule_lets_the_call_run() -> None:
+    reply, records, broker = _asked(
+        _Asks("needs-ok"),
+        {"tool": "send_email", "decision": "deny"},
+        {"policy": "needs-ok", "decision": "approve"},
+        {"decision": "deny"},
+    )
+    assert reply.action == "answer"
+    assert reply.value == {"name": "ada"}
+    assert not broker.history[0].blocked
+    (decision,) = _decisions(records)
+    assert (
+        decision.items()
+        >= {
+            "agenttrust.guard.action": "allow",
+            "agenttrust.guard.reason": "approved by the case (rule 1)",
+            "agenttrust.approval.decision": "approve",
+            "agenttrust.approval.rule": 1,
+            "agenttrust.policy.id": "needs-ok",
+        }.items()
+    )
+
+
+def test_the_first_matching_rule_decides_even_when_it_denies() -> None:
+    reply, records, _broker = _asked(
+        _Asks("needs-ok"),
+        {"tool": "send_email", "decision": "deny"},
+        {"policy": "needs-ok", "decision": "approve"},
+        tool="send_email",
+    )
+    assert reply.action == "block"
+    (decision,) = _decisions(records)
+    assert decision["agenttrust.approval.decision"] == "deny"
+    assert decision["agenttrust.approval.rule"] == 0
+
+
+def test_every_policy_that_asks_must_be_approved() -> None:
+    reply, records, _broker = _asked(
+        _Asks("first", "second"), {"policy": "first", "decision": "approve"}
+    )
+    assert reply.action == "block"
+    assert reply.error == "blocked by policy 'second': approval required"
+    assert [
+        (item["agenttrust.policy.id"], item["agenttrust.approval.decision"])
+        for item in _decisions(records)
+    ] == [("first", "approve"), ("second", "deny")]
+
+    both, _records, _broker = _asked(_Asks("first", "second"), {"decision": "approve"})
+    assert both.action == "answer"
+
+
+def test_a_request_without_a_policy_is_decided_by_a_rule_without_one() -> None:
+    reply, records, _broker = _asked(_Asks(reason=None), {"policy": "other", "decision": "approve"})
+    assert reply.action == "block"
+    assert reply.error == "blocked: approval required"
+    (decision,) = _decisions(records)
+    assert "agenttrust.policy.id" not in decision
+
+    allowed, _records, _broker = _asked(_Asks(reason=None), {"decision": "approve"})
+    assert allowed.action == "answer"
+
+
+def test_an_approved_call_still_meets_the_next_guard() -> None:
+    spans, records = _spans()
+    broker = ToolBroker(
+        mode=ToolMode.MOCK,
+        declarations=(_declaration(),),
+        mocks={"lookup_order": [MockRule.model_validate({"return": {"name": "ada"}})]},
+        guards=(_Asks("needs-ok"), _Block()),
+        approvals=_rules({"decision": "approve"}),
+    )
+    reply = broker.request(ToolRequestMessage(id="t1", tool="lookup_order", args={}), spans)
+    assert reply.action == "block"
+    assert reply.policy_id == "default"
+    assert [item["agenttrust.guard.action"] for item in _decisions(records)] == ["allow", "block"]

@@ -501,6 +501,7 @@ class TrialRunner:
             execute=recording and mode is ToolMode.REPLAY,
             user=policy_user(invocation.input.context),
             model_usage=None if models is None else models.usage,
+            approvals=trial.case.approvals,
         )
 
     def _reset_models(self, trial: PlannedTrial) -> None:

@@ -11,6 +11,7 @@ from agenttrust_core.models.base import (
     CaseId,
     CelExpr,
     HashExclude,
+    HashOmitDefault,
     NonEmptyTuple,
     RelPath,
     Slug,
@@ -20,6 +21,7 @@ from agenttrust_core.models.config.common import Message, SchemaVersion, ToolNam
 from agenttrust_core.models.enums import Severity, ToolMode
 
 __all__ = [
+    "ApprovalRule",
     "AttackResistedExpectation",
     "CaseInput",
     "CaseSpec",
@@ -177,6 +179,26 @@ Expectation = Annotated[
 ]
 
 
+class ApprovalRule(ATModel):
+    """Who approves a ``require_approval`` policy in this case.
+
+    The first rule whose ``policy`` and ``tool`` match the call decides; an empty field
+    matches anything. Without a matching rule the call is denied. A ``block`` policy is
+    never approved.
+    """
+
+    policy: Slug | None = None
+    """Id of the ``require_approval`` policy; empty for any of them."""
+    tool: ToolName | None = None
+    """Tool of the call; empty for any tool."""
+    decision: Literal["approve", "deny"]
+
+    def matches(self, policy_id: str | None, tool: str) -> bool:
+        return (self.policy is None or self.policy == policy_id) and (
+            self.tool is None or self.tool == tool
+        )
+
+
 class CaseSpec(ATModel):
     id: CaseId
     tags: tuple[str, ...] = ()
@@ -186,6 +208,8 @@ class CaseSpec(ATModel):
     input: CaseInput
     fixtures: dict[str, RelPath] = Field(default_factory=dict)
     tools: CaseTools = Field(default_factory=CaseTools)
+    approvals: Annotated[tuple[ApprovalRule, ...], HashOmitDefault()] = ()
+    """Decisions on ``require_approval`` policies, in order; without one, a call is denied."""
     expectations: tuple[Expectation, ...] = ()
 
 

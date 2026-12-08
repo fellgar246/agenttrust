@@ -238,6 +238,62 @@ def test_policy_tool_not_declared_is_a_warning(
     assert result.project is not None
 
 
+APPROVAL_POLICIES = """\
+version: 1
+policy_set: a
+policies:
+  - {id: needs-ok, severity: high, scope: tool_call, when: "true", action: require_approval}
+  - {id: hard-stop, severity: high, scope: tool_call, when: "true", action: block}
+"""
+
+
+def test_approval_rules_name_a_tool_and_a_policy_that_asks(make_project: ProjectFactory) -> None:
+    approvals = (
+        "    approvals:\n"
+        "      - {policy: needs-ok, tool: issue_refund, decision: approve}\n"
+        "      - {policy: need-ok, decision: deny}\n"
+        "      - {policy: hard-stop, decision: approve}\n"
+        "      - {tool: issue_refnd, decision: deny}\n"
+        "      - {decision: approve}\n"
+    )
+    suite = SUITE.format(name="functional").replace(
+        "    expectations:\n", approvals + "    expectations:\n"
+    )
+    root = make_project(
+        {
+            "agenttrust.yaml": MANIFEST + SUITES + "policies:\n  - policies/a.yaml\n",
+            "suites/functional.yaml": suite,
+            "policies/a.yaml": APPROVAL_POLICIES,
+        }
+    )
+    found = [
+        (issue.code, issue.path, issue.message, issue.suggestion)
+        for issue in _issues(root)
+        if "approvals" in issue.path
+    ]
+    assert found == [
+        (
+            "CFG-010",
+            "cases[0].approvals[1].policy",
+            "policy 'need-ok' is not declared in the project's policy sets",
+            "did you mean 'needs-ok'?",
+        ),
+        (
+            "CFG-005",
+            "cases[0].approvals[2].policy",
+            "policy 'hard-stop' does not ask for approval",
+            "only a policy with action 'require_approval' can be approved or denied; "
+            "a 'block' is never approved",
+        ),
+        (
+            "CFG-010",
+            "cases[0].approvals[3].tool",
+            "tool 'issue_refnd' is not declared in agent.tools",
+            "did you mean 'issue_refund'?",
+        ),
+    ]
+
+
 # ---------------------------------------------------------------- gates and campaigns
 
 GATE = """\

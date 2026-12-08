@@ -26,6 +26,7 @@ __all__ = [
     "CaseId",
     "CelExpr",
     "HashExclude",
+    "HashOmitDefault",
     "JsonValue",
     "Money",
     "NonEmptyTuple",
@@ -130,6 +131,20 @@ class HashExclude:
 
     def __repr__(self) -> str:
         return "HashExclude()"
+
+
+class HashOmitDefault:
+    """Field marker: ``config_hash`` leaves the field out while it holds its default.
+
+    Use it on a field added to a hashed file after hashes were published, so a file
+    that does not use the field keeps the hash it had. A value other than the default
+    is hashed as usual.
+    """
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "HashOmitDefault()"
 
 
 _T = TypeVar("_T")

@@ -156,6 +156,7 @@ def materialize_cases(project: LoadedProject, suite: str) -> tuple[TestCase, ...
             fixtures=case.fixtures,
             tool_mode=case.tools.mode or fallback,
             mocks=case.tools.mocks,
+            approvals=case.approvals,
             expectations=case.expectations,
             repeat=case.repeat or defaults.repeat,
             tags=case.tags,

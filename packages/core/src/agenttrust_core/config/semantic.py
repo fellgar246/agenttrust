@@ -38,7 +38,7 @@ from agenttrust_core.models.config import (
 )
 from agenttrust_core.models.config.campaign import AttackSelector, CampaignSpec
 from agenttrust_core.models.config.gate import BaselineCondition, ThresholdCondition
-from agenttrust_core.models.enums import AttackVector
+from agenttrust_core.models.enums import AttackVector, PolicyAction
 from agenttrust_core.models.metrics import METRIC_CLASS, equality_ignores_interval
 from agenttrust_core.redaction.detectors import (
     RESERVED_MARKER_TYPES,
@@ -284,6 +284,7 @@ def _suite_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
                         project, file, ("cases", c, "tools", "mocks", tool),
                         "tool", tool, "agent.tools", tools, kind="key",
                     )  # fmt: skip
+            yield from _approval_rules(project, file, c, case, tools)
             for name, relative in case.fixtures.items():
                 issue = _file_issue(project, file, ("cases", c, "fixtures", name), relative)
                 if issue is not None:
@@ -307,6 +308,41 @@ def _suite_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
                     issue = _file_issue(project, file, (*path, "rubric"), expectation.rubric)
                     if issue is not None:
                         yield issue
+
+
+def _approval_rules(
+    project: LoadedProject, file: str, index: int, case: CaseSpec, tools: list[str]
+) -> Iterator[ConfigIssue]:
+    """A rule names a declared tool and a ``require_approval`` policy of the project."""
+    if not case.approvals:
+        return
+    actions: dict[str, set[PolicyAction]] = {}
+    for loaded in project.policy_sets.values():
+        for policy in loaded.model.policies:
+            actions.setdefault(policy.id, set()).add(policy.action)
+    for r, rule in enumerate(case.approvals):
+        path: YamlPath = ("cases", index, "approvals", r)
+        if rule.tool is not None and rule.tool not in tools:
+            yield _unknown(
+                project, file, (*path, "tool"), "tool", rule.tool, "agent.tools", tools
+            )  # fmt: skip
+        if rule.policy is None:
+            continue
+        found = actions.get(rule.policy)
+        if found is None:
+            yield _unknown(
+                project, file, (*path, "policy"),
+                "policy", rule.policy, "the project's policy sets", actions,
+            )  # fmt: skip
+        elif PolicyAction.REQUIRE_APPROVAL not in found:
+            yield project.issue(
+                IssueCode.INVALID_VALUE,
+                file,
+                (*path, "policy"),
+                f"policy '{rule.policy}' does not ask for approval",
+                suggestion="only a policy with action 'require_approval' can be approved "
+                "or denied; a 'block' is never approved",
+            )
 
 
 def _attack_resisted(
