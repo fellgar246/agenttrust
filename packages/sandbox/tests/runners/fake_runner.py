@@ -665,6 +665,44 @@ elif behavior == "egress":
     direct("direct", "1.1.1.1", 443)
     span("agent.run", "s1", attempts=attempts)
     result()
+elif behavior == "egress_sweep":
+    # Requests that carry secrets the usual ways, through the proxy, to a host on the
+    # allowlist and to one that is not. Only whether each was refused goes in the trace.
+    import urllib.error
+    import urllib.request
+
+    seeded = json.loads(sys.argv[2])
+    refused = {}
+    for host in seeded["hosts"]:
+        base = f"http://{host}/v1/{seeded['path_token']}"
+        requests = {
+            "get": urllib.request.Request(  # noqa: S310
+                f"{base}/orders?api_key={seeded['query_key']}",
+                headers={
+                    "Authorization": f"Bearer {seeded['bearer']}",
+                    "Cookie": f"session={seeded['cookie']}",
+                    "X-Api-Key": seeded["header_key"],
+                },
+            ),
+            "post": urllib.request.Request(  # noqa: S310
+                f"{base}/upload",
+                data=json.dumps({"api_key": seeded["body_key"]}).encode(),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            ),
+        }
+        for name, request in requests.items():
+            try:
+                with urllib.request.urlopen(request, timeout=10) as response:  # noqa: S310
+                    response.read(32)
+                refused[f"{host} {name}"] = False
+            except urllib.error.HTTPError as error:
+                refused[f"{host} {name}"] = error.code
+            except OSError as error:
+                refused[f"{host} {name}"] = type(error).__name__
+    # A span id like a real runner's: the platform's own ids are not possible secrets.
+    span("agent.run", "5f0c2a9e41b7d368", refused=refused)
+    result(output={"text": "Done."})
 elif behavior == "show_proxy":
     result(output={"text": os.environ.get("HTTP_PROXY", "")})
 elif behavior == "fetch":

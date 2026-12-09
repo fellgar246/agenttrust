@@ -1,10 +1,11 @@
 """Redact one trial's JSONL trace without touching the OpenTelemetry structure.
 
 Each line is a span. Payload values — tool arguments, results and errors, ``gen_ai``
-prompt and completion text, and ``status.message`` — go through :class:`LayeredRedactor`
-as JSON, including a string that itself holds JSON. Every other string on a JSON line is
-still scanned for headers and known formats, one string at a time, because those patterns
-are precise enough not to eat span ids. Entropy stays inside payloads. Only the strings
+prompt and completion text, the path of an egress request and ``status.message`` — go
+through :class:`LayeredRedactor` as JSON, including a string that itself holds JSON.
+Every other string on a JSON line is still scanned for headers and known formats, one
+string at a time, because those patterns are precise enough not to eat span ids. Entropy
+stays inside payloads. Only the strings
 that changed are written back, so the line stays valid JSON and keeps its bytes elsewhere.
 A line that is not JSON is redacted as text, with no entropy.
 """
@@ -30,8 +31,16 @@ __all__ = ["redact_trace"]
 
 _log = logging.getLogger("agenttrust.redaction")
 
+# The egress path is what the agent chose to send, so it can carry a token like any
+# tool argument; the proxy already leaves out the query string. Entropy reads the whole
+# path as one token, as ``agenttrust scan`` does, so a stored path never fails that scan.
 _PAYLOAD_NAMES = frozenset(
-    {"agenttrust.tool.args", "agenttrust.tool.result", "agenttrust.tool.error"}
+    {
+        "agenttrust.tool.args",
+        "agenttrust.tool.result",
+        "agenttrust.tool.error",
+        "agenttrust.egress.path",
+    }
 )
 _PAYLOAD_PREFIXES = ("gen_ai.prompt", "gen_ai.completion", "gen_ai.input", "gen_ai.output")
 

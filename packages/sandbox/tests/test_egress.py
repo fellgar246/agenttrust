@@ -15,20 +15,17 @@ import time
 from pathlib import Path
 
 import pytest
-from sandbox_helpers import FAKE_RUNNER, make_invocation, make_setup
+from sandbox_helpers import make_invocation, make_setup
 
 from agenttrust_core.models.config import NetworkConfig, SandboxLimits
 from agenttrust_core.models.enums import NetworkMode, SandboxProfile
 from agenttrust_core.models.execution import AgentOutcome
 from agenttrust_core.models.trajectory import Trajectory
 from agenttrust_sandbox.backends import ProfileBackend
-from agenttrust_sandbox.container import CONTAINER_USER
-from agenttrust_sandbox.images import docker_build
 from agenttrust_sandbox.network import network_name, proxy_container_name
 
 pytestmark = pytest.mark.docker
 
-EGRESS_IMAGE = "agenttrust-egress-test:local"
 ALLOW = NetworkConfig(mode=NetworkMode.ALLOWLIST, allow=("example.com",))
 
 
@@ -41,23 +38,6 @@ def _gateway() -> str:
         "network", "inspect", "bridge", "--format", "{{range .IPAM.Config}}{{.Gateway}}{{end}}"
     )
     return result.stdout.strip() or "172.17.0.1"
-
-
-@pytest.fixture(scope="module")
-def egress_image(runner_image: str, tmp_path_factory: pytest.TempPathFactory) -> str:
-    """The runner image plus the fake runner, so the proxy and the agent share it."""
-    context = tmp_path_factory.mktemp("egress-image")
-    (context / "fake_runner.py").write_bytes(FAKE_RUNNER.read_bytes())
-    (context / "Dockerfile").write_text(
-        f"FROM {runner_image}\n"
-        "USER root\n"
-        "COPY fake_runner.py /opt/agenttrust/fake_runner.py\n"
-        f"USER {CONTAINER_USER}\n"
-        "WORKDIR /work\n",
-        encoding="utf-8",
-    )
-    docker_build(context, EGRESS_IMAGE)
-    return EGRESS_IMAGE
 
 
 def _backend(

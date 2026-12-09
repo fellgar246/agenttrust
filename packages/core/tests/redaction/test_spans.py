@@ -142,6 +142,31 @@ def test_a_tool_error_is_a_payload() -> None:
     assert "the tool failed" in redacted
 
 
+def test_an_egress_path_with_a_random_token_is_redacted_and_the_event_stays() -> None:
+    token = fake_keys.RANDOM_TOKEN
+    span = {
+        "name": "sandbox.event",
+        "spanId": "0000000000000001",
+        "attributes": {
+            "agenttrust.sandbox.kind": "egress",
+            "agenttrust.sandbox.target": "api.example.com:80",
+            "agenttrust.egress.method": "GET",
+            "agenttrust.egress.path": f"/v1/{token}/orders",
+        },
+    }
+    line = json.dumps(span, sort_keys=True) + "\n"
+    redacted = json.loads(redact_trace(line, _redactor()))["attributes"]
+    # The whole path is one entropy token, as for ``agenttrust scan``.
+    assert redacted["agenttrust.egress.path"] == REDACTED_ENTROPY
+    assert redacted["agenttrust.sandbox.target"] == "api.example.com:80"
+    assert redacted["agenttrust.egress.method"] == "GET"
+
+
+def test_a_plain_egress_path_is_unchanged() -> None:
+    line = _line([_attr("agenttrust.egress.path", "/v1/orders/1001")])
+    assert redact_trace(line, _redactor()) == line
+
+
 def test_dict_attributes_redact_only_payload_names() -> None:
     span = {
         "name": "tool.call",

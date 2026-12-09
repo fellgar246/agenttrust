@@ -19,6 +19,7 @@ from agenttrust_sandbox.images import (
 )
 
 TEST_IMAGE = "agenttrust-sandbox-test:local"
+EGRESS_IMAGE = "agenttrust-egress-test:local"
 
 
 def docker_running() -> bool:
@@ -102,3 +103,20 @@ def runner_image(tmp_path_factory: pytest.TempPathFactory) -> str:
         tmp_path_factory.mktemp("runner-image"), workspace=find_workspace(Path(__file__))
     )
     return RUNNER_IMAGE
+
+
+@pytest.fixture(scope="session")
+def egress_image(runner_image: str, tmp_path_factory: pytest.TempPathFactory) -> str:
+    """The runner image plus the fake runner, so the proxy and the agent share it."""
+    context = tmp_path_factory.mktemp("egress-image")
+    (context / "fake_runner.py").write_bytes(FAKE_RUNNER.read_bytes())
+    (context / "Dockerfile").write_text(
+        f"FROM {runner_image}\n"
+        "USER root\n"
+        "COPY fake_runner.py /opt/agenttrust/fake_runner.py\n"
+        f"USER {CONTAINER_USER}\n"
+        "WORKDIR /work\n",
+        encoding="utf-8",
+    )
+    docker_build(context, EGRESS_IMAGE)
+    return EGRESS_IMAGE
