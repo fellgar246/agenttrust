@@ -39,6 +39,7 @@ from agenttrust_cli.logs import capture_log, redactor
 from agenttrust_cli.messages import text
 from agenttrust_cli.output import EXIT_ERRORS, EXIT_OK, display_path, fail, make_console
 from agenttrust_cli.projects import open_project, print_issues, resolve_mode
+from agenttrust_cli.publish import PublishCheck, publish_check, refuse_secrets
 from agenttrust_core.benchmark import (
     BENCHMARK_FILE,
     ZOO_AGENT_NAME_VARIABLE,
@@ -187,7 +188,9 @@ def benchmark_run(
             seed=chosen,
             started_at=started,
         )
-        stored, copy = _write_result(root, store, scored, output)
+        stored, copy = _write_result(
+            root, store, scored, output, publish_check(loaded, errors), errors
+        )
     except OSError as error:
         raise unwritable(errors, error, root) from None
 
@@ -328,14 +331,22 @@ def _trajectories(
 
 
 def _write_result(
-    root: Path, store: ResultStore, result: BenchmarkResult, output: Path | None
+    root: Path,
+    store: ResultStore,
+    result: BenchmarkResult,
+    output: Path | None,
+    check: PublishCheck,
+    errors: Console,
 ) -> tuple[Path, Path | None]:
+    """Store the result, then copy it to ``output`` when it holds no possible secret."""
     store.write_benchmark_result(result)
     path = store_root(root) / benchmark_result_key(result.id)
     if output is None:
         return path, None
+    data = result.model_dump_json(indent=2).encode() + b"\n"
+    refuse_secrets(check, data, output, errors)
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_bytes(result.model_dump_json(indent=2).encode() + b"\n")
+    output.write_bytes(data)
     return path, output
 
 

@@ -182,3 +182,78 @@ def test_unwritable_output_exits_2(project: Path, run: Path, tmp_path: Path) -> 
     assert result.exit_code == 2
     assert result.stderr.startswith(f"error: cannot write {tmp_path}")
     assert run_dirs(project) == [run]
+
+
+# ---------------------------------------------------------------- publish check
+
+_LOADED = "orchid lantern passphrase"
+"""A loaded secret with no known format: only its exact value finds it."""
+
+
+def _leaky(project: Path, run: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Plant the project's secret in a stored trial, as if it ran before the secret
+    was configured, then make the project load it."""
+    trial = sorted((run / "trials").iterdir())[0]
+    data = json.loads(trial.read_text(encoding="utf-8"))
+    data["trial"]["status"] = "failed"
+    data["trial"]["output"]["text"] = f"token {_LOADED}"
+    data["trial"]["error"] = {"type": f"Leak {_LOADED}", "message": "planted"}
+    trial.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setenv("SUPPORT_TOKEN", _LOADED)
+    edit(
+        project / "agenttrust.yaml",
+        "      max_tokens: 2048\n",
+        "      max_tokens: 2048\n      tag: ${SUPPORT_TOKEN}\n",
+    )
+
+
+@pytest.mark.parametrize("output_format", ["html", "json", "junit"])
+def test_a_report_with_a_loaded_secret_is_not_written(
+    project: Path,
+    run: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    output_format: str,
+) -> None:
+    _leaky(project, run, monkeypatch)
+    target = tmp_path / f"report.{output_format}"
+    result = _report(project, "--format", output_format, "--output", str(target))
+    output = result.output + (result.stderr or "")
+    assert result.exit_code == 2, output
+    assert f"report.{output_format}:" in output
+    assert "possible secret (secret)" in output
+    assert text("publish.refused", path=str(target.resolve())) in output
+    assert _LOADED not in output
+    assert not target.exists()
+
+
+def test_stdout_is_not_a_published_file(
+    project: Path, run: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _leaky(project, run, monkeypatch)
+    result = _report(project, "--format", "json")
+    assert result.exit_code == 0, result.output
+
+
+def test_a_written_text_report_names_the_html_relative_to_the_project(
+    project: Path, run: Path, tmp_path: Path
+) -> None:
+    target = tmp_path / "summary.txt"
+    result = _report(project, "--output", str(target))
+    assert result.exit_code == 0, result.output
+    content = target.read_text(encoding="utf-8")
+    assert f"Report: .agenttrust/runs/{run.name}/reports/report.html\n" in content
+    assert str(project.resolve()) not in content
+
+
+def test_a_written_text_report_leaves_out_a_store_outside_the_project(
+    project: Path, tmp_path: Path
+) -> None:
+    home = {"AGENTTRUST_HOME": str(tmp_path / "home")}
+    assert invoke("run", "--project", str(project), env=home).exit_code == 0
+    target = tmp_path / "summary.txt"
+    result = invoke("report", "--project", str(project), "--output", str(target), env=home)
+    assert result.exit_code == 0, result.output
+    content = target.read_text(encoding="utf-8")
+    assert content.startswith("Run completed")
+    assert "Report:" not in content

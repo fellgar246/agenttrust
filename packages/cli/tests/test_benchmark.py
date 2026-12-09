@@ -29,6 +29,7 @@ from jsonschema import Draft202012Validator
 from agenttrust_cli.commands import benchmark as command
 from agenttrust_cli.commands.run import RUN_LOG
 from agenttrust_cli.components import Component, ComponentUnavailableError
+from agenttrust_cli.publish import PublishCheck
 from agenttrust_core.config.project import LoadedProject
 from agenttrust_core.errors import ObjectNotFoundError
 from agenttrust_core.evaluators import create_evaluator
@@ -37,6 +38,7 @@ from agenttrust_core.models.domain import BenchmarkResult, Trial, TrialRecord
 from agenttrust_core.models.enums import TrialStatus
 from agenttrust_core.models.execution import AgentInvocation, AgentOutcome
 from agenttrust_core.models.ids import new_id
+from agenttrust_core.redaction.values import Redactor
 from agenttrust_core.store import ResultStore
 from agenttrust_core.testing.fakes import FakeSandboxBackend, NoPolicies, ScriptedAgent, ToolCall
 
@@ -215,6 +217,26 @@ def test_run_scores_each_agent_and_writes_a_valid_result(project: Path, tmp_path
     assert f"Result: {output.resolve()}" in stdout
     assert "Report:" not in stdout
     assert "Findings:" not in stdout
+
+
+def test_a_result_with_a_possible_secret_is_stored_but_not_copied(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    planted = "misses-lookup"
+    """A value of the result, standing in for a loaded secret that reached it."""
+    monkeypatch.setattr(
+        command, "publish_check", lambda _project, _errors: PublishCheck(known=Redactor([planted]))
+    )
+    output = tmp_path / "out" / "benchmark.json"
+    result = invoke(
+        "benchmark", "run", "--project", str(project), "--output", str(output), "--no-color"
+    )
+    assert result.exit_code == 2, result.output
+    assert "benchmark.json:" in result.stderr
+    assert "possible secret (secret)" in result.stderr
+    assert not output.exists()
+    assert not output.parent.exists()
+    assert _benchmark_file(project).is_file()
 
 
 def test_a_holdout_benchmark_is_labeled_as_the_measurement(tmp_path: Path) -> None:

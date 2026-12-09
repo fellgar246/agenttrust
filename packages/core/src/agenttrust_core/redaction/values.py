@@ -95,6 +95,13 @@ class Redactor:
         pattern = self._text
         return text if pattern is None else pattern.sub(self._placeholder, text)
 
+    def find(self, text: str) -> tuple[tuple[int, int], ...]:
+        """``(start, end)`` of each known value in ``text``, also in its encoded forms."""
+        pattern = self._text
+        if pattern is None:
+            return ()
+        return tuple(match.span() for match in pattern.finditer(text))
+
     def redact_bytes(self, data: bytes) -> bytes:
         pattern = self._bytes
         if pattern is None:

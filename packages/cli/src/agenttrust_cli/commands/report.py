@@ -14,6 +14,7 @@ from rich.console import Console
 from agenttrust_cli.messages import text
 from agenttrust_cli.output import EXIT_OK, display_path, fail, make_console
 from agenttrust_cli.projects import open_project
+from agenttrust_cli.publish import publish_check, refuse_secrets
 from agenttrust_cli.summary import render_summary
 from agenttrust_core.config import ResolveMode
 from agenttrust_core.config.project import LoadedProject
@@ -57,17 +58,30 @@ def _same_configuration(project: LoadedProject | None, manifest: RunManifest) ->
 
 
 def _text(report: RunReport, root: Path, no_color: bool, *, to_file: bool) -> bytes | None:
-    """The terminal summary; printed (``None``) or, for a file, returned without styles."""
+    """The terminal summary; printed (``None``) or, for a file, returned without styles.
+
+    A file names the HTML report relative to the project, never by an absolute path:
+    the file may be published, and a local path says whose machine it came from.
+    """
     key = artifact_key(report.run.id, REPORT_FILES[ReportFormat.HTML][0])
     html = store_root(root) / key
-    path = display_path(html) if html.is_file() else None
     if not to_file:
+        path = display_path(html) if html.is_file() else None
         render_summary(report, make_console(no_color=no_color), report_path=path)
         return None
+    relative = _relative(html, root) if html.is_file() else None
     buffer = io.StringIO()
     plain = Console(file=buffer, color_system=None, soft_wrap=True)
-    render_summary(report, plain, report_path=path)
+    render_summary(report, plain, report_path=relative)
     return buffer.getvalue().encode("utf-8")
+
+
+def _relative(path: Path, root: Path) -> str | None:
+    """``path`` relative to the project root, or ``None`` when it lies outside it."""
+    try:
+        return path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return None
 
 
 def _render(store: ResultStore, report: RunReport, output_format: OutputFormat) -> bytes:
@@ -128,6 +142,7 @@ def report(
             sys.stdout.buffer.write(data)
             sys.stdout.flush()
         else:
+            refuse_secrets(publish_check(result.project, errors), data, output, errors)
             try:
                 output.write_bytes(data)
             except OSError as error:

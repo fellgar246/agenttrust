@@ -415,8 +415,16 @@ uv run agenttrust scan .agenttrust/runs/<run_id>/reports
 uv run agenttrust scan report.json --project .
 ```
 
-`scan --project` also reports the project's own patterns. Without a project, the
-built-in detectors run as before. A `redaction:` block in `agenttrust.yaml` adds
+`scan --project` also reports the project's own patterns and the secrets the project
+loads, by exact value and in their JSON, URL and base64 forms. Without a project, the
+built-in detectors run as before.
+
+The commands that write a file for others check it the same way before writing:
+`report --output`, `gate check --summary` and `--junit`, and `benchmark run --output`.
+A possible secret stops the command with exit code 2, prints where it is, and leaves
+no file behind; `gate check` then saves no decision either. A text report written to a
+file names the HTML report relative to the project, not by an absolute path. There is
+no option to skip the check: the `redaction:` block is what tunes it. A `redaction:` block in `agenttrust.yaml` adds
 patterns, can turn entropy off, and can opt in to `email`, `credit_card` and `ssn`
 on payloads. It does not change the agent version.
 

@@ -1,8 +1,11 @@
 """``agenttrust gate``: decide a stored run, and record an override without editing it.
 
 The command does not execute the candidate. A gate with ``baseline_mode: fresh``
-re-runs that baseline first, then decides. The decision is stored before anything
-is printed or written: a decision that was not saved is not reported.
+re-runs that baseline first, then decides. The Markdown summary and the JUnit file
+are rendered and scanned for possible secrets before the decision is stored, so a
+file that would leak one stops the command and nothing is saved. The decision is
+stored before anything is printed or written: a decision that was not saved is not
+reported.
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ from agenttrust_cli.components import ComponentUnavailableError, load_components
 from agenttrust_cli.messages import text
 from agenttrust_cli.output import EXIT_ERRORS, EXIT_OK, fail, make_console
 from agenttrust_cli.projects import open_project
+from agenttrust_cli.publish import publish_check, refuse_secrets
 from agenttrust_core.config import ResolveMode
 from agenttrust_core.config.project import LoadedProject
 from agenttrust_core.errors import (
@@ -131,7 +135,7 @@ def gate_check(
                 baseline if name == gate else None,
             )
             options = GateOptions(baseline=baseline) if name == gate else GateOptions()
-            checked = check_gate(
+            decided[name] = check_gate(
                 store,
                 result.project,
                 name,
@@ -140,9 +144,13 @@ def gate_check(
                 baseline_run_id=fresh_id,
                 required=tuple(decided[item] for item in model.requires),
             )
-            store.write_gate_decision(checked)
-            decided[name] = checked
         decision = decided[gate]  # the chain ends with the gate that was asked for
+        outputs = _outputs(decision, junit=junit, summary=summary, report_url=report_url)
+        check = publish_check(result.project, errors)
+        for path, content in outputs:
+            refuse_secrets(check, content, path, errors)
+        for checked in decided.values():
+            store.write_gate_decision(checked)
     except RunNotFoundError as error:
         raise fail(errors, _missing_run(store, error)) from None
     except (
@@ -159,7 +167,8 @@ def gate_check(
         path = error.filename or directory
         raise fail(errors, text("error.unwritable", path=path, reason=error.strerror)) from None
     try:
-        _write_outputs(decision, junit=junit, summary=summary, report_url=report_url)
+        for path, content in outputs:
+            path.write_text(content, encoding="utf-8")
     except OSError as error:
         path = error.filename or directory
         raise fail(errors, text("error.unwritable", path=path, reason=error.strerror)) from None
@@ -366,20 +375,20 @@ def _fresh_baseline(
     )
 
 
-def _write_outputs(
+def _outputs(
     decision: GateDecision,
     *,
     junit: Path | None,
     summary: Path | None,
     report_url: str | None,
-) -> None:
+) -> list[tuple[Path, str]]:
+    """The files to write, rendered: JUnit first, then the Markdown summary."""
+    rendered: list[tuple[Path, str]] = []
     if junit is not None:
-        junit.write_text(render_gate_junit(decision), encoding="utf-8")
+        rendered.append((junit, render_gate_junit(decision)))
     if summary is not None:
-        summary.write_text(
-            render_summary(decision, report_url=report_url),
-            encoding="utf-8",
-        )
+        rendered.append((summary, render_summary(decision, report_url=report_url)))
+    return rendered
 
 
 def _missing_run(store: ResultStore, error: RunNotFoundError) -> str:

@@ -359,6 +359,10 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "scan.path": "File or directory to scan.",
         "scan.hit": "{path}:{line}:{column}: possible secret ({kind})",
         "scan.missing": "no such file or directory: {path}",
+        "publish.refused": "{path} was not written: it holds a possible secret",
+        "publish.refused.hint": (
+            "Find where it came from, or tune the project's redaction: block, then run again."
+        ),
         # traces
         "traces.help": "Export a stored run to an OTLP collector, or check an imported trace.",
         "traces.detector": "redaction detector '{name}' could not be loaded",

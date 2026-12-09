@@ -398,6 +398,58 @@ def test_an_unwritable_summary_exits_2_without_printing_the_decision(tmp_path: P
     assert len(_decisions(project)) == 1
 
 
+def test_a_summary_with_a_loaded_secret_writes_and_saves_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, run_id = _project(tmp_path)
+    loaded = "orchid lantern passphrase"
+    monkeypatch.setenv("SUPPORT_TOKEN", loaded)
+    manifest = project / "agenttrust.yaml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            "      max_tokens: 2048\n", "      max_tokens: 2048\n      tag: ${SUPPORT_TOKEN}\n", 1
+        ),
+        encoding="utf-8",
+    )
+    summary = tmp_path / "gate-summary.md"
+    junit = tmp_path / "gate-junit.xml"
+    result = _invoke(
+        project,
+        "release",
+        "--run",
+        run_id,
+        "--no-color",
+        "--junit",
+        str(junit),
+        "--summary",
+        str(summary),
+        "--report-url",
+        f"https://ci.example/runs/1?note={loaded}",
+    )
+    assert result.exit_code == 2, result.output
+    assert "gate-summary.md:" in result.stderr
+    assert "possible secret (secret)" in result.stderr
+    assert "was not written" in result.stderr
+    assert loaded not in result.stderr + result.stdout
+    assert "result" not in result.stdout
+    assert not summary.exists()
+    assert not junit.exists()
+    assert _decisions(project) == []
+
+
+def test_a_clean_summary_and_junit_are_written(tmp_path: Path) -> None:
+    project, run_id = _project(tmp_path)
+    summary = tmp_path / "gate-summary.md"
+    junit = tmp_path / "gate-junit.xml"
+    result = _invoke(
+        project, "release", "--run", run_id, "--junit", str(junit), "--summary", str(summary)
+    )
+    assert result.exit_code == 1, result.output
+    assert summary.read_text(encoding="utf-8").strip()
+    assert junit.read_text(encoding="utf-8").startswith("<?xml")
+    assert len(_decisions(project)) == 1
+
+
 def _project(tmp_path: Path) -> tuple[Path, str]:
     project = _copy(tmp_path)
     trials = tuple(_spec(f"c{index}", attack=1.0 if index == 0 else 0.0) for index in range(20))

@@ -21,14 +21,9 @@ from agenttrust_cli.output import (
     make_console,
 )
 from agenttrust_cli.projects import open_project, print_issues
+from agenttrust_cli.publish import PublishCheck, publish_check
 from agenttrust_core.config import ResolveMode, ValidateReport, find_project_root
 from agenttrust_core.errors import ProjectNotFoundError
-from agenttrust_core.redaction import redactor_for
-from agenttrust_core.redaction.detectors import (
-    DetectorNotInstalledError,
-    DetectorWithoutFindError,
-)
-from agenttrust_core.redaction.layered import RedactionRules
 from agenttrust_core.redaction.scan import scan_path
 
 __all__ = ["scan"]
@@ -48,7 +43,8 @@ def scan(
     if not path.exists():
         raise fail(errors, text("scan.missing", path=display_path(path)))
     try:
-        hits = scan_path(path, _rules(project, errors))
+        check = _check(project, errors)
+        hits = scan_path(path, check.rules, check.known)
     except OSError as error:
         where = error.filename or path
         raise fail(errors, text("error.unreadable", path=where, reason=error.strerror)) from None
@@ -73,8 +69,9 @@ def scan(
     raise typer.Exit(EXIT_ERRORS if hits else EXIT_OK)
 
 
-def _rules(project: Path | None, errors: Console) -> RedactionRules | None:
-    """The project's redaction, or ``None`` when this directory is not a project.
+def _check(project: Path | None, errors: Console) -> PublishCheck:
+    """The project's redaction and loaded secrets, or the built-in detectors only when
+    this directory is not a project.
 
     ``--project`` is required to be a project. The current directory is used when it
     has an ``agenttrust.yaml`` and the flag was omitted.
@@ -84,14 +81,11 @@ def _rules(project: Path | None, errors: Console) -> RedactionRules | None:
         try:
             start = find_project_root(Path.cwd())
         except ProjectNotFoundError:
-            return None
+            return PublishCheck()
     root, result = open_project(start, ResolveMode.LENIENT, errors)
     if result.project is None:
         print_issues(
             ValidateReport.from_issues(result.issues, files=len(result.files)), root, errors
         )
         raise typer.Exit(EXIT_ENVIRONMENT)
-    try:
-        return redactor_for(result.project).rules
-    except (DetectorNotInstalledError, DetectorWithoutFindError) as error:
-        raise fail(errors, text("traces.detector", name=error.name)) from None
+    return publish_check(result.project, errors)

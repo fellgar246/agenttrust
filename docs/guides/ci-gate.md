@@ -16,6 +16,10 @@ Copy [`examples/ci/github-actions.yml`](../../examples/ci/github-actions.yml) to
   continues, and the gate decides. Exit 2 stops the job: the run did not finish.
 - The gate writes a Markdown summary. The job appends that file to the step
   summary. On a pull request, a second job comments with the same Markdown.
+- Before it writes the summary or the JUnit file, `gate check` scans them for
+  possible secrets, with the project's `redaction:` settings and the secrets it
+  loads. A hit stops the gate with exit code 2: no file is written and no decision
+  is saved. The output names the file, line, column and kind, never the secret.
 - The comment job is the only one that can write to pull requests. Its script
   reads the summary file and does not receive secrets. If GitHub refuses the
   comment, as it does for a fork, that step does not fail the workflow.
