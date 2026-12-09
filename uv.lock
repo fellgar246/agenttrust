@@ -19,7 +19,7 @@ members = [
 
 [[package]]
 name = "agenttrust"
-version = "0.2.0"
+version = "0.3.0"
 source = { editable = "packages/sdk" }
 dependencies = [
     { name = "agenttrust-core" },
@@ -41,7 +41,7 @@ provides-extras = ["langgraph"]
 
 [[package]]
 name = "agenttrust-adversarial"
-version = "0.2.0"
+version = "0.3.0"
 source = { editable = "packages/adversarial" }
 dependencies = [
     { name = "agenttrust-core" },
@@ -52,7 +52,7 @@ requires-dist = [{ name = "agenttrust-core", editable = "packages/core" }]
 
 [[package]]
 name = "agenttrust-cli"
-version = "0.2.0"
+version = "0.3.0"
 source = { editable = "packages/cli" }
 dependencies = [
     { name = "agenttrust-adversarial" },
@@ -71,7 +71,7 @@ requires-dist = [
 
 [[package]]
 name = "agenttrust-core"
-version = "0.2.0"
+version = "0.3.0"
 source = { editable = "packages/core" }
 dependencies = [
     { name = "cel-python" },
@@ -103,7 +103,7 @@ provides-extras = ["openai"]
 
 [[package]]
 name = "agenttrust-sandbox"
-version = "0.2.0"
+version = "0.3.0"
 source = { editable = "packages/sandbox" }
 dependencies = [
     { name = "agenttrust-core" },
@@ -114,7 +114,7 @@ requires-dist = [{ name = "agenttrust-core", editable = "packages/core" }]
 
 [[package]]
 name = "agenttrust-workspace"
-version = "0.2.0"
+version = "0.3.0"
 source = { virtual = "." }
 dependencies = [
     { name = "agenttrust", extra = ["langgraph"] },

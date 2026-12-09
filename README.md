@@ -6,8 +6,11 @@
 run its suites and attack campaigns against a Python or LangGraph agent in a hardened
 Docker sandbox, record and replay its model calls, enforce runtime policies, read the
 HTML, JSON and JUnit reports, decide a quality gate in CI, compare runs, and score the
-detectors on a zoo of scripted agents. Not available yet: LLM judges (`llm_judge`
-expectations are reported as not evaluated) and attack vectors other than tool results.
+detectors on a zoo of scripted agents. Attacks reach the agent through tool results,
+user messages and documents. Not available yet: LLM judges (`llm_judge` expectations
+are reported as not evaluated), the `web_page`, `email`, `memory` and
+`tool_description` attack vectors, and packages on PyPI (install from a clone with
+`uv sync`).
 
 - Example projects: [`examples/quickstart/`](examples/quickstart/), and
   [`examples/langgraph-support/`](examples/langgraph-support/) with a real model

@@ -1,6 +1,6 @@
 [project]
 name = "agenttrust-core"
-version = "0.2.0"
+version = "0.3.0"
 description = "AgentTrust core: domain models, configuration loading, result store and infrastructure interfaces."
 readme = "README.md"
 requires-python = ">=3.12"

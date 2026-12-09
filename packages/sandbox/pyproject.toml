@@ -1,6 +1,6 @@
 [project]
 name = "agenttrust-sandbox"
-version = "0.2.0"
+version = "0.3.0"
 description = "AgentTrust sandbox backends: run the agent under test in a fresh environment per trial."
 readme = "README.md"
 requires-python = ">=3.12"

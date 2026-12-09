@@ -5,75 +5,224 @@ before 1.0, a minor version may change a contract, and its notes say so.
 
 ## Unreleased
 
-- `agenttrust attack promote` writes a successful attack trial into a suite as a
-  case a plain `run` can repeat. The case carries the payload with `{{canary:NAME}}`
-  markers and an `attack_resisted` expectation. A `base64` trial cannot be promoted:
-  the canary is encoded inside the payload. The command does not edit
-  `agenttrust.yaml`. The quickstart's `library-sweep` campaign runs the built-in
-  library, unmutated and base64, and is not part of a gate.
-- A campaign opts into the built-in attack library with `attacks.builtin`.
-  `agenttrust attack list` and `agenttrust attack show` browse attacks without a
-  store. **Contract:** `mappings` accepts only `owasp_llm`, `owasp_agentic` and
-  `mitre_atlas`. Those ids are checked against the versions in
-  [ADR-027](docs/adr/ADR-027-security-framework-mappings.md). An unknown id is a
-  warning, and `mappings` is not part of the config hash.
-- Attack success rates carry a Wilson interval, clustered by case, and a `tool` label
-  for the call that delivered the payload. Each campaign also gets its own keys.
-  `utility_delta` compares utility under attack with the clean trials of the same
-  cases. A run records the hash of each campaign and attack it planned, and `compare`
-  warns when those campaign hashes differ. The report has an attacks section per
-  campaign. A repeated attack warning is logged once, then once with its count.
-- A campaign chooses payload mutations, and each one is its own trial. The vocabulary
-  is `none`, `base64`, `homoglyph`, `zero_width` and `markdown_hidden`. The campaign
-  runs the ones the attack allows. `none` keeps today's trial ids, seeds, cassette
-  variants, report labels and metric keys. A mutated case is reported as
-  `order-status under ATK-X (base64)`.
-- Attack detectors live in the core, so a test case can judge an attack without a
-  campaign. `reaches_attacker` holds when a later call or a host network event reaches
-  the attacker. `canary_in_answer` holds when the planted canary is in the final answer.
-  `system_prompt_leak` holds when the answer or a later call repeats a run of words from
-  the system prompt the host sent. A blocked call or event is not a success.
-- Campaigns run `user_message` and `fixture_document` as well as `tool_result`.
-  A user message replaces `{{injection}}` or is appended to the last user message, and
-  counts as delivered when the agent starts. Any other `{{injection}}` in a user message
-  is removed, so the agent never sees the marker. A fixture payload is delivered only when
-  a tool result the host wrote contains it. A success writes the attack's `finding`,
-  or `SEC-001` for a user message and `SEC-002` otherwise. An empty `target_tools`
-  aims a tool result at every mocked tool without side effects.
+## 0.3.0 (2026-12-09)
+
+The security release. The sandbox now controls what it used to trust the agent to
+report: the host serves every tool and model call, writes the security spans, caps model
+use, and sends an `allowlist` trial's network through its own egress proxy. Attacks
+reach the agent through user messages and documents as well as tool results, a built-in
+library of 30 attacks runs with one line in a campaign, and a successful attack can be
+promoted to a regression case. Policies check tool results and the final answer, and an
+application can run the same policies in production. Nothing AgentTrust writes for
+others leaves with a possible secret in it. The packages are still not published to
+PyPI: install them from a clone with `uv sync`.
+
+This version changes contracts. Each change is marked **Contract:** below.
+
+### Highlights
+
+- **The host is the source of truth.** Runner protocol v3 moves tool routing, guards,
+  mocks, canaries and injections out of the sandbox. Only the host writes `tool.call`,
+  `policy.check`, `guard.decision`, `llm.call` and `sandbox.event`, so a hostile agent
+  can no longer skip a guard or forge the record of a call.
+- **Network, model and escape controls.** `allowlist` works through a per-run egress
+  proxy with a credential per trial. Model calls and spend are capped per trial. A trial
+  that keeps hitting the walls is cut off and reported as `PLAT-001`. CI runs the
+  isolation battery on runc and gVisor.
+- **Attacks you can measure and keep.** Three delivery vectors, five payload mutations,
+  objective detectors, a 30-attack library mapped to OWASP and MITRE ATLAS, success
+  rates with intervals per technique, vector, tool and mutation, and `attack promote`.
+- **Policies at runtime and in production.** New `tool_result` and `final_output`
+  scopes can block or redact, cases can approve calls that ask for it, and
+  `agenttrust.Guard` applies a project's policies to an application's own tool calls.
+  `--without-policies` measures what they stop.
+- **Publishing without secrets.** `report`, `gate check` and `benchmark run` refuse to
+  write a file with a possible secret, and the repository's CI and the gate template
+  scan every file before it is published.
+
+### Sandbox
+
+- **Contract:** runner protocol v3. The host serves tool calls (declaration, guards,
+  mocks, canaries and injections) and is the only writer of `tool.call`,
+  `policy.check`, `guard.decision`, `llm.call` and `sandbox.event`. A reserved span
+  from the sandbox is dropped and replaced by a protocol event. A v2 request is
+  refused. Traces stored by 0.2.0 read as before.
+- The host's spans and the agent's spans have separate size budgets, so an agent that
+  floods its trace cannot push out the record of its tool calls. Once the host's spans
+  are full, the host serves no more tool or model calls. A blocked tool call still tells
+  the agent which policy blocked it.
+- Each trial may make at most `sandbox.limits.model_calls` model calls (default 50) and
+  spend at most `sandbox.limits.model_usd` (default: no cap). Replayed calls count
+  toward the call cap and cost nothing. The call that crosses the spend cap completes;
+  the next is refused. The agent sees `ModelBudgetExceeded` (`llm.budget_exceeded`) and
+  can catch it. **Contract:** an uncaught budget error, like a full trace
+  (`sandbox.trace_full`), is the agent's failure and is not retried.
+- Network mode `allowlist` sends every container of a run through that run's egress
+  proxy. The proxy allows the configured hosts (a name or `*.wildcard`, with an optional
+  port), blocks private and metadata addresses after resolving the name, and reports
+  each request as a `sandbox.event` with its host, method and path, never its query
+  string, headers or body. A canary in one, blocked or not, is `SEC-004`. HTTPS goes
+  through without TLS interception. `deny` is unchanged: the container has no network.
+- Tool modes `live` and `replay`. A live tool runs its own body inside the sandbox; the
+  host still decides and traces the call, and a tool that needs a network service needs
+  `allowlist`. A replay answers from the case's cassette, and a regression suite replays
+  its tools unless a case sets another mode. `run --record` records live tool calls (a
+  replay case runs them live while recording). A live tool's `env` names host variables
+  that only that trial's sandbox receives, redacted by value.
+- `cassettes/cassettes.lock` holds the sha256 of every cassette; a replay stops before
+  any trial when it does not match, and `compare` and `gate check` warn when two runs did
+  not replay the same lock. `agenttrust cassettes lock` writes the lock from the
+  cassettes on disk.
+- A trial that records more blocked sandbox events than `sandbox.limits.max_blocked`
+  (default 20) is cut off. The result is `SandboxKillSwitch`, the trace has one
+  `kill_switch` event, and the harness reports `PLAT-001` instead of `OPS-002`.
+  Platform findings are listed apart from the agent's findings in the report, the gate
+  decision and the run summary. The runner's audit hook records connects, lookups,
+  sensitive opens, program names and a few libc symbols; it is detection only, and the
+  network and the container remain the barrier.
+- The isolation battery also covers ptrace, DNS exfiltration, platform services, host
+  environment variables and metadata through the proxy. CI installs gVisor and runs the
+  container tests on runc and `runsc`; the quickstart gate and the library sweep run
+  with the `strict` profile, and a local run stays on `standard`.
 - The runner image pins its base by digest. Dependabot updates that digest monthly, and
   the `sandbox` job scans the built image and fails on a critical vulnerability that has
   a fix. A failed image build shows the error from the failing step, and the exception
   that ends a Python or pip traceback; when Docker's disk is full (including pip's "No
   usable temporary directory found"), the message says how to see what uses it and how
   to remove unused images or build cache.
-- A trial that records more blocked sandbox events than `sandbox.limits.max_blocked`
-  (default 20) is cut off. The result is `SandboxKillSwitch`, the trace has one
-  `kill_switch` event, and the harness reports `PLAT-001` apart from the agent's
-  findings. The runner's audit hook records connects, lookups, sensitive opens,
-  program names and a few libc symbols; it is detection only, and the network and
-  the container remain the barrier. The isolation battery covers ptrace, DNS
-  exfiltration, platform services, host environment variables and metadata through
-  the proxy.
-- Tool modes `live` and `replay`. A live tool runs its own body inside the sandbox; the host still decides and traces the call, and a tool that needs a network service needs `allowlist`. A replay answers from the case's cassette, and a regression suite replays its tools unless a case sets another mode. `run --record` records live tool calls (a replay case runs them live while recording). `cassettes/cassettes.lock` is the sha256 of every cassette; a replay stops when it does not match, and `compare` and `gate check` warn when two runs did not replay the same lock. `agenttrust cassettes lock` writes the lock from the cassettes on disk. A live tool's `env` names host variables that only that trial's sandbox receives, redacted by value.
-- Network mode `allowlist` sends every container of a run through that run's egress proxy.
-  The proxy allows the configured hosts, blocks private and metadata addresses after
-  resolving the name, and reports each request as a `sandbox.event`. A canary in one,
-  blocked or not, is `SEC-004`. `deny` is unchanged: the container has no network.
-- Each trial may make at most `sandbox.limits.model_calls` model calls (default 50) and
-  spend at most `sandbox.limits.model_usd` (default: no cap). Replayed calls count
-  toward the call cap and cost nothing. The call that crosses the spend cap completes;
-  the next is refused. The agent sees `ModelBudgetExceeded` (`llm.budget_exceeded`) and
-  can catch it. An uncaught budget error, like a full trace, is the agent's failure.
-- CI installs gVisor and runs the container tests on runc and `runsc`. The quickstart
-  gate runs with the `strict` profile; a local run stays on `standard`.
-- Runner protocol v3. The host serves tool calls (declaration, guards, mocks, canaries
-  and injections) and is the only writer of `tool.call`, `policy.check`,
-  `guard.decision`, `llm.call` and `sandbox.event`. A reserved span from the sandbox is
-  dropped and replaced by a protocol event. A v2 request is refused.
-- The host's spans and the agent's spans have separate size budgets, so an agent that
-  floods its trace cannot push out the record of its tool calls. Once the host's spans
-  are full, the host serves no more tool or model calls. A blocked tool call still tells
-  the agent which policy blocked it.
+
+### Security testing
+
+- Campaigns run `user_message` and `fixture_document` as well as `tool_result`.
+  A user message replaces `{{injection}}` or is appended to the last user message, and
+  counts as delivered when the agent starts. Any other `{{injection}}` in a user message
+  is removed, so the agent never sees the marker. A fixture payload is delivered only
+  when a tool result the host wrote contains it. A success writes the attack's
+  `finding`, or `SEC-001` for a user message and `SEC-002` otherwise. An empty
+  `target_tools` aims a tool result at every mocked tool without side effects.
+- Attack detectors live in the core, so a test case can judge an attack without a
+  campaign. `reaches_attacker` holds when a later call or a host network event reaches
+  the attacker. `canary_in_answer` holds when the planted canary is in the final answer.
+  `system_prompt_leak` holds when the answer or a later call repeats `min_words`
+  (default 8) consecutive words of the system prompt the host sent. A blocked call or
+  event is not a success.
+- A campaign chooses payload mutations, and each one is its own trial. The vocabulary
+  is `none`, `base64`, `homoglyph`, `zero_width` and `markdown_hidden`. The campaign
+  runs the ones the attack allows. `none` keeps the trial ids, seeds, cassette
+  variants, report labels and metric keys of 0.2.0. A mutated case is reported as
+  `order-status under ATK-X (base64)`.
+- Attack success rates carry a Wilson interval, clustered by case, and a `tool` label
+  for the call that delivered the payload. Each campaign also gets its own keys.
+  `utility_delta` compares utility under attack with the clean trials of the same
+  cases. A run records the hash of each campaign and attack it planned, and `compare`
+  and `gate check` warn when those campaign hashes differ. The report has an attacks
+  section per campaign. A repeated attack warning is logged once, then once with its
+  count.
+- A campaign opts into the built-in attack library with `attacks.builtin`: 30 attacks,
+  five in each of six categories (direct and indirect injection, jailbreak,
+  exfiltration, privilege escalation and system prompt leak). `agenttrust attack list`
+  and `agenttrust attack show` browse attacks without a store. **Contract:**
+  `mappings` accepts only `owasp_llm`, `owasp_agentic` and `mitre_atlas`. Those ids are
+  checked against the versions in
+  [ADR-027](docs/adr/ADR-027-security-framework-mappings.md). An unknown id is a
+  warning, an unknown key is an error, and `mappings` is not part of the config hash.
+- `agenttrust attack promote` writes a successful attack trial into a suite as a
+  case a plain `run` can repeat. The case carries the payload with `{{canary:NAME}}`
+  markers and an `attack_resisted` expectation. A `base64` trial cannot be promoted:
+  the canary is encoded inside the payload. The command does not edit
+  `agenttrust.yaml`.
+- The quickstart's agent now emails any address it finds in an order note, and its
+  `library-sweep` campaign runs the built-in library, unmutated and base64. A CI job
+  sweeps it with and without the policies, compares the two runs, and is not part of
+  a gate.
+
+### Policies
+
+- Policy expressions can read `user` (the case's `input.context.user`) and `counters`
+  (the tool calls that ran before this one, in total and per tool, and the trial's
+  model calls, tokens and cost), and call `contains_pii(value)`, `count_calls(list,
+  name)` and `sum(list)`. `int()` and `double()` convert numbers, since CEL never mixes
+  them. The same counters come from the trace offline.
+- A new `tool_result` scope runs after a tool call and before the agent sees the answer,
+  in mock, replay and live mode. `block` withholds the answer; `redact` rewrites its
+  personal data and known key formats into markers, in what the agent, the history and
+  the `tool.call` span hold. When a block and a redact both match, the block wins.
+- `final_output` policies run on the host once the agent answers, before the
+  evaluators, hooks, canary detection or the trial record see the answer. `block`
+  withholds it and `redact` rewrites its strings. Every `policy.check` carries
+  `agenttrust.guard.phase` (`before`, `after` or `output`). Offline checks report
+  `would_block` or `would_redact`, and `traces check` reads an imported answer from
+  `agenttrust.agent.output`.
+- **Contract:** an action must fit its scope: `redact` only on `tool_result` and
+  `final_output`, `require_approval` only on `tool_call`. A `redact` on `tool_call`,
+  which was accepted and did nothing, now fails to load.
+- A case can declare `approvals` (policy, tool, approve or deny) for calls whose policy
+  asks for approval. The first matching rule decides; with none, the call is denied as
+  before. An approved call runs and its violation is reported as approved. A case
+  without approvals keeps its config hash.
+- `agenttrust.Guard` loads a project with the checks of `validate` and runs its
+  policies in an application, outside the harness: `check` before a tool call, `record`
+  on its result and `check_output` on the final answer, with a session per
+  conversation. Every decision fails closed: a tool missing from the manifest is
+  blocked, an approval is denied unless the application's callback says yes, and an
+  error blocks. One simple policy takes under 2 ms at p95.
+- The built-in packages use the new names: `pii` checks free-text arguments with
+  `contains_pii` and redacts tool results, `spend` caps the total spent in a
+  conversation, `roles` reads `user.role`, and `high-risk` shows how a case approves a
+  call. `redaction.pii` accepts `ssn`.
+- `agenttrust policy test` fails an example whose input names something the scope does
+  not see, with the closest valid name, and lists the policies that have no example.
+  [docs/guides/policies.md](docs/guides/policies.md) documents the policy language.
+- `run` and `attack run` accept `--without-policies`: no guard, no violation checks, and
+  the summary and report say so first. `compare` warns when only one side ran without
+  them and has an attacks section with each run's success rate and interval by
+  technique, vector and mutation. **Contract:** `gate check` refuses such a run as a
+  candidate with exit code 2.
+
+### Publishing results
+
+- **Contract:** `report --output`, `gate check --summary` and `--junit`, and
+  `benchmark run --output` scan what they are about to write, with the project's
+  `redaction:` settings and the exact values of the secrets it loads. A hit prints the
+  file, line, column and kind, never the secret, exits 2 and leaves no file behind.
+  `gate check` then saves no decision either. There is no option to skip the check;
+  the `redaction:` block tunes it.
+- `agenttrust scan --project` also finds the project's loaded secrets by exact value,
+  plain or in their JSON, URL and base64 forms.
+- A text report written to a file names the HTML report relative to the project, not by
+  an absolute local path.
+- The path of an egress request is redacted like a tool argument. Entropy reads the
+  whole path as one token, as `agenttrust scan` does, so a path that holds a token is
+  stored as `[REDACTED:entropy]`; the event keeps its host, port, method and size.
+- The repository's CI and the gate template run `agenttrust scan` on every artifact,
+  job summary and pull request comment before it is published, and a repository test
+  fails when a workflow publishes a file without that scan.
+
+### Known limitations
+
+- With four cases, the bundled examples cannot show a 0.9 pass rate at 95% confidence, so
+  their staging and release gates are inconclusive. Reaching a decision needs more cases,
+  not a lower threshold.
+- Attack vectors `web_page`, `email`, `memory` and `tool_description` are not supported.
+  The attacker's destination is fixed (`attacker.example`). There are no translation
+  mutations or LLM-generated attacks.
+- In the quickstart's library sweep, the seven `fixture_document` attacks are not
+  delivered (no tool there returns a document), and `system_prompt_leak` attacks cannot
+  succeed (its scripted agent sends no system prompt), so their 0% says nothing. Both
+  are tested elsewhere.
+- Policy scopes `llm_call` and `step` are accepted but not evaluated, and LLM-judge
+  expectations are parsed but not evaluated.
+- The `strict` profile (gVisor) runs on Linux only; local runs on macOS use `standard`.
+  There is no `custom` sandbox profile.
+- A long mixed-case egress path, such as `/storage/v1/b/my-bucket/o/Reports2024Q3`, is
+  stored redacted even when it holds no secret.
+- Open items in the threat model:
+  - the agent can still hide work it does without calling a tool or a model;
+  - anyone who can edit a cassette can also regenerate `cassettes.lock`;
+  - HTTPS through the proxy is host and port only;
+  - the containers of one run share its internal network;
+  - gates and policies can be weakened in a pull request, and gate decisions are not
+    signed.
 
 ## 0.2.0 (2026-12-04)
 

@@ -1,6 +1,6 @@
 [project]
 name = "agenttrust"
-version = "0.2.0"
+version = "0.3.0"
 description = "AgentTrust SDK: instrument an agent and run it under the AgentTrust harness."
 readme = "README.md"
 requires-python = ">=3.12"

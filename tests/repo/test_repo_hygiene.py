@@ -66,6 +66,26 @@ def test_every_ci_action_is_pinned_by_sha() -> None:
     assert missing == []
 
 
+def _pins(path: Path) -> dict[str, set[str]]:
+    pins: dict[str, set[str]] = {}
+    for ref in USES_RE.findall(path.read_text(encoding="utf-8")):
+        if not ref.startswith("./"):
+            action, _, sha = ref.rpartition("@")
+            pins.setdefault(action, set()).add(sha)
+    return pins
+
+
+def test_the_gate_template_pins_the_actions_this_repository_runs() -> None:
+    """Users copy the template, so it must not lag behind the pins this CI exercises."""
+    ours, template = _pins(CI_WORKFLOW), _pins(GATE_TEMPLATE)
+    assert all(len(shas) == 1 for shas in [*ours.values(), *template.values()])
+    shared = ours.keys() & template.keys()
+    assert shared
+    assert {action: template[action] for action in shared} == {
+        action: ours[action] for action in shared
+    }
+
+
 def test_ci_token_is_read_only() -> None:
     workflow = _load_yaml(CI_WORKFLOW)
     assert workflow["permissions"] == {"contents": "read"}
