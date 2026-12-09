@@ -56,6 +56,7 @@ _ATTACK_METRICS = frozenset(
 
 
 __all__ = [
+    "POLICIES_DISABLED_NOTE",
     "build_report",
     "case_stats",
     "expectation_failures",
@@ -65,6 +66,11 @@ __all__ = [
 ]
 
 _WILSON_CONFIDENCE = 0.95
+
+POLICIES_DISABLED_NOTE: Final = (
+    "this run ran without its policies: no guard stopped, redacted or asked about anything, "
+    "and no violation was checked; a gate refuses it"
+)
 
 
 def not_evaluated_notes(records: Sequence[TrialRecord]) -> list[str]:
@@ -407,6 +413,8 @@ def build_report(
     records = sorted(store.iter_trials(run_id), key=lambda record: record.trial.id)
     hashes = {suite.name: suite.config_hash for suite in manifest.suites}
     notes = [*warnings, *_model_warnings(manifest, records)]
+    if manifest.run.policies_disabled:
+        notes.insert(0, POLICIES_DISABLED_NOTE)
 
     suites: list[SuiteResult] = []
     order = _suite_order(manifest, records)

@@ -76,6 +76,8 @@ class RunOptions(ATModel):
     """Plan only cases that failed, or whose attack succeeded, in the last completed run."""
     cassettes_lock: Sha256Digest | None = None
     """Digest of the cassette lock a replay checked before the run started."""
+    without_policies: bool = False
+    """Run with no guard and no policy check, to measure what the policies change."""
 
 
 class RunObserver(Protocol):
@@ -173,6 +175,7 @@ def start_run(
         heartbeat_at=started,
         env=run_env(root=project.root),
         planned_trials=len(plan.trials),
+        policies_disabled=options.without_policies,
     )
     manifest = RunManifest(
         run=run, agent_version=plan.agent_version, suites=plan.suites, config_snapshot=snapshot
@@ -347,7 +350,12 @@ def execute_run(
     if observer is not None:
         observer.run_started(plan)
     runner = TrialRunner(
-        project, store, components, unsafe_local=options.unsafe_local, retries=options.retries
+        project,
+        store,
+        components,
+        unsafe_local=options.unsafe_local,
+        retries=options.retries,
+        policies=not options.without_policies,
     )
     pulse, beater = _start_heartbeat(store, plan.run_id, interval)
     try:

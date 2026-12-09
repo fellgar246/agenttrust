@@ -254,6 +254,13 @@ results; they do not fail the run. `--format json` prints the same, without the 
 The exit code is 0 when every example behaves as declared, 1 when one does not or the
 project has configuration errors, and 2 when the project cannot be read.
 
+## Run without the policies
+
+`agenttrust run --without-policies` and `agenttrust attack run --without-policies`
+skip every guard and the violation check, so you can measure what the policies stop.
+The run records it, its report says so first, and a gate refuses it as a candidate.
+[Attack campaigns](attack-campaigns.md#what-the-policies-stop) compares the two runs.
+
 ## Guard mode
 
 The SDK applies the same files to your own application, outside the harness:

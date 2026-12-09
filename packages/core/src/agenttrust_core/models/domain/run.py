@@ -99,6 +99,9 @@ class Run(ATModel):
     """Set when the run stopped before every planned trial finished."""
     planned_trials: NonNegativeInt | None = None
     """Trials the plan contained. ``None`` on runs stored before this field existed."""
+    policies_disabled: bool = False
+    """The run ran without its policies: no guard around the tool calls and the answer,
+    and no violation checked. A gate refuses such a run as a candidate."""
     env: RunEnv
     metrics: Mapping[str, MetricValue] = Field(default_factory=dict)
     cost: CostSummary = Field(default_factory=CostSummary)

@@ -42,11 +42,16 @@ def align(
     candidate: RunManifest,
     baseline_trials: Sequence[TrialRecord],
     candidate_trials: Sequence[TrialRecord],
+    *,
+    require_paired: bool = True,
 ) -> Alignment:
     """Pair cases by ``(suite, case id)`` and collect the compatibility warnings.
 
+    ``require_paired=False`` accepts two runs that share no clean case, which
+    compare allows when both runs tried attacks.
+
     Raises:
-        CompareError: the runs have no paired case.
+        CompareError: the runs have no paired case and ``require_paired`` is set.
     """
     baseline_trials = functional_trials(baseline_trials)
     candidate_trials = functional_trials(candidate_trials)
@@ -55,7 +60,7 @@ def align(
     paired = tuple(sorted(set(baseline_cases) & set(candidate_cases)))
     baseline_only = tuple(sorted(set(baseline_cases) - set(candidate_cases)))
     candidate_only = tuple(sorted(set(candidate_cases) - set(baseline_cases)))
-    if not paired:
+    if not paired and require_paired:
         raise CompareError(
             "no paired cases "
             f"({len(baseline_only)} only in the baseline, "
@@ -106,7 +111,7 @@ def _warnings(
         if keys:
             listed = ", ".join(f"{suite}/{case_id}" for suite, case_id in keys)
             warnings.append(f"cases only in the {side}: {listed}")
-    if paired < FEW_PAIRED_CASES:
+    if 0 < paired < FEW_PAIRED_CASES:
         warnings.append("few cases: intervals are approximate")
     if baseline.run.sandbox_profile != candidate.run.sandbox_profile:
         warnings.append("sandbox profile differs between runs")

@@ -349,6 +349,20 @@ def test_a_run_that_did_not_complete_exits_2(tmp_path: Path) -> None:
     assert SENTINEL not in result.stderr
 
 
+def test_a_run_without_its_policies_exits_2_and_saves_no_decision(tmp_path: Path) -> None:
+    project = _copy(tmp_path)
+    manifest, records = make_run((_spec("c0", attack=0.0),), project="quickstart")
+    run = manifest.run.model_copy(update={"policies_disabled": True})
+    manifest = manifest.model_copy(update={"run": run})
+    persist(project, (manifest, records))
+    result = _invoke(project, "release", "--run", manifest.run.id, "--no-color")
+    assert result.exit_code == 2
+    assert f"run {manifest.run.id} ran without its policies" in result.stderr
+    assert "--without-policies" in result.stderr
+    assert _decisions(project) == []
+    assert SENTINEL not in result.stderr
+
+
 def test_a_decision_that_cannot_be_saved_is_not_printed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

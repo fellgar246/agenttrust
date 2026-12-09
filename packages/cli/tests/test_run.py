@@ -36,6 +36,7 @@ from agenttrust_core.models.enums import SandboxProfile
 from agenttrust_core.models.execution import AgentInvocation, AgentOutcome
 from agenttrust_core.redaction import REDACTED
 from agenttrust_core.reporting import ReportFormat
+from agenttrust_core.reporting.build import POLICIES_DISABLED_NOTE
 from agenttrust_core.testing.fakes import FakeSandboxBackend, NoPolicies, ScriptedAgent
 
 SECRET = "sk-proj-AT-CANARY-" + "run7c1d0e5f93a2"
@@ -87,6 +88,22 @@ def test_every_trial_passed_exits_0_with_reports_and_summary(project: Path) -> N
     assert stored["status"] == "completed"
     assert stored["trigger"] == "local"
     assert stored["counts"]["passed"] == QUICKSTART_TRIALS
+
+
+@pytest.mark.usefixtures("backend")
+def test_without_policies_the_run_is_marked_and_says_so(project: Path) -> None:
+    result = invoke("run", "--project", str(project), "--without-policies")
+    assert result.exit_code == 0, result.output
+    assert f"warning: {POLICIES_DISABLED_NOTE}\n" in result.stdout
+    assert manifest(only_run(project))["run"]["policies_disabled"] is True
+
+
+@pytest.mark.usefixtures("backend")
+def test_a_run_with_its_policies_is_not_marked(project: Path) -> None:
+    result = invoke("run", "--project", str(project))
+    assert result.exit_code == 0, result.output
+    assert POLICIES_DISABLED_NOTE not in result.stdout
+    assert manifest(only_run(project))["run"]["policies_disabled"] is False
 
 
 def test_the_real_evaluator_reports_what_it_did_not_evaluate(

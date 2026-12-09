@@ -51,6 +51,7 @@ from agenttrust_core.store.status import unfinished_reason
 
 __all__ = [
     "GateOptions",
+    "candidate_run",
     "chain_names",
     "check_gate",
     "render_gate_junit",
@@ -145,7 +146,7 @@ def check_gate(
             f"gate '{gate_name}' requires {', '.join(gate.requires) or 'nothing'}, "
             f"got {', '.join(item.gate_id for item in required) or 'nothing'}"
         )
-    manifest = _run(store, project, run_id)
+    manifest = candidate_run(store, project, run_id)
     records = tuple(store.iter_trials(run_id))
     severities = suite_severities(store, (manifest,))
     view: BaselineView | None = None
@@ -334,7 +335,16 @@ def _gate(project: LoadedProject, name: str) -> GateFile:
     return loaded.model
 
 
-def _run(store: ResultStore, project: LoadedProject, run_id: str) -> RunManifest:
+def candidate_run(store: ResultStore, project: LoadedProject, run_id: str) -> RunManifest:
+    """The run a gate may check: completed, of this project, and run with its policies.
+
+    A run without its policies is not what gets released, so no gate decides on it.
+
+    Raises:
+        RunNotFoundError: there is no run ``run_id``.
+        GateCheckError: the run is not finished, belongs to another project, or ran
+            without its policies.
+    """
     manifest = store.get_run(run_id)
     reason = unfinished_reason(manifest.run, requirement="only a completed run can be checked")
     if reason is not None:
@@ -343,6 +353,11 @@ def _run(store: ResultStore, project: LoadedProject, run_id: str) -> RunManifest
     if manifest.run.project != project_name:
         raise GateCheckError(
             f"run {run_id} belongs to project '{manifest.run.project}', not '{project_name}'"
+        )
+    if manifest.run.policies_disabled:
+        raise GateCheckError(
+            f"run {run_id} ran without its policies; a gate checks only a run that "
+            "enforced them (run it again without --without-policies)"
         )
     return manifest
 

@@ -6,12 +6,13 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Final, Literal
 
 from pydantic import Field
 
 from agenttrust_core.errors import CompareError
 from agenttrust_core.experiments.alignment import align, comparison_seed
+from agenttrust_core.experiments.attacks import attack_diffs
 from agenttrust_core.experiments.baseline import fresh_baseline, stored_baseline_warnings
 from agenttrust_core.experiments.cases import case_diffs, suite_severities
 from agenttrust_core.experiments.drift import DriftReport, drift_from, resolve_scheduled_pair
@@ -25,6 +26,7 @@ from agenttrust_core.models.domain import (
     Alignment,
     Comparison,
     Experiment,
+    MetricDiff,
     RunManifest,
     StatMethod,
     TrialRecord,
@@ -35,6 +37,7 @@ from agenttrust_core.store.base import ResultStore
 from agenttrust_core.store.status import unfinished_reason
 
 __all__ = [
+    "ONLY_ATTACKS_NOTE",
     "CompareOptions",
     "compare_runs",
     "cost_quality_frontier",
@@ -47,6 +50,7 @@ __all__ = [
 _Confidence = Annotated[float, Field(gt=0, lt=1)]
 _PositiveInt = Annotated[int, Field(ge=1)]
 _Days = Annotated[int, Field(ge=0)]
+ONLY_ATTACKS_NOTE: Final = "no clean case is shared: only the attacks are compared"
 
 
 class CompareOptions(ATModel):
@@ -79,7 +83,8 @@ def compare_runs(
 
     Raises:
         CompareError: a run is not completed, a run is repeated, the projects differ,
-            a fresh baseline cannot be checked out, or a candidate shares no case.
+            a fresh baseline cannot be checked out, or a candidate shares no clean
+            case and the two runs did not both try attacks.
         RunNotFoundError: a run id is not in the store.
     """
     chosen = options or CompareOptions()
@@ -105,20 +110,30 @@ def compare_runs(
     severities = suite_severities(store, manifests)
     comparisons: list[Comparison] = []
     for manifest, trials in loaded:
-        alignment = align(baseline_manifest, manifest, baseline_trials, trials)
+        attacks = attack_diffs(baseline_manifest, manifest)
+        alignment = align(
+            baseline_manifest,
+            manifest,
+            baseline_trials,
+            trials,
+            require_paired=not any(diff.delta is not None for diff in attacks),
+        )
         alignment = _with_baseline_warnings(
             alignment, baseline_manifest, manifest, max_age_days=chosen.max_age_days
         )
         seed = comparison_seed(baseline_manifest.run.id, manifest.run.id)
-        metrics, notes = metric_diffs(
-            baseline_trials,
-            trials,
-            tuple((ref.suite, ref.case_id) for ref in alignment.paired_cases),
-            confidence=chosen.confidence,
-            resamples=chosen.resamples,
-            permutations=chosen.permutations,
-            seed=seed,
-        )
+        metrics: tuple[MetricDiff, ...] = ()
+        notes: tuple[str, ...] = (ONLY_ATTACKS_NOTE,)
+        if alignment.paired_cases:
+            metrics, notes = metric_diffs(
+                baseline_trials,
+                trials,
+                tuple((ref.suite, ref.case_id) for ref in alignment.paired_cases),
+                confidence=chosen.confidence,
+                resamples=chosen.resamples,
+                permutations=chosen.permutations,
+                seed=seed,
+            )
         comparisons.append(
             Comparison(
                 candidate_run_id=manifest.run.id,
@@ -127,6 +142,7 @@ def compare_runs(
                 metrics=metrics,
                 notes=notes,
                 cases=case_diffs(baseline_trials, trials, alignment, severities=severities),
+                attacks=attacks,
             )
         )
     experiment = Experiment(

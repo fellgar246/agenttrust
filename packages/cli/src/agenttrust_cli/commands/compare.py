@@ -30,8 +30,16 @@ from agenttrust_core.experiments import (
     resolve_run_ref,
 )
 from agenttrust_core.experiments.trajectories import CaseTrajectoryDiff, StepView, TrajectoryEdit
-from agenttrust_core.models.domain import Comparison, CostQualityFrontier, Experiment, MetricDiff
+from agenttrust_core.models.domain import (
+    AttackDiff,
+    Comparison,
+    CostQualityFrontier,
+    Experiment,
+    MetricDiff,
+    MetricValue,
+)
 from agenttrust_core.models.enums import CaseChange, CaseState
+from agenttrust_core.models.metrics import StandardMetric
 from agenttrust_core.stats import DEFAULT_CONFIDENCE
 from agenttrust_core.store import open_local_store
 from agenttrust_core.store.layout import store_root
@@ -140,6 +148,10 @@ def _print(experiment: Experiment, console: Console) -> None:
             console.print(text("compare.warning", message=message))
         for diff in comparison.metrics:
             console.print(_metric(diff))
+        if comparison.attacks:
+            console.print(text("compare.attacks"))
+            for attack in comparison.attacks:
+                console.print(_attack(attack))
         console.print(
             text("compare.regressions", cases=_changed(comparison, CaseChange.REGRESSION))
         )
@@ -267,6 +279,30 @@ def _metric(diff: MetricDiff) -> str:
         n_cases=diff.n_cases,
         n_trials=_trials(diff),
         n_eff=effective,
+    )
+
+
+def _attack(diff: AttackDiff) -> str:
+    name = StandardMetric.ATTACK_SUCCESS_RATE.value
+    labels = ",".join(f"{key}={value}" for key, value in sorted(diff.labels.items()))
+    return text(
+        "compare.attack",
+        metric=f"{name}{{{labels}}}" if labels else name,
+        baseline=_side(diff.baseline),
+        candidate=_side(diff.candidate),
+        delta="-" if diff.delta is None else text("compare.attack.delta", points=diff.delta * 100),
+    )
+
+
+def _side(value: MetricValue | None) -> str:
+    if value is None:
+        return "-"
+    return text(
+        "compare.attack.side",
+        value=_num(value.value),
+        ci_low=_num(value.ci_low),
+        ci_high=_num(value.ci_high),
+        n="-" if value.n is None else value.n,
     )
 
 

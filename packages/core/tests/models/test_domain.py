@@ -56,7 +56,7 @@ def test_every_public_entity_has_a_roundtrip_strategy() -> None:
         "TrialResult", "ViolationEntry",
     }  # fmt: skip
     nested_only |= {  # parts of Experiment
-        "Alignment", "CaseDiff", "CaseOutcome", "CaseRef", "Comparison",
+        "Alignment", "AttackDiff", "CaseDiff", "CaseOutcome", "CaseRef", "Comparison",
         "CostQualityFrontier", "FrontierPoint", "MetricDiff", "StatMethod",
     }  # fmt: skip
     nested_only |= {  # parts of BenchmarkResult, covered by its strategy

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from pathlib import Path
 
+from experiment_runs import TrialSpec, make_run, persist
 from report_runs import ATTACK, CAMPAIGN, StoredRun, add_attacked_trials
 
 from agenttrust_core.config import LoadOptions, load_project_or_raise
@@ -13,6 +15,7 @@ from agenttrust_core.models.enums import FindingCategory, Mutation, RunStatus, S
 from agenttrust_core.models.ids import new_id
 from agenttrust_core.reporting import build_report, expectation_failures, render_html, render_junit
 from agenttrust_core.reporting.build import (
+    POLICIES_DISABLED_NOTE,
     not_evaluated_notes,
     unevaluated_scope_notes,
 )
@@ -365,3 +368,12 @@ def test_platform_findings_are_listed_apart(stored_run: StoredRun) -> None:
     junit = render_junit(report).decode("utf-8")
     assert "PLAT-001" not in junit
     assert "findings: OPS-002" in junit
+
+
+def test_a_run_without_its_policies_says_so_first(tmp_path: Path) -> None:
+    manifest, records = make_run((TrialSpec("a"),))
+    run = manifest.run.model_copy(update={"policies_disabled": True})
+    store = persist(tmp_path, (manifest.model_copy(update={"run": run}), records))
+    report = build_report(store, manifest.run.id, warnings=("another note",))
+    assert report.warnings[:2] == (POLICIES_DISABLED_NOTE, "another note")
+    assert report.run.policies_disabled is True

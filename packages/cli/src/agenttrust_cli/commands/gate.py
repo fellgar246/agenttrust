@@ -42,6 +42,7 @@ from agenttrust_core.experiments import resolve_run_ref
 from agenttrust_core.experiments.baseline import fresh_baseline
 from agenttrust_core.gates import (
     GateOptions,
+    candidate_run,
     chain_names,
     check_gate,
     render_gate_junit,
@@ -116,6 +117,7 @@ def gate_check(
         raise fail(errors, text("error.unreadable", path=path, reason=error.strerror)) from None
     try:
         run_id = resolve_run_ref(store, run)
+        candidate_run(store, result.project, run_id)  # before a fresh baseline spends anything
         decided: dict[str, GateDecision] = {}
         for name in chain_names(result.project, gate):
             model = result.project.gates[name].model

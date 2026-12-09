@@ -71,6 +71,9 @@ def attack_run(
     unsafe_local: Annotated[
         bool, typer.Option("--unsafe-local", help=text("option.unsafe_local"))
     ] = False,
+    without_policies: Annotated[
+        bool, typer.Option("--without-policies", help=text("option.without_policies"))
+    ] = False,
     strict_env: Annotated[
         bool, typer.Option("--strict-env", help=text("option.strict_env"))
     ] = False,
@@ -95,6 +98,7 @@ def attack_run(
         no_color=no_color,
         campaigns=(campaign,),
         include_suites=False,
+        without_policies=without_policies,
     )
 
 

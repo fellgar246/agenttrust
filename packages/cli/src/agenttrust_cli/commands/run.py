@@ -302,6 +302,9 @@ def run(
     unsafe_local: Annotated[
         bool, typer.Option("--unsafe-local", help=text("option.unsafe_local"))
     ] = False,
+    without_policies: Annotated[
+        bool, typer.Option("--without-policies", help=text("option.without_policies"))
+    ] = False,
     strict_env: Annotated[
         bool, typer.Option("--strict-env", help=text("option.strict_env"))
     ] = False,
@@ -331,6 +334,7 @@ def run(
         lenient_env=lenient_env,
         no_color=no_color,
         campaigns=tuple(campaign or ()),
+        without_policies=without_policies,
         include_suites=True,
         record=record,
         model_mode=model_mode,
@@ -467,6 +471,7 @@ def execute(
     budget_tokens: int | None = None,
     retries: int = 2,
     last_failed: bool = False,
+    without_policies: bool = False,
 ) -> None:
     """Shared body of ``agenttrust run`` and ``agenttrust attack run``."""
     formats = parse_formats(report)
@@ -518,6 +523,7 @@ def execute(
         replay=models == "replay",
         retries=retries,
         last_failed=last_failed,
+        without_policies=without_policies,
     )
 
     gateway = model_gateway(loaded, models, seed, key)

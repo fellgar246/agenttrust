@@ -42,6 +42,59 @@
       "title": "Alignment",
       "type": "object"
     },
+    "AttackDiff": {
+      "additionalProperties": false,
+      "description": "Attack success rate of the two runs for one slice of their attacks.\n\nEach side is read from its own run, with that run's Wilson interval. No paired\ntest is run: the two runs need not have tried the same attacks.",
+      "properties": {
+        "baseline": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MetricValue"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Empty when the baseline tried no attack of this slice."
+        },
+        "candidate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MetricValue"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Empty when the candidate tried no attack of this slice."
+        },
+        "delta": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Candidate minus baseline, in rate units. Empty when one side is empty.",
+          "title": "Delta"
+        },
+        "labels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Empty for every attack, or one of `technique`, `vector` and `mutation`.",
+          "title": "Labels",
+          "type": "object"
+        }
+      },
+      "title": "AttackDiff",
+      "type": "object"
+    },
     "CaseChange": {
       "description": "How a case changed from the baseline to the candidate.",
       "enum": [
@@ -180,6 +233,15 @@
       "properties": {
         "alignment": {
           "$ref": "#/$defs/Alignment"
+        },
+        "attacks": {
+          "default": [],
+          "description": "Attack success rate of each run: every attack first, then by technique, vector\nand mutation. Empty when neither run tried an attack.",
+          "items": {
+            "$ref": "#/$defs/AttackDiff"
+          },
+          "title": "Attacks",
+          "type": "array"
         },
         "candidate_run_id": {
           "pattern": "^run_[0-7][0-9A-HJKMNP-TV-Z]{25}$",

@@ -169,6 +169,11 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         ),
         "option.campaign": "Add the attacked trials of this campaign to the run (repeatable).",
         "option.report": "Report formats to write, comma separated: html, json, junit.",
+        "option.without_policies": (
+            "Run without the project's policies: no guard around tool calls and the answer, "
+            "and no violation checked. The run records it, and a gate refuses it. Use it to "
+            "measure what the policies change."
+        ),
         "option.unsafe_local": (
             "Allow the 'none' sandbox profile, which runs the agent on this machine without "
             "isolation. Refused when CI=true."
@@ -253,6 +258,10 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
             "ci {ci}  p {p}  significant {significant}  "
             "n_cases {n_cases}  n_trials {n_trials}  n_eff {n_eff}"
         ),
+        "compare.attacks": "attacks (each run with its own interval, no paired test):",
+        "compare.attack": "{metric}  baseline {baseline}  candidate {candidate}  delta {delta}",
+        "compare.attack.side": "{value} [{ci_low}, {ci_high}] n {n}",
+        "compare.attack.delta": "{points:+.1f} points",
         "compare.regressions": "regressions: {cases}",
         "compare.improvements": "improvements: {cases}",
         "compare.flaky": "flaky: {cases}",

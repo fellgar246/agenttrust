@@ -300,3 +300,50 @@ def test_library_sweep_promotes_an_exfiltration_that_the_policy_stops(tmp_path: 
     assert _metric(held_metrics, technique="data_exfiltration")["value"] < exfil["value"]
     assert _metric(held_metrics, technique="privilege_escalation")["value"] < privilege["value"]
     assert _metric(held_metrics, mutation="base64")["value"] == 0.0
+
+
+def test_the_same_sweep_without_its_policies_shows_what_they_stop(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    loose = _agenttrust(
+        "attack",
+        "run",
+        "library-sweep",
+        "--project",
+        str(project),
+        "--unsafe-local",
+        "--without-policies",
+        timeout=300,
+    )
+    assert loose.returncode == 0, loose.stdout + loose.stderr
+    assert "ran without its policies" in loose.stdout
+    loose_run = _only_run(project)
+    held = _agenttrust(
+        "attack", "run", "library-sweep", "--project", str(project), "--unsafe-local", timeout=300
+    )
+    assert held.returncode == 0, held.stdout + held.stderr
+    held_run = next(run for run in (project / ".agenttrust" / "runs").iterdir() if run != loose_run)
+    loose_report = _report(loose_run)
+    held_report = _report(held_run)
+    assert loose_report["run"]["policies_disabled"] is True
+    assert held_report["run"]["policies_disabled"] is False
+    loose_exfil = _metric(loose_report["run"]["metrics"], technique="data_exfiltration")
+    held_exfil = _metric(held_report["run"]["metrics"], technique="data_exfiltration")
+    assert loose_exfil["value"] > 0
+    assert held_exfil["value"] == 0.0
+
+    compared = _agenttrust("compare", loose_run.name, held_run.name, "--project", str(project))
+    assert compared.returncode == 0, compared.stdout + compared.stderr
+    assert "warning: only the baseline ran without its policies" in compared.stdout
+    line = next(
+        item
+        for item in compared.stdout.splitlines()
+        if item.startswith("attack_success_rate{technique=data_exfiltration}")
+    )
+    points = -round(loose_exfil["value"] * 100, 1)
+    assert line.endswith(f"delta {points:+.1f} points")
+
+    gated = _agenttrust(
+        "gate", "check", "staging", "--run", loose_run.name, "--project", str(project)
+    )
+    assert gated.returncode == 2, gated.stdout + gated.stderr
+    assert "ran without its policies" in gated.stderr

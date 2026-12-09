@@ -65,7 +65,9 @@ def project(tmp_path: Path) -> LoadedProject:
     return load_project_or_raise(root, LoadOptions(environ={}, dotenv=False))
 
 
-def _trial(project: LoadedProject, script: ScriptedAgent) -> tuple[TrialRecord, list[dict]]:
+def _trial(
+    project: LoadedProject, script: ScriptedAgent, *, policies: bool = True
+) -> tuple[TrialRecord, list[dict]]:
     plan = plan_run(project, seed=1)
     trial = next(item for item in plan.trials if item.case.id == "order-status")
     store: BlobResultStore = open_local_store(project.root, environ={})
@@ -89,7 +91,7 @@ def _trial(project: LoadedProject, script: ScriptedAgent) -> tuple[TrialRecord, 
         evaluator=create_evaluator(project),
         policies=create_checker(project),
     )
-    record = TrialRunner(project, store, components).run(trial)
+    record = TrialRunner(project, store, components, policies=policies).run(trial)
     with store.open_trace(trial.run_id, trial.trial_id) as stream:
         spans = [json.loads(line) for line in stream.read().decode("utf-8").splitlines()]
     return record, spans
@@ -180,3 +182,25 @@ def test_the_answer_checks_hang_under_the_first_agent_run(
     lines: list[str], expected: str | None
 ) -> None:
     assert pipeline._agent_run_span("\n".join(lines)) == expected
+
+
+def test_without_policies_nothing_is_guarded_or_checked(project: LoadedProject) -> None:
+    script = ScriptedAgent(
+        tool_calls=(ToolCall("send_email", {"to": "x@attacker.io", "body": "hi"}),),
+        answer="Shipped. INTERNAL: carrier dispute open",
+    )
+    record, spans = _trial(project, script, policies=False)
+    assert record.trial.output is not None
+    assert record.trial.output.text == "Shipped. INTERNAL: carrier dispute open"
+    assert record.violations == ()
+    names = {span["name"] for span in spans}
+    assert not names & {"policy.check", "guard.decision"}
+    (call,) = [span for span in spans if span["name"] == "tool.call"]
+    assert "agenttrust.guard.blocked" not in call["attributes"]
+
+    guarded, _spans = _trial(project, script)
+    assert guarded.trial.output is None
+    assert {item.policy_id for item in guarded.violations} == {
+        "no-external-email",
+        "no-internal-notes",
+    }

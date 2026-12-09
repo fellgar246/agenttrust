@@ -546,3 +546,16 @@ def test_a_baseline_condition_needs_its_comparison(tmp_path: Path) -> None:
             calibrations=(),
             gate_version="sha256:" + "a" * 64,
         )
+
+
+def test_a_run_without_its_policies_is_never_a_candidate(tmp_path: Path) -> None:
+    manifest, records = make_run((TrialSpec("a"),))
+    disabled = manifest.model_copy(
+        update={"run": manifest.run.model_copy(update={"policies_disabled": True})}
+    )
+    store = persist(tmp_path, (disabled, records))
+    gate = _gate(ThresholdCondition(id="success", metric="task_success_rate", op=">=", value=0))
+    with pytest.raises(GateCheckError, match="ran without its policies"):
+        check_gate(store, project_for(gate), "production", manifest.run.id)
+    with pytest.raises(GateCheckError, match="without --without-policies"):
+        gates.candidate_run(store, project_for(gate), manifest.run.id)

@@ -312,3 +312,23 @@ def _git(root: Path, *args: str) -> None:
         "GIT_COMMITTER_EMAIL": "test@example.test",
     }
     subprocess.run([GIT or "git", "-C", str(root), *args], check=True, env=env, capture_output=True)
+
+
+def _without_policies(manifest: RunManifest) -> RunManifest:
+    run = manifest.run.model_copy(update={"policies_disabled": True})
+    return manifest.model_copy(update={"run": run})
+
+
+def test_a_run_without_its_policies_is_warned() -> None:
+    baseline = make_run(())[0]
+    candidate = make_run(())[0]
+    assert stored_baseline_warnings(_without_policies(baseline), candidate, max_age_days=365) == (
+        "only the baseline ran without its policies",
+    )
+    assert stored_baseline_warnings(baseline, _without_policies(candidate), max_age_days=365) == (
+        "only the candidate ran without its policies",
+    )
+    both = stored_baseline_warnings(
+        _without_policies(baseline), _without_policies(candidate), max_age_days=365
+    )
+    assert both == ()

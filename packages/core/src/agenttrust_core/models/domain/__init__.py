@@ -28,6 +28,7 @@ from agenttrust_core.models.domain.benchmark import (
 from agenttrust_core.models.domain.case import TestCase
 from agenttrust_core.models.domain.experiment import (
     Alignment,
+    AttackDiff,
     CaseDiff,
     CaseOutcome,
     CaseRef,
@@ -86,6 +87,7 @@ __all__ = [
     "AgentVersionId",
     "Alignment",
     "AttackBreakdown",
+    "AttackDiff",
     "AttackRateRow",
     "BenchmarkResult",
     "BenchmarkRun",

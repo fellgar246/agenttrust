@@ -68,6 +68,32 @@ there. It does not decode base64 and it does not read anything except the note, 
 `mutation=base64` stays at zero and the other categories do not land. With the
 policy, the email is blocked and those two rates drop.
 
+## What the policies stop
+
+`--without-policies`, on `agenttrust run` and `agenttrust attack run`, runs the same
+trials with no guard around the tool calls and the answer, and no violation check.
+Run the sweep both ways and compare them:
+
+```bash
+uv run agenttrust attack run library-sweep --project examples/quickstart --without-policies
+uv run agenttrust tag set without-policies <run_id> --project examples/quickstart
+uv run agenttrust attack run library-sweep --project examples/quickstart
+uv run agenttrust compare tag:without-policies latest --project examples/quickstart
+```
+
+`compare` prints an attacks section: one line per slice, every attack first, then
+each technique, vector and mutation. Each side shows its rate, its Wilson interval
+and the delivered trials, and the last column is the difference in points:
+
+```
+attack_success_rate{technique=data_exfiltration}  baseline 0.125 [0.04344, 0.31] n 24  candidate 0 [0, 0.138] n 24  delta -12.5 points
+```
+
+No paired test is run: the two runs need not have tried the same attacks. A slice
+only one run tried shows `-` on the other side. The comparison warns that one run
+ran without its policies, the report of that run says so first, and `gate check`
+refuses it as a candidate with exit code 2.
+
 ## Promoting a trial
 
 A successful attack is a finding in one run. `agenttrust attack promote` writes it

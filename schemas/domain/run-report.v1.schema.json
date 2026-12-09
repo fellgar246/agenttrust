@@ -1001,6 +1001,12 @@
           "description": "Trials the plan contained. `None` on runs stored before this field existed.",
           "title": "Planned Trials"
         },
+        "policies_disabled": {
+          "default": false,
+          "description": "The run ran without its policies: no guard around the tool calls and the answer,\nand no violation checked. A gate refuses such a run as a candidate.",
+          "title": "Policies Disabled",
+          "type": "boolean"
+        },
         "policy_set_versions": {
           "additionalProperties": {
             "pattern": "^sha256:[0-9a-f]{64}$",

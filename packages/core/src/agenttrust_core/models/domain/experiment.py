@@ -106,6 +106,31 @@ class MetricDiff(ATModel):
         return self
 
 
+class AttackDiff(ATModel):
+    """Attack success rate of the two runs for one slice of their attacks.
+
+    Each side is read from its own run, with that run's Wilson interval. No paired
+    test is run: the two runs need not have tried the same attacks.
+    """
+
+    labels: Mapping[str, str] = Field(default_factory=dict)
+    """Empty for every attack, or one of ``technique``, ``vector`` and ``mutation``."""
+    baseline: MetricValue | None = None
+    """Empty when the baseline tried no attack of this slice."""
+    candidate: MetricValue | None = None
+    """Empty when the candidate tried no attack of this slice."""
+    delta: FiniteFloat | None = None
+    """Candidate minus baseline, in rate units. Empty when one side is empty."""
+
+    @model_validator(mode="after")
+    def _delta_needs_both_sides(self) -> Self:
+        if self.baseline is None and self.candidate is None:
+            raise ValueError("an attack difference needs at least one run")
+        if (self.delta is None) != (self.baseline is None or self.candidate is None):
+            raise ValueError("delta is set exactly when both runs are present")
+        return self
+
+
 class Comparison(ATModel):
     """One candidate run compared with the baseline."""
 
@@ -116,6 +141,9 @@ class Comparison(ATModel):
     metrics: tuple[MetricDiff, ...] = ()
     cases: tuple[CaseDiff, ...] = ()
     """Per-case changes. Empty when cases were not classified."""
+    attacks: tuple[AttackDiff, ...] = ()
+    """Attack success rate of each run: every attack first, then by technique, vector
+    and mutation. Empty when neither run tried an attack."""
     notes: tuple[str, ...] = ()
     """Why a metric was left out. Names the metric, never a trial's contents."""
 

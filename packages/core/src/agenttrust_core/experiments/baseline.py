@@ -54,6 +54,9 @@ def stored_baseline_warnings(
         warnings.append("baseline and candidate replayed different cassettes")
     elif (base_lock is None) != (candidate_lock is None):
         warnings.append("only one of baseline and candidate replayed from cassettes")
+    if baseline.run.policies_disabled != candidate.run.policies_disabled:
+        which = "baseline" if baseline.run.policies_disabled else "candidate"
+        warnings.append(f"only the {which} ran without its policies")
     shared = set(baseline.run.campaign_versions) & set(candidate.run.campaign_versions)
     for name in sorted(shared):
         if baseline.run.campaign_versions[name] != candidate.run.campaign_versions[name]:

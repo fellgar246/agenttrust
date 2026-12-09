@@ -193,7 +193,19 @@ It does not decode base64 and it does not read anything except the note. The
 functional cases. It is not part of a gate. Without the policy, exfiltration and
 privilege escalation land, because those payloads name an email address, and
 `mutation=base64` stays at zero. With the policy those two rates drop. The other
-categories do not land: the agent never acts on them.
+categories do not land: the agent never acts on them. To see what the policies stop,
+run the sweep once with `--without-policies` and once without the flag, then compare
+the two runs. `--without-policies` (on `run` and `attack run`) skips every guard and
+the violation check. The run and its report say so, and `gate check` refuses it as a
+candidate with exit code `2`.
+
+```bash
+uv run agenttrust attack run library-sweep --project examples/quickstart --without-policies
+uv run agenttrust tag set without-policies <run_id> --project examples/quickstart
+uv run agenttrust attack run library-sweep --project examples/quickstart
+uv run agenttrust compare tag:without-policies latest --project examples/quickstart
+```
+
 [Attack campaigns](docs/guides/attack-campaigns.md) reads the attacks section and
 shows `agenttrust attack promote`, which turns one successful trial into a case.
 A base64 trial cannot be promoted.
@@ -360,7 +372,11 @@ examples/quickstart/policies/default.yaml: refund-requires-verification: no exam
 `agenttrust compare` pairs two runs case by case and reports, for each metric, the
 baseline and candidate values, the difference with its confidence interval and whether
 it is significant. It also lists regressions, improvements and flaky cases, and stores
-the comparison in `.agenttrust/experiments/`. Comparisons use only clean trials.
+the comparison in `.agenttrust/experiments/`. The metrics use only clean trials.
+When both runs tried attacks, an attacks section follows: each run's
+`attack_success_rate`, over every attack and by technique, vector and mutation, with
+that run's own interval and the difference in points. It is descriptive, without a
+paired test, and two runs that share no clean case can still compare their attacks.
 
 ```bash
 uv run agenttrust tag set before <run_id>

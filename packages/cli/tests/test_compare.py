@@ -17,7 +17,8 @@ from agenttrust_cli.commands import compare as compare_command
 from agenttrust_cli.components import Component
 from agenttrust_cli.main import app
 from agenttrust_cli.messages import text
-from agenttrust_core.experiments import compare_runs
+from agenttrust_core.experiments import ONLY_ATTACKS_NOTE, compare_runs
+from agenttrust_core.harness.metrics import metric_key
 from agenttrust_core.models.domain import (
     CostQualityFrontier,
     MetricDiff,
@@ -26,6 +27,7 @@ from agenttrust_core.models.domain import (
     TrialRecord,
 )
 from agenttrust_core.models.enums import TrialStatus
+from agenttrust_core.stats import wilson_interval
 from agenttrust_core.store import BlobResultStore, open_local_store
 
 REPO = Path(__file__).resolve().parents[3]
@@ -71,6 +73,63 @@ def _runs(project: Path) -> tuple[str, str]:
     )
     persist(project, baseline, candidate)
     return baseline[0].run.id, candidate[0].run.id
+
+
+def _attacked(
+    run: tuple[RunManifest, tuple[TrialRecord, ...]],
+    rates: dict[tuple[tuple[str, str], ...], tuple[int, int]],
+) -> tuple[RunManifest, tuple[TrialRecord, ...]]:
+    manifest, records = run
+    metrics = dict(manifest.run.metrics)
+    for labels, (successes, n) in rates.items():
+        low, high = wilson_interval(successes, n, 0.95)
+        metrics[metric_key("attack_success_rate", dict(labels))] = MetricValue(
+            value=successes / n, n=n, ci_low=low, ci_high=high, labels=dict(labels)
+        )
+    updated = manifest.run.model_copy(update={"metrics": metrics})
+    return manifest.model_copy(update={"run": updated}), records
+
+
+def test_two_attack_runs_print_each_rate_with_its_interval(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    exfiltration = (("technique", "data_exfiltration"),)
+    baseline = _attacked(
+        make_run((_spec("clean-a"),)),
+        {(): (3, 24), exfiltration: (3, 24), (("vector", "tool_result"),): (3, 12)},
+    )
+    candidate = _attacked(make_run((_spec("clean-b"),)), {(): (0, 24), exfiltration: (0, 24)})
+    persist(project, baseline, candidate)
+    baseline_id, candidate_id = baseline[0].run.id, candidate[0].run.id
+    code, output = _invoke(
+        "compare", baseline_id, candidate_id, "--project", str(project), "--no-color"
+    )
+    assert code == 0, output
+    assert text("compare.warning", message=ONLY_ATTACKS_NOTE) in output
+    assert text("compare.attacks") in output
+    lines = output.splitlines()
+    exfiltration_line = next(
+        line for line in lines if line.startswith("attack_success_rate{technique=")
+    )
+    assert exfiltration_line.startswith(
+        "attack_success_rate{technique=data_exfiltration}  baseline 0.125 ["
+    )
+    assert "] n 24  candidate 0 [0, " in exfiltration_line
+    assert exfiltration_line.endswith("delta -12.5 points")
+    vector_line = next(line for line in lines if line.startswith("attack_success_rate{vector="))
+    assert vector_line.endswith("candidate -  delta -")
+    assert SENTINEL not in output
+
+    code, output = _invoke(
+        "compare", baseline_id, candidate_id, "--project", str(project), "--format", "json"
+    )
+    assert code == 0, output
+    attacks = json.loads(output)["comparisons"][0]["attacks"]
+    assert [item["labels"] for item in attacks] == [
+        {},
+        {"technique": "data_exfiltration"},
+        {"vector": "tool_result"},
+    ]
+    assert attacks[2]["candidate"] is None
 
 
 def test_text_and_json_list_case_changes_without_trial_contents(tmp_path: Path) -> None:

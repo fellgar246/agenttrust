@@ -247,13 +247,16 @@ class TrialRunner:
         max_trace_bytes: int = MAX_TRACE_BYTES,
         retries: int = 2,
         sleep: Callable[[float], None] | None = None,
+        policies: bool = True,
     ) -> None:
+        """``policies`` false runs every trial without guards and without the checker."""
         self._project = project
         self._store = store
         self._components = components
         self._unsafe_local = unsafe_local
         self._max_trace_bytes = max_trace_bytes
         self._retries = retries
+        self._policies = policies
         self._sleep = time.sleep if sleep is None else sleep
         # Evaluators keep the exact-value redactor. Persistence uses every layer, and
         # ``components.redactor`` runs last.
@@ -493,7 +496,7 @@ class TrialRunner:
                 for injection in setup.injections
                 if injection.vector is AttackVector.FIXTURE_DOCUMENT
             ),
-            guards=create_guards(invocation.policies, self._project.root),
+            guards=create_guards(invocation.policies, self._project.root) if self._policies else (),
             load_cassette=load,
             recorder=recorder,
             attempt=trial.attempt,
@@ -554,14 +557,15 @@ class TrialRunner:
             scores.extend(outcome.scores)
             scores.extend(self._expectation_scores(trial, outcome.failed_expectations, setup))
             findings.extend(outcome.findings)
-            violations = self._stage(
-                "policies",
-                self._components.policies.check,
-                trajectory,
-                trial.case,
-                ctx,
-                base.output,
-            )
+            if self._policies:
+                violations = self._stage(
+                    "policies",
+                    self._components.policies.check,
+                    trajectory,
+                    trial.case,
+                    ctx,
+                    base.output,
+                )
             findings.extend(self._leaks(trial, setup, trajectory, base.output))
             for hook in self._components.hooks:
                 extra = self._stage(

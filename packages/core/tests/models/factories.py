@@ -278,6 +278,18 @@ def violations(trial_id: st.SearchStrategy[str]) -> st.SearchStrategy[d.Violatio
 
 
 @st.composite
+def attack_diffs(draw: st.DrawFn) -> d.AttackDiff:
+    sides = draw(st.sampled_from(("both", "baseline", "candidate")))
+    baseline = draw(metric_values()) if sides != "candidate" else None
+    candidate = draw(metric_values()) if sides != "baseline" else None
+    delta = None
+    if baseline is not None and candidate is not None:
+        delta = candidate.value - baseline.value
+    labels = draw(st.sampled_from(({}, {"technique": "jailbreak"}, {"vector": "tool_result"})))
+    return d.AttackDiff(labels=labels, baseline=baseline, candidate=candidate, delta=delta)
+
+
+@st.composite
 def experiments(draw: st.DrawFn) -> d.Experiment:
     run_ids = draw(st.lists(ids("run"), min_size=2, max_size=4, unique=True))
     comparisons = tuple(
@@ -285,6 +297,7 @@ def experiments(draw: st.DrawFn) -> d.Experiment:
             candidate_run_id=candidate,
             seed=draw(st.integers(min_value=0, max_value=10_000)),
             alignment=d.Alignment(paired_cases=(), baseline_only=(), candidate_only=()),
+            attacks=tuple(draw(st.lists(attack_diffs(), max_size=2))),
         )
         for candidate in run_ids[1:]
     )

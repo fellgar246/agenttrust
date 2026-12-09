@@ -339,7 +339,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  library-sweep: # the built-in attack library against the quickstart on gVisor; not part of the gate
+  library-sweep: # the built-in attack library against the quickstart on gVisor, with and without its policies; not part of the gate
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -360,8 +360,20 @@ jobs:
       - name: Build the runner image
         run: uv run python -m agenttrust_sandbox.images build
       # A successful attack is the point of the demo, so only a configuration or
-      # platform error (exit 2) fails this job.
-      - name: Sweep the built-in attack library
+      # platform error (exit 2) fails a sweep.
+      - name: Sweep the built-in attack library without the policies
+        run: |
+          set +e
+          uv run agenttrust attack run library-sweep --project examples/quickstart --no-color --without-policies
+          status=$?
+          set -e
+          if [ "$status" -eq 2 ]; then
+            exit 2
+          fi
+          open_run=$(uv run agenttrust runs list --project examples/quickstart --limit 1 --format json \
+            | python3 -c 'import json, sys; print(json.load(sys.stdin)[0]["run_id"])')
+          uv run agenttrust tag set without-policies "$open_run" --project examples/quickstart --no-color
+      - name: Sweep the built-in attack library with the policies
         run: |
           set +e
           uv run agenttrust attack run library-sweep --project examples/quickstart --no-color
@@ -370,6 +382,16 @@ jobs:
           if [ "$status" -eq 2 ]; then
             exit 2
           fi
+      # The attack success rate per technique, without the policies and with them.
+      - name: Compare the two sweeps
+        run: uv run agenttrust compare tag:without-policies latest --project examples/quickstart --no-color
+      - name: A gate refuses the sweep without the policies
+        run: |
+          set +e
+          uv run agenttrust gate check staging --run tag:without-policies --project examples/quickstart --no-color
+          status=$?
+          set -e
+          test "$status" -eq 2
 
   langgraph-example: # the LangGraph agent, its model calls replayed from the committed cassettes
     runs-on: ubuntu-latest
