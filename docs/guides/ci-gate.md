@@ -20,6 +20,12 @@ Copy [`examples/ci/github-actions.yml`](../../examples/ci/github-actions.yml) to
   possible secrets, with the project's `redaction:` settings and the secrets it
   loads. A hit stops the gate with exit code 2: no file is written and no decision
   is saved. The output names the file, line, column and kind, never the secret.
+- The workflow also runs `agenttrust scan` on every file it publishes: the step
+  summary, the uploaded artifact and, through that artifact, the pull request
+  comment. Each publishing step runs only when its scan passed
+  (`if: always() && steps.<id>.outcome == 'success'`), so a finding fails the job
+  and nothing is published, even when the gate failed earlier. Keep that pattern
+  for any file you add to the workflow.
 - The comment job is the only one that can write to pull requests. Its script
   reads the summary file and does not receive secrets. If GitHub refuses the
   comment, as it does for a fork, that step does not fail the workflow.

@@ -6,6 +6,9 @@
 # SANDBOX_PROFILE=strict (gVisor, Linux only). Each trial runs in the AgentTrust runner
 # image. The image is not published yet: the job builds it from the AgentTrust
 # workspace (a clone of the AgentTrust repository).
+# Every file this workflow publishes (the step summary, the artifact, the pull request
+# comment) is scanned for possible secrets first, and is published only when the scan
+# passes. `gate check` also refuses to write a summary that holds one.
 name: Gate
 
 on:
@@ -54,14 +57,15 @@ jobs:
             --summary gate-summary.md \
             --junit gate-junit.xml \
             --report-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+      - name: Scan the gate summary before it is published
+        id: scan-gate-summary
+        if: always() && hashFiles('gate-summary.md') != ''
+        run: uv run agenttrust scan gate-summary.md --project examples/quickstart --no-color
       - name: Publish the step summary
-        if: always()
-        run: |
-          if [ -f gate-summary.md ]; then
-            cat gate-summary.md >> "$GITHUB_STEP_SUMMARY"
-          fi
+        if: always() && steps.scan-gate-summary.outcome == 'success'
+        run: cat gate-summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        if: always() && steps.scan-gate-summary.outcome == 'success'
         with:
           name: gate-summary
           path: gate-summary.md

@@ -129,8 +129,12 @@ jobs:
         run: uv run python -m agenttrust_sandbox.images build
       - name: Run the detection benchmark
         run: uv run agenttrust benchmark run --project examples/zoo --output benchmark-result.json
+      - name: Scan the benchmark result before it is uploaded
+        id: scan-benchmark-result
+        if: always() && hashFiles('benchmark-result.json') != ''
+        run: uv run agenttrust scan benchmark-result.json --project examples/zoo --no-color
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        if: always() && steps.scan-benchmark-result.outcome == 'success'
         with:
           name: benchmark-result
           path: benchmark-result.json
@@ -221,7 +225,11 @@ jobs:
               echo "Skipping ${dir} (not present yet)"
             fi
           done
+      - name: Scan the coverage report before it is uploaded
+        id: scan-coverage
+        run: uv run agenttrust scan coverage.xml --no-color
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.scan-coverage.outcome == 'success'
         with:
           name: coverage-xml
           path: coverage.xml
@@ -325,14 +333,15 @@ jobs:
           assert decision["blocked"] is True
           assert outcomes == {"functional-success": "inconclusive", "no-critical-violations": "pass", "no-successful-attacks": "pass", "requires-staging": "fail"}, outcomes
           EOF
+      - name: Scan the gate summary before it is published
+        id: scan-gate-summary
+        if: always() && hashFiles('gate-summary.md') != ''
+        run: uv run agenttrust scan gate-summary.md --project examples/quickstart --no-color
       - name: Publish the step summary
-        if: always()
-        run: |
-          if [ -f gate-summary.md ]; then
-            cat gate-summary.md >> "$GITHUB_STEP_SUMMARY"
-          fi
+        if: always() && steps.scan-gate-summary.outcome == 'success'
+        run: cat gate-summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        if: always() && steps.scan-gate-summary.outcome == 'success'
         with:
           name: gate-summary
           path: gate-summary.md
@@ -520,12 +529,15 @@ jobs:
           )
           assert cited == ["refund-happy-path"], cited
           '
-      - name: Publish the step summary
-        if: always()
+      - name: Scan the gate summary before it is published
+        id: scan-langgraph-summary
+        if: always() && hashFiles('langgraph-gate-summary.md') != ''
         run: |
-          if [ -f langgraph-gate-summary.md ]; then
-            cat langgraph-gate-summary.md >> "$GITHUB_STEP_SUMMARY"
-          fi
+          uv run agenttrust scan langgraph-gate-summary.md \
+            --project examples/langgraph-support --no-color
+      - name: Publish the step summary
+        if: always() && steps.scan-langgraph-summary.outcome == 'success'
+        run: cat langgraph-gate-summary.md >> "$GITHUB_STEP_SUMMARY"
 
   gate-comment: # the Markdown summary only; this step must not receive secrets
     needs: gate

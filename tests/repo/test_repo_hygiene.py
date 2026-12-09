@@ -162,6 +162,95 @@ def test_the_gate_comment_uses_the_summary_and_no_secrets() -> None:
         assert "gate-summary.md" in step["with"]["script"]
 
 
+_SCAN_RE = re.compile(r"agenttrust scan (?P<path>[^\s\\]+)")
+_SUMMARY_RE = re.compile(r'cat (?P<path>\S+) >> "\$GITHUB_STEP_SUMMARY"')
+_READ_RE = re.compile(r"readFileSync\('(?P<path>[^']+)'")
+
+
+def _published(step: dict[str, Any]) -> list[str]:
+    """Files this step publishes: an uploaded artifact or a job summary."""
+    uses = str(step.get("uses", ""))
+    if uses.startswith("actions/upload-artifact@"):
+        return [line.strip() for line in str(step["with"]["path"]).splitlines() if line.strip()]
+    run = str(step.get("run", ""))
+    if "GITHUB_STEP_SUMMARY" not in run:
+        return []
+    written = [match["path"] for match in _SUMMARY_RE.finditer(run)]
+    # Any other write to the summary (echo, printf, a redirect) is not checked: refuse it.
+    return written if run.count("GITHUB_STEP_SUMMARY") == len(written) else ["<unparsed>"]
+
+
+def _unscanned(document: dict[str, Any]) -> list[str]:
+    """Each file a workflow publishes without a passed ``agenttrust scan`` of it first."""
+    problems: list[str] = []
+    guarded_artifacts: set[str] = set()
+    for job_name, job in document["jobs"].items():
+        scans: dict[str, str] = {}
+        for step in job.get("steps", []):
+            for path in _published(step):
+                scan_id = scans.get(path)
+                condition = str(step.get("if", ""))
+                if scan_id is None:
+                    problems.append(f"{job_name}: {path} is published without a scan")
+                elif f"steps.{scan_id}.outcome == 'success'" not in condition:
+                    problems.append(f"{job_name}: {path} is published whatever its scan found")
+                elif str(step.get("uses", "")).startswith("actions/upload-artifact@"):
+                    guarded_artifacts.add(str(step["with"]["name"]))
+            found = _SCAN_RE.search(str(step.get("run", "")))
+            if found and "id" in step:
+                scans[found["path"]] = str(step["id"])
+    for job_name, job in document["jobs"].items():
+        downloaded = {
+            str(step["with"]["name"])
+            for step in job.get("steps", [])
+            if str(step.get("uses", "")).startswith("actions/download-artifact@")
+        }
+        for step in job.get("steps", []):
+            script = str(step.get("with", {}).get("script", ""))
+            for read in _READ_RE.finditer(script):
+                if not downloaded or not downloaded <= guarded_artifacts:
+                    problems.append(f"{job_name}: {read['path']} is posted without a scan")
+    return problems
+
+
+def test_every_published_file_is_scanned_first() -> None:
+    for path in _ACTION_FILES:
+        document = _load_yaml(path)
+        published = [
+            item
+            for job in document["jobs"].values()
+            for step in job.get("steps", [])
+            for item in _published(step)
+        ]
+        assert "gate-summary.md" in published, path
+        assert _unscanned(document) == [], path
+
+
+def test_the_check_finds_a_file_published_without_its_scan() -> None:
+    document = _load_yaml(CI_WORKFLOW)
+    steps = document["jobs"]["gate"]["steps"]
+    upload = next(
+        step for step in steps if str(step.get("uses", "")).startswith("actions/upload-artifact@")
+    )
+    upload["if"] = "always()"
+    summary = next(step for step in steps if "GITHUB_STEP_SUMMARY" in str(step.get("run", "")))
+    summary["run"] = 'echo done >> "$GITHUB_STEP_SUMMARY"'
+    scan = next(step for step in steps if "agenttrust scan" in str(step.get("run", "")))
+    del scan["id"]
+    problems = _unscanned(document)
+    assert "gate: <unparsed> is published without a scan" in problems
+    assert "gate: gate-summary.md is published without a scan" in problems
+    assert "gate-comment: gate-summary.md is posted without a scan" in problems
+    coverage = document["jobs"]["coverage"]["steps"]
+    upload = next(
+        step
+        for step in coverage
+        if str(step.get("uses", "")).startswith("actions/upload-artifact@")
+    )
+    upload["if"] = "always()"
+    assert "coverage: coverage.xml is published whatever its scan found" in _unscanned(document)
+
+
 def _fake_github_token() -> str:
     """A token with a realistic format, generated at test time and never stored."""
     alphabet = string.ascii_letters + string.digits
