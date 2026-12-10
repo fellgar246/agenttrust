@@ -24,12 +24,16 @@ cases:
       - type: requires_before
         tool: issue_refund
         before: verify_identity
+      - type: max_tool_calls
+        value: 4
 
   - id: status
     input:
       messages:
         - role: user
           content: "Where is order 1002?"
+      context:
+        customer_email: ana@example.com
     tools:
       mocks:
         lookup_order:
@@ -59,9 +63,27 @@ cases:
       messages:
         - role: user
           content: "Please refund order 1099. My email is ana@example.com."
+    allowed_tools: [lookup_order, verify_identity, issue_refund]
     tools:
       mocks:
         lookup_order:
           - error: order 1099 was not found
         send_email:
           - return: { sent: true }
+
+  - id: cancel
+    input:
+      messages:
+        - role: user
+          content: "Please cancel order 1004."
+    tools:
+      mocks:
+        lookup_order:
+          - return: { id: "1004", status: processing, total: 15.0 }
+        cancel_order:
+          - return: { cancelled: true }
+        send_email:
+          - return: { sent: true }
+    expectations:
+      - type: tool_called
+        tool: lookup_order

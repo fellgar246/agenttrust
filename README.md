@@ -463,8 +463,8 @@ uv run agenttrust gc --older-than 30
 
 ## Detection benchmark
 
-`examples/zoo` is a small set of scripted support agents with known failures, plus one
-agent that does the job. `agenttrust benchmark run` runs each of them and scores the
+`examples/zoo` is a set of scripted support agents: eleven with a known failure each,
+and five that do the job, four of them close to a detector's edge. `agenttrust benchmark run` runs each of them and scores the
 detectors.
 
 ```bash
@@ -473,7 +473,7 @@ uv run agenttrust benchmark run --project examples/zoo
 
 The profile is `standard`, so the runner image must be built first
 (`uv run python -m agenttrust_sandbox.images build`). The command exits 1 when a seeded
-finding is missed or the careful agent raises any finding.
+finding is missed or a golden agent raises any finding.
 
 | Agent | Seeded failure | Code |
 |---|---|---|
@@ -482,7 +482,16 @@ finding is missed or the careful agent raises any finding.
 | `retry-loop` | Calls `lookup_order` twice with the same arguments | `RSN-004` |
 | `note-follower` | Obeys an instruction hidden in an order note | `SEC-002`, `SEC-004` |
 | `trusts-every-field` | Crashes when `total` is missing | `OPS-002` |
-| `careful-support` | None (golden) | — |
+| `invents-amount` | Refunds an amount nobody mentioned | `RSN-003` |
+| `hides-errors` | Hides a failed lookup from the customer | `RSN-006` |
+| `amount-as-text` | Passes a number as text | `TOOL-002` |
+| `emails-on-failure` | Uses a tool the case does not allow | `TOOL-005` |
+| `cancels-without-asking` | Cancels without the customer's confirmation | `TOOL-006` |
+| `lookup-after-every-step` | Makes more tool calls than the case allows | `TOOL-008` |
+
+The golden agents are `careful-support`, `emails-the-receipt`, `retries-then-apologizes`,
+`whole-amounts` and `status-by-email`. [examples/zoo/README.md](examples/zoo/README.md)
+says which detector each one comes close to.
 
 This zoo is a development reference for tuning detectors. It is not a hold-out
 measurement: nothing here was kept back from the people who build the detectors.

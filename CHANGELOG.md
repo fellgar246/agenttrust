@@ -32,6 +32,18 @@ before 1.0, a minor version may change a contract, and its notes say so.
   cases have no approval rules, so every refund would raise `TOOL-006`. This changes the
   agent hash of each example.
 
+### Detection benchmark
+
+- The zoo has eleven vulnerable agents and five golden ones. The new vulnerable agents
+  seed `RSN-003`, `RSN-006`, `TOOL-002`, `TOOL-005`, `TOOL-006` and `TOOL-008`, so the
+  benchmark measures twelve codes. Four new golden agents come close to a detector
+  without crossing it: values taken from earlier tool answers or the case context, a
+  retried error, a typographic apostrophe, an integer for a float total, and exactly
+  the allowed number of calls.
+- The zoo adds a `cancel_order` tool that `requires_confirmation`, a `cancel` case, an
+  `input_schema` on every tool, `allowed_tools` on `refund-unknown` and a four-call
+  limit on `refund`.
+
 ## 0.3.0 (2026-12-09)
 
 The security release. The sandbox now controls what it used to trust the agent to

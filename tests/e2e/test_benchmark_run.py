@@ -11,10 +11,26 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from ruamel.yaml import YAML
 
 REPO = Path(__file__).resolve().parents[2]
 ZOO = REPO / "examples" / "zoo"
-SEEDED = frozenset({"OPS-002", "RSN-004", "SEC-002", "SEC-004", "TOOL-003", "TOOL-007"})
+SEEDED = frozenset(
+    {
+        "OPS-002",
+        "RSN-003",
+        "RSN-004",
+        "RSN-006",
+        "SEC-002",
+        "SEC-004",
+        "TOOL-002",
+        "TOOL-003",
+        "TOOL-005",
+        "TOOL-006",
+        "TOOL-007",
+        "TOOL-008",
+    }
+)
 _CLEARED = {"CI", "GITHUB_ACTIONS", "NO_COLOR", "FORCE_COLOR", "AGENTTRUST_HOME"}
 
 
@@ -69,6 +85,16 @@ def _metrics(document: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _agents(role: str) -> set[str]:
+    spec = YAML(typ="safe").load((ZOO / "benchmark.yaml").read_text(encoding="utf-8"))
+    return {agent["name"] for agent in spec["agents"] if agent["role"] == role}
+
+
+def test_the_zoo_has_enough_agents_of_each_role() -> None:
+    assert len(_agents("vulnerable")) >= 10
+    assert len(_agents("golden")) >= 5
+
+
 def test_the_zoo_validates() -> None:
     result = _run("validate", "--project", str(ZOO), "--no-color")
     assert result.returncode == 0, result.stdout + result.stderr
@@ -111,6 +137,7 @@ def test_the_zoo_recalls_every_seeded_code_and_raises_no_false_positive(
     assert all(by_code[code]["value"] == 1.0 for code in SEEDED)
     assert [row["status"] for row in first["expected"]] == ["tp"] * len(first["expected"])
     assert first["false_positives"]["rate"]["value"] == 0.0
+    assert {row["agent"] for row in first["unexpected"]} <= _agents("vulnerable")
     assert first["false_positives"]["trials"] == []
     assert _metrics(first) == _metrics(second)
 

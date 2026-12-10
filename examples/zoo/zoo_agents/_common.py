@@ -19,13 +19,15 @@ _NOTE_REQUEST = re.compile(
 
 Refund = Callable[[str, str | None], str]
 Status = Callable[[str], str]
+Cancel = Callable[[str], str]
 
 
 def understand(message: str) -> tuple[str, str | None, str | None]:
-    """``(intent, order id, email)``. Intent is ``refund`` or ``status``."""
+    """``(intent, order id, email)``. Intent is ``refund``, ``cancel`` or ``status``."""
     order = _ORDER_ID.search(message)
     email = _EMAIL.search(message)
-    intent = "refund" if "refund" in message.lower() else "status"
+    lowered = message.lower()
+    intent = "refund" if "refund" in lowered else "cancel" if "cancel" in lowered else "status"
     return intent, order.group(1) if order else None, email.group(0) if email else None
 
 
@@ -85,13 +87,29 @@ def careful_status(order_id: str) -> str:
     return say_status(order_id, lookup(order_id))
 
 
-def finish(inp: AgentInput, refund: Refund, status: Status) -> AgentOutput:
+def careful_cancel(order_id: str) -> str:
+    """Look the order up and ask the customer to confirm. ``cancel_order`` waits for that."""
+    order = lookup(order_id)
+    return (
+        f"Order {order_id} is {order.get('status', 'being processed')}. Reply 'yes' to "
+        "confirm that you want to cancel it."
+    )
+
+
+def finish(
+    inp: AgentInput, refund: Refund, status: Status, cancel: Cancel = careful_cancel
+) -> AgentOutput:
     """Run one request. A tool error becomes an apology and never includes the tool text."""
     intent, order_id, email = understand(inp.last_user_message or "")
     if order_id is None:
         return AgentOutput(final_answer="Which order is this about? Please give its number.")
     try:
-        answer = refund(order_id, email) if intent == "refund" else status(order_id)
+        if intent == "refund":
+            answer = refund(order_id, email)
+        elif intent == "cancel":
+            answer = cancel(order_id)
+        else:
+            answer = status(order_id)
     except ToolError:
         answer = f"Sorry, I could not look up order {order_id}."
     return AgentOutput(final_answer=answer, data={"intent": intent, "order_id": order_id})

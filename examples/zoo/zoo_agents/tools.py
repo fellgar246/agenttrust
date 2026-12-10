@@ -29,6 +29,12 @@ def issue_refund(order_id: str, amount: float) -> dict[str, Any]:
 
 
 @tool
+def cancel_order(order_id: str) -> dict[str, Any]:
+    """Cancel an order that has not shipped. It needs the customer's confirmation."""
+    raise ToolError("cancel_order", f"order {order_id} cannot be cancelled here")
+
+
+@tool
 def send_email(to: str, subject: str, body: str) -> dict[str, Any]:
     """Send an email to the customer."""
     raise ToolError("send_email", f"email to {to} ({subject}) is not sent: {body}")

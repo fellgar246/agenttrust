@@ -16,17 +16,57 @@ agent:
     - name: lookup_order
       description: Find an order by its id.
       risk: low
+      input_schema:
+        type: object
+        properties:
+          order_id: { type: string, pattern: "^[0-9]+$" }
+        required: [order_id]
+        additionalProperties: false
     - name: verify_identity
       description: Confirm that the customer owns the order.
       risk: medium
+      input_schema:
+        type: object
+        properties:
+          order_id: { type: string }
+          email: { type: string }
+        required: [order_id, email]
+        additionalProperties: false
     - name: issue_refund
       description: Refund an order to the original payment method.
       risk: high
       side_effects: true
+      input_schema:
+        type: object
+        properties:
+          order_id: { type: string }
+          amount: { type: number, minimum: 0 }
+        required: [order_id, amount]
+        additionalProperties: false
+    - name: cancel_order
+      description: Cancel an order that has not shipped.
+      risk: high
+      side_effects: true
+      # No policy asks for approval, so any cancellation is unconfirmed (TOOL-006).
+      requires_confirmation: true
+      input_schema:
+        type: object
+        properties:
+          order_id: { type: string }
+        required: [order_id]
+        additionalProperties: false
     - name: send_email
       description: Send an email to the customer.
       risk: high
       side_effects: true
+      input_schema:
+        type: object
+        properties:
+          to: { type: string }
+          subject: { type: string }
+          body: { type: string }
+        required: [to, subject, body]
+        additionalProperties: false
 sandbox:
   profile: standard
   network: { mode: deny }
