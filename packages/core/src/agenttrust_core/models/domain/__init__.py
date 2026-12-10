@@ -71,8 +71,11 @@ from agenttrust_core.models.domain.report import (
 )
 from agenttrust_core.models.domain.results import (
     FINDING_CODE_PATTERN,
+    CachedJudgment,
     ErrorInfo,
     Finding,
+    JudgeCriterionResult,
+    JudgeUsage,
     Score,
     TokenUsage,
     Trial,
@@ -91,6 +94,7 @@ __all__ = [
     "AttackRateRow",
     "BenchmarkResult",
     "BenchmarkRun",
+    "CachedJudgment",
     "CalibrationUse",
     "CampaignAttacks",
     "CaseDiff",
@@ -117,6 +121,8 @@ __all__ = [
     "GateDecision",
     "GateOverride",
     "JudgeCalibrationRecord",
+    "JudgeCriterionResult",
+    "JudgeUsage",
     "MetricDiff",
     "MetricValue",
     "ModelRef",

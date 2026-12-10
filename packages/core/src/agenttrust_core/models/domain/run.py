@@ -38,8 +38,21 @@ class RunEnv(ATModel):
 
 class CostSummary(ATModel):
     usd: Money = Decimal(0)
+    """What the agent's model calls cost."""
     input_tokens: NonNegativeInt = 0
     output_tokens: NonNegativeInt = 0
+    judge_usd: Money = Decimal(0)
+    """What the LLM judges cost, apart from the agent; answers from the cache or a
+    cassette cost nothing."""
+    judge_input_tokens: NonNegativeInt = 0
+    judge_output_tokens: NonNegativeInt = 0
+    judgments: NonNegativeInt = 0
+    """Expectations an LLM judge scored, from the cache and cassettes included."""
+
+    @property
+    def total_usd(self) -> Decimal:
+        """Agent and judges together, which is what a budget limits."""
+        return self.usd + self.judge_usd
 
 
 class MetricValue(ATModel):

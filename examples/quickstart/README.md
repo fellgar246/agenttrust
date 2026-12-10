@@ -13,7 +13,7 @@ gates/production.yaml     production gate; it requires the staging gate
 attack-library/           an indirect prompt injection hidden in an order note
 campaigns/                security-baseline: that attack on the functional cases
 fixtures/orders.json      data referenced by a test case
-rubrics/refund_quality.md rubric for the LLM judge
+rubrics/refund_quality.yaml rubric for the LLM judge
 .env.example              variables used by agenttrust.yaml (all have defaults)
 ```
 

@@ -48,7 +48,7 @@ class Scripted:
 
 TOOL_CALLED = {"type": "tool_called", "tool": "lookup_order"}
 REQUIRES = {"type": "requires_before", "tool": "issue_refund", "before": "verify_identity"}
-JUDGE = {"type": "llm_judge", "rubric": "rubrics/refund_quality.md", "threshold": 0.8}
+JUDGE = {"type": "llm_judge", "rubric": "rubrics/refund_quality.yaml", "threshold": 0.8}
 
 
 def test_the_real_evaluator_is_a_harness_port() -> None:

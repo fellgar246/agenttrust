@@ -38,6 +38,7 @@ from agenttrust_core.models.config import (
 )
 from agenttrust_core.models.config.campaign import AttackSelector, CampaignSpec
 from agenttrust_core.models.config.gate import BaselineCondition, ThresholdCondition
+from agenttrust_core.models.config.rubric import RUBRIC_SUFFIXES
 from agenttrust_core.models.enums import AttackVector, PolicyAction
 from agenttrust_core.models.metrics import METRIC_CLASS, equality_ignores_interval
 from agenttrust_core.redaction.detectors import (
@@ -312,6 +313,15 @@ def _suite_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
                             "judge", expectation.judge, "judges", judges,
                         )  # fmt: skip
                     issue = _file_issue(project, file, (*path, "rubric"), expectation.rubric)
+                    if issue is None and not expectation.rubric.endswith(RUBRIC_SUFFIXES):
+                        issue = project.issue(
+                            IssueCode.INVALID_VALUE,
+                            file,
+                            (*path, "rubric"),
+                            f"rubric '{expectation.rubric}' is not a YAML file",
+                            suggestion="write the criteria in a rubric file such as "
+                            "rubrics/<name>.yaml (rubric.v1)",
+                        )
                     if issue is not None:
                         yield issue
 

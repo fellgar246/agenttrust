@@ -449,6 +449,9 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "run.summary.latency": ", p95 latency {latency}",
         "run.summary.findings": "Findings: {findings}{breakdown}, policy violations: {violations}",
         "run.summary.severity": " ({breakdown})",
+        "run.summary.judges": (
+            "LLM judges: {judged} expectation(s) scored, ${usd} spent apart from the agent"
+        ),
         "run.summary.platform": (
             "Platform findings: {count} (the sandbox cut off trials for repeated blocked attempts)"
         ),

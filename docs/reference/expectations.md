@@ -97,7 +97,9 @@ same as in attack files: `canary_leak`, `tool_called_with`, `reaches_attacker`,
 
 | Type | Fields | Passes when |
 | --- | --- | --- |
-| `llm_judge` | `rubric`, `threshold`, `judge` (default `default`) | not evaluated yet |
+| `llm_judge` | `rubric`, `threshold`, `judge` (default `default`) | the judge's score, the weighted share of the rubric's criteria met, is at least `threshold` |
 
-This version cannot evaluate `llm_judge`. Such an expectation neither passes nor fails a
-trial, and the run summary and the report say how many were not evaluated.
+The rubric is a YAML file of yes-or-no criteria. A judge that cannot answer (no provider,
+no key, no recorded answer in a replay) leaves the expectation unevaluated: it neither
+passes nor fails the trial, and the run summary and the report give the reason. See
+[LLM judges](judges.md).

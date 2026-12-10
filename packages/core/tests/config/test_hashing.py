@@ -234,7 +234,7 @@ def test_suite_hash_invariant_to_formatting(make_project: ProjectFactory) -> Non
 
 def test_hash_invariant_to_crlf_in_referenced_files(tmp_path: Path) -> None:
     root = _copy_full(tmp_path)
-    rubric = root / "rubrics" / "refund_quality.md"
+    rubric = root / "rubrics" / "refund_quality.yaml"
     original = _hashes(root)
     rubric.write_bytes(rubric.read_bytes().replace(b"\n", b"\r\n"))
     assert _hashes(root) == original

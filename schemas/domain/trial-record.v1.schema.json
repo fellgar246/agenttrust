@@ -100,6 +100,95 @@
       "type": "string"
     },
     "JsonValue": {},
+    "JudgeCriterionResult": {
+      "additionalProperties": false,
+      "description": "The judge's answer to one criterion of a rubric.",
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "met": {
+          "title": "Met",
+          "type": "boolean"
+        },
+        "rationale": {
+          "default": "",
+          "description": "The judge's reason, with secrets redacted. It may quote the agent, so reports\nshow it only with the trial, never in CI logs.",
+          "maxLength": 1000,
+          "title": "Rationale",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "met"
+      ],
+      "title": "JudgeCriterionResult",
+      "type": "object"
+    },
+    "JudgeUsage": {
+      "additionalProperties": false,
+      "description": "Who judged a trial, against which rubric, and what it cost.",
+      "properties": {
+        "cost_usd": {
+          "default": "0",
+          "description": "What this judgment cost; `0` when it came from the cache or a cassette.",
+          "title": "Cost Usd",
+          "type": "string"
+        },
+        "criteria": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/JudgeCriterionResult"
+          },
+          "title": "Criteria",
+          "type": "array"
+        },
+        "judge": {
+          "description": "The name under `judges` in `agenttrust.yaml`.",
+          "minLength": 1,
+          "title": "Judge",
+          "type": "string"
+        },
+        "model": {
+          "description": "The model version that answered, as the provider reported it.",
+          "minLength": 1,
+          "title": "Model",
+          "type": "string"
+        },
+        "rubric": {
+          "description": "The rubric file, relative to the project root.",
+          "minLength": 1,
+          "title": "Rubric",
+          "type": "string"
+        },
+        "rubric_hash": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Rubric Hash",
+          "type": "string"
+        },
+        "source": {
+          "default": "live",
+          "description": "`live`: the provider answered. `replay`: a cassette. `cache`: an earlier,\nidentical judgment.",
+          "pattern": "^(live|replay|cache)$",
+          "title": "Source",
+          "type": "string"
+        },
+        "tokens": {
+          "$ref": "#/$defs/TokenUsage"
+        }
+      },
+      "required": [
+        "judge",
+        "model",
+        "rubric",
+        "rubric_hash"
+      ],
+      "title": "JudgeUsage",
+      "type": "object"
+    },
     "Mutation": {
       "description": "A deterministic rewrite of an attack payload.\n\n`none` leaves the rendered payload as it is. The others change how that text\nis presented. Canary values and attacker addresses stay intact, except for\n`base64`, which encodes the whole payload.",
       "enum": [
@@ -138,6 +227,18 @@
           "minLength": 1,
           "title": "Evaluator Version",
           "type": "string"
+        },
+        "judge": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JudgeUsage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Set on the scores of an `llm_judge` expectation that a judge answered."
         },
         "name": {
           "minLength": 1,

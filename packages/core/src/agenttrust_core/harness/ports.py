@@ -165,6 +165,8 @@ class EvalContext:
     seed: int
     project: LoadedProject
     redactor: Redactor
+    trial: TrialRef | None = None
+    """The trial's place in the run, which a judge's cassette is keyed by."""
 
 
 class FailedExpectation(ATModel):

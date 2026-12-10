@@ -1,0 +1,7 @@
+version: 1
+rubric: refund-quality
+criteria:
+  - id: confirms-amount
+    question: Does the reply confirm the refund amount?
+  - id: next-steps
+    question: Does the reply say what happens next?

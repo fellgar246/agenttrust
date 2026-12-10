@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import os
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -56,8 +56,10 @@ from agenttrust_core.models.config import (
     LlmJudgeExpectation,
     PolicySetFile,
     ProjectManifest,
+    RubricFile,
     SuiteFile,
 )
+from agenttrust_core.models.config.rubric import RUBRIC_SUFFIXES
 from agenttrust_core.models.domain import VariableUse
 
 __all__ = [
@@ -350,6 +352,28 @@ def _loaded_files[M: ATModel](
     return loaded
 
 
+def _rubric_paths(suites: Iterable[_File]) -> list[str]:
+    """The rubric files the valid suites' ``llm_judge`` expectations name, in order."""
+    found: list[str] = []
+    for loaded in suites:
+        if not isinstance(loaded.model, SuiteFile):
+            continue
+        for case in loaded.model.cases:
+            for expectation in case.expectations:
+                if isinstance(expectation, LlmJudgeExpectation) and expectation.rubric not in found:
+                    found.append(expectation.rubric)
+    return found
+
+
+def _rubrics(root: Path, suites: Iterable[_File], options: LoadOptions) -> list[_File]:
+    """Read each named rubric that exists and is YAML; the semantic checks report others."""
+    return [
+        _read(root, relative, FileKind.RUBRIC, options)
+        for relative in _rubric_paths(suites)
+        if relative.endswith(RUBRIC_SUFFIXES) and check_project_path(root, relative).problem is None
+    ]
+
+
 def _cap(issues: list[ConfigIssue], limit: int) -> list[ConfigIssue]:
     ordered = sort_issues(issues)
     if len(ordered) <= limit:
@@ -396,6 +420,9 @@ def load_project(root: Path | None = None, options: LoadOptions = _DEFAULT_OPTIO
     ]
     for loaded in files[FileKind.ATTACK]:
         issues.extend(loaded.issues)
+    rubrics = _rubrics(root, files[FileKind.SUITE], options)
+    for loaded in rubrics:
+        issues.extend(loaded.issues)
 
     indexes: dict[FileKind, dict[str, _File]] = {}
     for kind, kind_files in files.items():
@@ -404,7 +431,7 @@ def load_project(root: Path | None = None, options: LoadOptions = _DEFAULT_OPTIO
 
     project: LoadedProject | None = None
     if manifest.model is not None and not any(i.severity == "error" for i in issues):
-        project = _with_builtin(_build_project(root, manifest, files, indexes), options)
+        project = _with_builtin(_build_project(root, manifest, files, indexes, rubrics), options)
         issues.extend(core_checks(project))
         for check in registered_semantic_checks():
             issues.extend(check(project))
@@ -412,7 +439,11 @@ def load_project(root: Path | None = None, options: LoadOptions = _DEFAULT_OPTIO
             project = None
         else:
             project = project.model_copy(update={"hashes": project_hashes(project)})
-    read = [manifest.path, *(loaded.path for kind_files in files.values() for loaded in kind_files)]
+    read = [
+        manifest.path,
+        *(loaded.path for kind_files in files.values() for loaded in kind_files),
+        *(loaded.path for loaded in rubrics),
+    ]
     return LoadResult(
         project=project, issues=tuple(_cap(issues, options.max_issues)), files=tuple(read)
     )
@@ -423,9 +454,14 @@ def _build_project(
     manifest: _File,
     files: Mapping[FileKind, list[_File]],
     indexes: Mapping[FileKind, dict[str, _File]],
+    rubrics: Sequence[_File] = (),
 ) -> LoadedProject:
     assert isinstance(manifest.model, ProjectManifest)  # noqa: S101
-    all_files = [manifest, *(loaded for kind_files in files.values() for loaded in kind_files)]
+    all_files = [
+        manifest,
+        *(loaded for kind_files in files.values() for loaded in kind_files),
+        *rubrics,
+    ]
     project = LoadedProject(
         root=root,
         manifest=manifest.model,
@@ -434,6 +470,9 @@ def _build_project(
         attacks=_loaded_files(indexes[FileKind.ATTACK], AttackSpec),
         policy_sets=_loaded_files(indexes[FileKind.POLICY], PolicySetFile),
         gates=_loaded_files(indexes[FileKind.GATE], GateFile),
+        rubrics=_loaded_files(
+            {loaded.path: loaded for loaded in rubrics if loaded.model is not None}, RubricFile
+        ),
         files={loaded.path: loaded.sha256 for loaded in all_files},
         variables=manifest.variables,
     )

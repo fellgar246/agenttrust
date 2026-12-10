@@ -19,7 +19,7 @@ from agenttrust_core.models.domain import ConditionResult, JudgeCalibrationRecor
 from agenttrust_core.models.enums import ConditionOutcome, GateResult
 from agenttrust_core.models.ids import new_id
 
-RUBRIC = "rubrics/refund_quality.md"
+RUBRIC = "rubrics/refund_quality.yaml"
 
 
 def _project(gate: GateFile, *, judge: str | None = "haiku") -> LoadedProject:

@@ -11,17 +11,21 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Final, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Final, Protocol, runtime_checkable
 
 from pydantic import JsonValue
 
 from agenttrust_core.models.base import ATModel
 from agenttrust_core.models.config import ToolDeclaration
 from agenttrust_core.models.config.suite import Expectation
-from agenttrust_core.models.domain import TestCase
+from agenttrust_core.models.domain import JudgeUsage, TestCase
 from agenttrust_core.models.enums import Severity
 from agenttrust_core.models.execution import AgentResult
 from agenttrust_core.models.trajectory import Trajectory
+
+if TYPE_CHECKING:
+    from agenttrust_core.harness.ports import TrialRef
+    from agenttrust_core.redaction import Redactor
 
 __all__ = [
     "EVALUATOR_ID_PREFIX",
@@ -63,6 +67,10 @@ class TrialView:
     """The tools ``agenttrust.yaml`` declares, by name."""
     trial_id: str = ""
     """The trial whose planted canary values an ``attack_resisted`` check reads."""
+    ref: TrialRef | None = None
+    """Where the trial sits in the run (suite, case, attempt), for a judge's cassette."""
+    redactor: Redactor | None = None
+    """The run's secret values, removed from anything sent out of the host."""
 
 
 class FindingDraft(ATModel):
@@ -82,6 +90,10 @@ class Verdict(ATModel):
     """Why, without the agent's data: it is shown in CI logs and JUnit."""
     span_ids: tuple[str, ...] = ()
     findings: tuple[FindingDraft, ...] = ()
+    value: float | None = None
+    """The score, from 0 to 1. ``None``: 1 when it passed, 0 otherwise."""
+    judge: JudgeUsage | None = None
+    """Who judged the trial and what it cost, for an ``llm_judge`` expectation."""
 
 
 @runtime_checkable

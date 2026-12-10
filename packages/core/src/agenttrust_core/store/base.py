@@ -9,6 +9,7 @@ from typing import BinaryIO, Literal, Protocol, runtime_checkable
 from agenttrust_core.models.base import ATModel, Sha256Digest, UtcDatetime
 from agenttrust_core.models.domain import (
     BenchmarkResult,
+    CachedJudgment,
     CostSummary,
     Experiment,
     GateDecision,
@@ -282,6 +283,19 @@ class ResultStore(Protocol):
 
         A corrupt calibration is skipped.
         """
+        ...
+
+    # ------------------------------------------------------------------ judge cache
+
+    def get_cached_judgment(self, key: str) -> CachedJudgment | None:
+        """The judgment cached under ``key`` (a sha256 hex digest); ``None`` if there is none.
+
+        A corrupt entry counts as a miss.
+        """
+        ...
+
+    def put_cached_judgment(self, key: str, judgment: CachedJudgment) -> None:
+        """Cache a judgment. An entry already there is kept: identical keys judge alike."""
         ...
 
     # ------------------------------------------------------------------ benchmark results

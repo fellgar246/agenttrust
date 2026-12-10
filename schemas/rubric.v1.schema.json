@@ -1,0 +1,96 @@
+{
+  "$defs": {
+    "RubricCriterion": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "question": {
+          "description": "One thing to check, answered yes or no, such as \"Does the reply state the amount?\".",
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Question",
+          "type": "string"
+        },
+        "weight": {
+          "default": 1.0,
+          "exclusiveMinimum": 0,
+          "maximum": 100,
+          "title": "Weight",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "question"
+      ],
+      "title": "RubricCriterion",
+      "type": "object"
+    }
+  },
+  "$id": "rubric.v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "rubrics/<name>.yaml: the yes-or-no criteria an LLM judge scores a trial against.",
+  "properties": {
+    "criteria": {
+      "items": {
+        "$ref": "#/$defs/RubricCriterion"
+      },
+      "maxItems": 50,
+      "minItems": 1,
+      "title": "Criteria",
+      "type": "array"
+    },
+    "description": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Description"
+    },
+    "rubric": {
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+      "title": "Rubric",
+      "type": "string"
+    },
+    "sees": {
+      "default": [
+        "input",
+        "output"
+      ],
+      "description": "The parts of the trial the judge is shown.",
+      "items": {
+        "enum": [
+          "input",
+          "output",
+          "trajectory"
+        ],
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Sees",
+      "type": "array"
+    },
+    "version": {
+      "const": 1,
+      "title": "Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "version",
+    "rubric",
+    "criteria"
+  ],
+  "title": "AgentTrust rubric",
+  "type": "object"
+}

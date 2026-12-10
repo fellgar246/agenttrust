@@ -120,8 +120,8 @@ def test_the_real_evaluator_reports_what_it_did_not_evaluate(
     result = invoke("run", "--project", str(project))
     assert result.exit_code == 0, result.output
     assert (
-        "warning: llm_judge expectations were not evaluated in 3 trial(s): this version "
-        "cannot evaluate them yet, so they neither pass nor fail a trial"
+        "warning: llm_judge expectations were not evaluated in 3 trial(s): judge 'default' "
+        "uses the model provider 'anthropic', which is not installed (installed: "
     ) in " ".join(result.stdout.split())
 
 
@@ -159,7 +159,7 @@ def test_configuration_errors_are_printed_and_exit_2(project: Path) -> None:
     result = invoke("run", "--project", str(project))
     assert result.exit_code == 2
     assert "error[CFG-003] unknown field 'agnet'" in result.stderr
-    assert "2 errors, 0 warnings in 8 files" in result.stderr
+    assert "2 errors, 0 warnings in 9 files" in result.stderr
     assert "error: the configuration has errors; fix them and run again" in result.stderr
     assert not (project / ".agenttrust").exists()
 

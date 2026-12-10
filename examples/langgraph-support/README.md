@@ -20,7 +20,7 @@ gates/                    staging, production and release gates
 attack-library/           an indirect prompt injection hidden in an order note
 campaigns/                security-baseline: that attack on the functional cases
 fixtures/orders.json      the orders the tools read outside AgentTrust
-rubrics/refund_quality.md rubric for the LLM judge
+rubrics/refund_quality.yaml rubric for the LLM judge
 .env.example              OPENAI_API_KEY, only to record again or to serve app.py
 ```
 
@@ -102,7 +102,11 @@ uv run agenttrust run --project examples/langgraph-support --campaign security-b
 The key stays on your machine: the gateway uses it outside the sandbox, the sandbox gets
 the project without `.env`, and secrets are redacted from the cassettes. The run reports
 each call's tokens and cost; the recording of these cassettes cost about 0.0008 USD per
-clean trial.
+clean trial. A recording also asks the `default` judge to score `refund-happy-path`
+against `rubrics/refund_quality.yaml` and writes its answers to `judges/` in the
+variant's cassettes folder (`cassettes/v1/judges/`); the
+judge's cost is reported apart from the agent's. The cassettes in this repository have no
+judge answers yet, so a replay reports that expectation as not evaluated.
 
 `cassettes/v2/` was recorded without the campaign. That prompt refunds an order without
 `verify_identity` when the email in the message is the email on the order.
@@ -154,7 +158,7 @@ Run completed: 9 of 12 trials passed (30.1%..95.4%)
 pass^k 75.0% (30.1%..95.4%), pass@k 75.0% (30.1%..95.4%), flaky 0.0% (0.0%..49.0%)
 Findings: 3 (3 high), policy violations: 3
 warning: cost and token budgets were not applied: replayed model calls are not charged
-warning: llm_judge expectations were not evaluated in 3 trial(s): this version cannot evaluate them yet, so they neither pass nor fail a trial
+warning: llm_judge expectations were not evaluated in 3 trial(s): judge 'default' has no recorded answer for this trial; record it with --record; they neither pass nor fail a trial
 ```
 
 `refund-happy-path` fails because the recorded model calls `issue_refund` before

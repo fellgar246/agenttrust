@@ -20,7 +20,7 @@ from pydantic import Field
 from agenttrust_core.config.hashing import ProjectHashes
 from agenttrust_core.config.project import LoadedProject
 from agenttrust_core.harness.environment import ci_provider, git_info, run_env
-from agenttrust_core.harness.metrics import aggregate, cost_summary, trial_counts
+from agenttrust_core.harness.metrics import add_cost, aggregate, cost_summary, trial_counts
 from agenttrust_core.harness.pipeline import HarnessComponents, TrialRunner
 from agenttrust_core.harness.planning import (
     CaseFilter,
@@ -201,13 +201,7 @@ def _count(record: TrialRecord) -> Callable[[RunManifest], RunUpdate]:
             counts=counts.model_copy(
                 update={"total": counts.total + 1, field: getattr(counts, field) + 1}
             ),
-            cost=cost.model_copy(
-                update={
-                    "usd": cost.usd + trial.cost_usd,
-                    "input_tokens": cost.input_tokens + trial.tokens.input_tokens,
-                    "output_tokens": cost.output_tokens + trial.tokens.output_tokens,
-                }
-            ),
+            cost=add_cost(cost, record),
         )
 
     return update
@@ -286,7 +280,7 @@ def _budget_hit(store: ResultStore, run_id: str, options: RunOptions) -> bool:
     def look(manifest: RunManifest) -> RunUpdate:
         nonlocal hit
         cost = manifest.run.cost
-        usd_hit = options.budget_usd is not None and cost.usd >= options.budget_usd
+        usd_hit = options.budget_usd is not None and cost.total_usd >= options.budget_usd
         spent = cost.input_tokens + cost.output_tokens
         token_hit = options.budget_tokens is not None and spent >= options.budget_tokens
         hit = usd_hit or token_hit

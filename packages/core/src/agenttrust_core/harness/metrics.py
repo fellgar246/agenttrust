@@ -47,6 +47,7 @@ from agenttrust_core.stats import (
 
 __all__ = [
     "CaseOutcome",
+    "add_cost",
     "aggregate",
     "case_outcomes",
     "cost_summary",
@@ -112,11 +113,35 @@ def trial_counts(records: Iterable[TrialRecord]) -> TrialCounts:
 
 
 def cost_summary(records: Iterable[TrialRecord]) -> CostSummary:
-    trials = [record.trial for record in records]
+    ordered = list(records)
+    trials = [record.trial for record in ordered]
+    judged = [score.judge for record in ordered for score in record.scores if score.judge]
     return CostSummary(
         usd=sum((trial.cost_usd for trial in trials), start=CostSummary().usd),
         input_tokens=sum(trial.tokens.input_tokens for trial in trials),
         output_tokens=sum(trial.tokens.output_tokens for trial in trials),
+        judge_usd=sum((usage.cost_usd for usage in judged), start=CostSummary().usd),
+        judge_input_tokens=sum(usage.tokens.input_tokens for usage in judged if usage.cost_usd),
+        judge_output_tokens=sum(usage.tokens.output_tokens for usage in judged if usage.cost_usd),
+        judgments=len(judged),
+    )
+
+
+def add_cost(cost: CostSummary, record: TrialRecord) -> CostSummary:
+    """``cost`` with one more finished trial, judges included."""
+    return _sum(cost, cost_summary([record]))
+
+
+def _sum(first: CostSummary, second: CostSummary) -> CostSummary:
+    """The sum of two cost summaries."""
+    return CostSummary(
+        usd=first.usd + second.usd,
+        input_tokens=first.input_tokens + second.input_tokens,
+        output_tokens=first.output_tokens + second.output_tokens,
+        judge_usd=first.judge_usd + second.judge_usd,
+        judge_input_tokens=first.judge_input_tokens + second.judge_input_tokens,
+        judge_output_tokens=first.judge_output_tokens + second.judge_output_tokens,
+        judgments=first.judgments + second.judgments,
     )
 
 

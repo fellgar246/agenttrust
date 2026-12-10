@@ -553,7 +553,7 @@ def test_list_gate_overrides_newest_first_and_skips_corrupt(
 def _calibration() -> JudgeCalibrationRecord:
     return JudgeCalibrationRecord(
         id=new_id("cal"),
-        rubric="rubrics/refund_quality.md",
+        rubric="rubrics/refund_quality.yaml",
         judge="haiku",
         state="calibrated",
         kappa=0.8,
@@ -810,3 +810,14 @@ def test_record_listings_skip_a_record_deleted_after_listing(
     assert store.list_gate_decisions() == []
     assert store.list_gate_overrides() == []
     assert store.list_judge_calibrations() == []
+
+
+def test_a_corrupt_cached_judgment_is_a_miss(
+    store: BlobResultStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    key = "a" * 64
+    store.objects.put(f"cache/judge/{key}.json", b'{"leak": "sk-leaked"}')
+    with caplog.at_level(logging.WARNING, logger="agenttrust.store"):
+        assert store.get_cached_judgment(key) is None
+    assert "ignoring a cached judgment" in caplog.text
+    assert "sk-leaked" not in caplog.text

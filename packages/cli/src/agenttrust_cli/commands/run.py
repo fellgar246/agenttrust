@@ -32,6 +32,7 @@ from agenttrust_core.errors import (
     HarnessError,
     SecretNotFoundError,
 )
+from agenttrust_core.evaluators import CaseEvaluator
 from agenttrust_core.harness import (
     CaseFilter,
     HarnessComponents,
@@ -41,6 +42,7 @@ from agenttrust_core.harness import (
 )
 from agenttrust_core.harness.environment import ci_provider, git_info
 from agenttrust_core.harness.planning import last_failed_filter, plan_run
+from agenttrust_core.judges import Judges, judge_cassette
 from agenttrust_core.llm import (
     PROVIDER_KEYS,
     Gateway,
@@ -50,6 +52,7 @@ from agenttrust_core.llm import (
 )
 from agenttrust_core.llm.lock import check_lock, update_lock, verify_lock
 from agenttrust_core.logging import get_logger
+from agenttrust_core.models.config import LlmJudgeExpectation
 from agenttrust_core.models.domain import RunManifest, TrialRecord
 from agenttrust_core.models.enums import (
     ModelMode,
@@ -393,6 +396,63 @@ def _cassettes_to_replay(plan: RunPlan, *, model_replay: bool) -> tuple[str, ...
     return tuple(found)
 
 
+def _judge_cassettes(loaded: LoadedProject, plan: RunPlan) -> tuple[str, ...]:
+    """The judge cassettes a replay will read, relative to the cassettes directory.
+
+    Only those on disk: a trial whose judge was never recorded is left unevaluated.
+    """
+    directory = loaded.root / loaded.manifest.defaults.cassettes
+    found: list[str] = []
+    for trial in plan.trials:
+        if not any(isinstance(item, LlmJudgeExpectation) for item in trial.case.expectations):
+            continue
+        relative = judge_cassette(trial.suite, trial.case.id)
+        if relative not in found and (directory / relative).is_file():
+            found.append(relative)
+    return tuple(found)
+
+
+def _secret_reader(loaded: LoadedProject, secrets: Redactor) -> Callable[[str], str | None]:
+    """Read a judge provider's key when its first call needs it; a missing key is ``None``.
+
+    A key that is read is redacted from logs and cassettes.
+    """
+    dotenv = loaded.root / ".env"
+    store = EnvSecretStore(dotenv_path=dotenv if dotenv.is_file() else None)
+
+    def read(name: str) -> str | None:
+        try:
+            value = store.get(name).get_secret_value()
+        except SecretNotFoundError:
+            return None
+        if value:
+            redactor.add(value)
+            secrets.add(value)
+        return value or None
+
+    return read
+
+
+def judge_service(
+    loaded: LoadedProject, mode: GatewayMode, seed: int | None, store: ResultStore
+) -> Judges:
+    """The judges that score the run's ``llm_judge`` expectations.
+
+    They answer like the agent's model (live, record or replay), cache live answers in
+    the result store, and never stop the run: a judge that cannot answer leaves the
+    expectation unevaluated.
+    """
+    secrets = Redactor(loaded.secrets.values())
+    return Judges(
+        loaded,
+        mode=mode,
+        providers=default_providers(_secret_reader(loaded, secrets)),
+        cache=store,
+        seed=seed if seed is not None else 0,
+        secrets=secrets,
+    )
+
+
 def _tool_reader(loaded: LoadedProject) -> Callable[[str], str]:
     """Read a live tool's host variable from the environment, then from ``.env``."""
     dotenv = loaded.root / ".env"
@@ -537,6 +597,9 @@ def execute(
         store = open_local_store(root)
     except OSError as error:
         raise unwritable(errors, error, root) from None
+    judges = judge_service(loaded, models, seed, store)
+    if isinstance(components.evaluator, CaseEvaluator):
+        components = replace(components, evaluator=components.evaluator.with_judges(judges))
     rerun_note = None
     if last_failed:
         try:
@@ -590,6 +653,8 @@ def execute(
     relatives: tuple[str, ...] = ()
     if models != "record":
         relatives = _cassettes_to_replay(plan, model_replay=models == "replay")
+    if models == "replay":
+        relatives = (*relatives, *_judge_cassettes(loaded, plan))
     directory = loaded.root / loaded.manifest.defaults.cassettes
     try:
         if relatives:
@@ -612,7 +677,7 @@ def execute(
         recorded: tuple[Path, ...] = ()
         if models == "record":
             try:
-                recorded = gateway.write_cassettes()
+                recorded = (*gateway.write_cassettes(), *judges.write_cassettes())
                 digest = update_lock(directory, recorded)
             except OSError as error:
                 raise unwritable(errors, error, root) from None

@@ -19,7 +19,7 @@
     │   ├── artifacts/<trial_id>/…    sandbox artifacts
     │   ├── reports/…                 report.html, report.json, junit.xml
     │   └── logs/run.log
-    ├── cache/                        reserved
+    ├── cache/judge/<sha256>.json     CachedJudgment, by the hash of rubric, model and trial
     └── tmp/                          temporary files of atomic writes
 
 References stored in records (``trace_ref``, artifact names) are relative to the run
@@ -64,6 +64,7 @@ __all__ = [
     "gate_decision_key",
     "gate_override_id_from_key",
     "gate_override_key",
+    "judge_cache_key",
     "manifest_key",
     "run_id_from_manifest_key",
     "run_prefix",
@@ -88,6 +89,8 @@ GATE_DECISIONS_PREFIX: Final = "gate-decisions/"
 GATE_OVERRIDES_PREFIX: Final = "gate-overrides/"
 CALIBRATIONS_PREFIX: Final = "calibrations/"
 BENCHMARKS_PREFIX: Final = "benchmarks/"
+JUDGE_CACHE_PREFIX: Final = "cache/judge/"
+_CACHE_KEY: Final = re.compile(r"[0-9a-f]{64}\Z")
 TAGS_PREFIX: Final = "tags/"
 _TAG_NAME: Final = re.compile(r"[a-z0-9][a-z0-9._-]*\Z")
 MANIFEST_NAME: Final = "manifest.json"
@@ -218,6 +221,13 @@ def _calibration_id(calibration_id: str) -> str:
     if not is_valid_id(calibration_id, "cal"):
         raise InvalidObjectKeyError(f"{calibration_id[:60]!r} is not a judge calibration id")
     return calibration_id
+
+
+def judge_cache_key(key: str) -> str:
+    """Where a judge's answer is cached; ``key`` is a sha256 hex digest."""
+    if _CACHE_KEY.match(key) is None:
+        raise InvalidObjectKeyError(f"{key[:70]!r} is not a judge cache key")
+    return f"{JUDGE_CACHE_PREFIX}{key}.json"
 
 
 def calibration_key(calibration_id: str) -> str:

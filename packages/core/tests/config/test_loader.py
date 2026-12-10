@@ -50,7 +50,7 @@ def test_valid_full_project() -> None:
     digest = "sha256:" + hashlib.sha256(raw).hexdigest()
     assert project.suites["functional"].sha256 == digest
     assert project.files["suites/functional.yaml"] == digest
-    assert len(project.files) == 7
+    assert len(project.files) == 8  # the rubric its suite names included
     assert [(v.name, v.source, v.value) for v in project.variables] == [
         ("AGENT_MODEL", "default", "claude-sonnet-5-5-20261001"),
         ("BUDGET_USD", "default", "5.00"),

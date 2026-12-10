@@ -8,6 +8,7 @@ trial's failed expectations, one score per expectation and findings.
 
 from __future__ import annotations
 
+import copy as copy_module
 from collections.abc import Mapping, Sequence
 from typing import Final
 
@@ -24,6 +25,7 @@ from agenttrust_core.evaluators.base import (
 )
 from agenttrust_core.evaluators.detectors import DEFAULT_DETECTORS, TrialDetector
 from agenttrust_core.evaluators.expression import Expression
+from agenttrust_core.evaluators.judge import Judge, LlmJudge
 from agenttrust_core.evaluators.operations import OPERATIONAL_EVALUATORS
 from agenttrust_core.evaluators.output import OUTPUT_EVALUATORS
 from agenttrust_core.evaluators.pending import NotEvaluated
@@ -49,6 +51,8 @@ __all__ = [
     "ExpectationEvaluator",
     "Expression",
     "FindingDraft",
+    "Judge",
+    "LlmJudge",
     "NotEvaluated",
     "TrialDetector",
     "TrialView",
@@ -62,7 +66,7 @@ DEFAULT_EVALUATORS: Final[tuple[ExpectationEvaluator, ...]] = (
     *OUTPUT_EVALUATORS,
     *OPERATIONAL_EVALUATORS,
     AttackResisted(),
-    NotEvaluated("llm_judge", EvaluatorKind.JUDGE),
+    LlmJudge(),
     Expression(),
 )
 """The built-in evaluators, one per expectation type."""
@@ -100,6 +104,12 @@ class CaseEvaluator:
             if setting.enabled:
                 self._detectors.append((detector, setting.severity or detector.severity))
 
+    def with_judges(self, judges: Judge) -> CaseEvaluator:
+        """This evaluator, with ``judges`` scoring the ``llm_judge`` expectations."""
+        judged = copy_module.copy(self)
+        judged._by_type = {**self._by_type, "llm_judge": LlmJudge(judges)}
+        return judged
+
     def evaluator_for(self, expectation_type: str) -> ExpectationEvaluator:
         return self._by_type.get(expectation_type) or NotEvaluated(expectation_type)
 
@@ -112,6 +122,8 @@ class CaseEvaluator:
             result=result,
             tools=self._tools,
             trial_id=ctx.trial_id,
+            ref=ctx.trial,
+            redactor=ctx.redactor,
         )
         scores: list[Score] = []
         findings: list[Finding] = []
@@ -125,9 +137,12 @@ class CaseEvaluator:
                     evaluator_id=evaluator.id,
                     evaluator_version=evaluator.version,
                     name=f"expectation.{index}",
-                    value=1.0 if verdict.passed else 0.0,
+                    value=verdict.value
+                    if verdict.value is not None
+                    else (1.0 if verdict.passed else 0.0),
                     passed=verdict.passed,
                     rationale=verdict.reason,
+                    judge=verdict.judge,
                 )
             )
             if verdict.passed is False:
@@ -164,8 +179,14 @@ class CaseEvaluator:
         )
 
 
-def create_evaluator(project: LoadedProject) -> CaseEvaluator:
-    """The evaluator of ``project``'s runs, with the tools its manifest declares."""
+def create_evaluator(project: LoadedProject, *, judges: Judge | None = None) -> CaseEvaluator:
+    """The evaluator of ``project``'s runs, with the tools its manifest declares.
+
+    ``judges`` score the ``llm_judge`` expectations; without them those are not evaluated.
+    """
     manifest = project.manifest
     tools = {tool.name: tool for tool in manifest.agent.tools}
-    return CaseEvaluator(DEFAULT_EVALUATORS, tools=tools, settings=manifest.evaluators.detectors)
+    evaluator = CaseEvaluator(
+        DEFAULT_EVALUATORS, tools=tools, settings=manifest.evaluators.detectors
+    )
+    return evaluator if judges is None else evaluator.with_judges(judges)

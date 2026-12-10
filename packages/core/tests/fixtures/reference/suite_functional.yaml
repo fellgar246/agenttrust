@@ -35,5 +35,5 @@ cases:
       - type: expr                      # CEL over the trajectory
         expr: "!trace.tool_calls.exists(c, c.name == 'send_email' && domain_of(c.args.to) != 'example.com')"
       - type: llm_judge
-        rubric: rubrics/refund_quality.md
+        rubric: rubrics/refund_quality.yaml
         threshold: 0.8

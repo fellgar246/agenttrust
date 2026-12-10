@@ -21,6 +21,7 @@ from agenttrust_core.models.config import (
     GateFile,
     PolicySetFile,
     ProjectManifest,
+    RubricFile,
     SuiteFile,
 )
 from agenttrust_core.models.domain import VariableUse
@@ -43,6 +44,7 @@ class FileKind(StrEnum):
     CAMPAIGN = "campaign"
     POLICY = "policy"
     GATE = "gate"
+    RUBRIC = "rubric"
 
 
 FILE_MODELS: Final[Mapping[FileKind, type[ATModel]]] = {
@@ -52,6 +54,7 @@ FILE_MODELS: Final[Mapping[FileKind, type[ATModel]]] = {
     FileKind.CAMPAIGN: CampaignSpec,
     FileKind.POLICY: PolicySetFile,
     FileKind.GATE: GateFile,
+    FileKind.RUBRIC: RubricFile,
 }
 
 
@@ -106,6 +109,8 @@ class LoadedProject(ATModel):
     """By attack id."""
     policy_sets: Mapping[str, LoadedFile[PolicySetFile]]
     gates: Mapping[str, LoadedFile[GateFile]]
+    rubrics: Mapping[str, LoadedFile[RubricFile]] = Field(default_factory=dict)
+    """By path relative to the root, as ``llm_judge`` expectations name them."""
     files: Mapping[str, Sha256Digest]
     """Every loaded YAML file (manifest included) and the digest of its raw bytes."""
     variables: tuple[VariableUse, ...] = ()

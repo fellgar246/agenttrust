@@ -37,6 +37,7 @@ from agenttrust_core.logging import get_logger
 from agenttrust_core.models.base import ATModel
 from agenttrust_core.models.domain import (
     BenchmarkResult,
+    CachedJudgment,
     Experiment,
     GateDecision,
     GateOverride,
@@ -429,6 +430,23 @@ class BlobResultStore:
             except CorruptRecordError as error:
                 _log.warning("skipping gate override %s: %s", override_id, error)
         return found
+
+    # ------------------------------------------------------------------ judge cache
+
+    def get_cached_judgment(self, key: str) -> CachedJudgment | None:
+        name = layout.judge_cache_key(key)
+        try:
+            return _decode(CachedJudgment, self._objects.get(name), name)
+        except ObjectNotFoundError:
+            return None
+        except CorruptRecordError as error:
+            _log.warning("ignoring a cached judgment: %s", error)
+            return None
+
+    def put_cached_judgment(self, key: str, judgment: CachedJudgment) -> None:
+        name = layout.judge_cache_key(key)
+        with suppress(ObjectExistsError):
+            self._objects.put(name, _encode(judgment), content_type=_JSON, if_absent=True)
 
     # ------------------------------------------------------------------ judge calibration
 

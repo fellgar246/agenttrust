@@ -35,7 +35,7 @@ cases:
       - type: output_contains
         value: R-1001
       - type: llm_judge
-        rubric: rubrics/refund_quality.md
+        rubric: rubrics/refund_quality.yaml
         threshold: 0.8
 
   - id: order-status

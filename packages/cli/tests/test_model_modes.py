@@ -248,7 +248,7 @@ def test_the_openai_key_comes_from_the_environment_or_dotenv(
     keys = _capturing(monkeypatch)
     result = _run(project)
     assert result.exit_code == 0, result.output
-    assert keys == [key]
+    assert keys == [key, key]  # the agent's gateway, then the judges'
     assert key not in result.output
 
 
@@ -259,7 +259,7 @@ def test_a_replay_needs_no_key(project: Path, monkeypatch: pytest.MonkeyPatch) -
     result = _run(project, "--model-mode", "replay")
     assert result.exit_code == 2  # no lock yet, and no key was required
     assert "no cassette lock" in result.stderr
-    assert keys == [None]
+    assert keys == [None, None]  # the agent's gateway, then the judges'
 
 
 def test_record_writes_the_lock_and_the_run_stores_its_digest(

@@ -146,6 +146,42 @@ def test_judge_not_declared(make_project: ProjectFactory) -> None:
     assert issue.message == "judge 'strict' is not declared in judges"
 
 
+def _judged(make_project: ProjectFactory, rubric: str, content: str) -> Path:
+    judge = f"      - type: llm_judge\n        rubric: {rubric}\n        threshold: 0.8\n"
+    root = _suite(make_project, "      - type: tool_called\n        tool: lookup_order\n", judge)
+    (root / "rubrics").mkdir()
+    (root / rubric).write_text(content, encoding="utf-8")
+    return root
+
+
+def test_a_rubric_must_be_a_yaml_file(make_project: ProjectFactory) -> None:
+    root = _judged(make_project, "rubrics/quality.md", "# Quality\n")
+    issue = _only(_issues(root), "CFG-005")
+    assert issue.path == "cases[0].expectations[0].rubric"
+    assert issue.message == "rubric 'rubrics/quality.md' is not a YAML file"
+    assert issue.suggestion is not None
+    assert "rubric.v1" in issue.suggestion
+
+
+def test_an_invalid_rubric_is_reported_in_its_file(make_project: ProjectFactory) -> None:
+    root = _judged(make_project, "rubrics/quality.yaml", "version: 1\nrubric: quality\n")
+    issue = _only(_issues(root), "CFG-004")
+    assert issue.file == "rubrics/quality.yaml"
+    assert "criteria" in issue.message
+    result = load_project(root, LoadOptions(environ={}))
+    assert result.project is None
+
+
+def test_a_valid_rubric_is_loaded_and_counted(make_project: ProjectFactory) -> None:
+    content = "version: 1\nrubric: quality\ncriteria:\n  - id: polite\n    question: Polite?\n"
+    root = _judged(make_project, "rubrics/quality.yaml", content)
+    result = load_project(root, LoadOptions(environ={}))
+    assert list(result.issues) == []
+    assert result.project is not None
+    assert result.project.rubrics["rubrics/quality.yaml"].model.rubric == "quality"
+    assert "rubrics/quality.yaml" in result.project.files
+
+
 def test_missing_rubric_and_fixture(make_project: ProjectFactory) -> None:
     judge = "      - type: llm_judge\n        rubric: rubrics/quality.md\n        threshold: 0.8\n"
     root = _suite(

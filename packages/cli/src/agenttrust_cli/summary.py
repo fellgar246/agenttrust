@@ -207,6 +207,10 @@ def render_summary(report: RunReport, console: Console, *, report_path: str | No
     attacks = _attacks(report)
     if attacks is not None:
         console.print(Text(attacks))
+    judged = report.run.cost.judgments
+    if judged:
+        usd = f"{report.run.cost.judge_usd:.4f}"
+        console.print(Text(text("run.summary.judges", judged=judged, usd=usd)))
     utility = report.run.metrics.get("utility_under_attack")
     if utility is not None:
         console.print(Text(text("run.summary.utility", utility=_percent(utility))))

@@ -126,6 +126,31 @@
           "title": "Input Tokens",
           "type": "integer"
         },
+        "judge_input_tokens": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Judge Input Tokens",
+          "type": "integer"
+        },
+        "judge_output_tokens": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Judge Output Tokens",
+          "type": "integer"
+        },
+        "judge_usd": {
+          "default": "0",
+          "description": "What the LLM judges cost, apart from the agent; answers from the cache or a\ncassette cost nothing.",
+          "title": "Judge Usd",
+          "type": "string"
+        },
+        "judgments": {
+          "default": 0,
+          "description": "Expectations an LLM judge scored, from the cache and cassettes included.",
+          "minimum": 0,
+          "title": "Judgments",
+          "type": "integer"
+        },
         "output_tokens": {
           "default": 0,
           "minimum": 0,
@@ -134,6 +159,7 @@
         },
         "usd": {
           "default": "0",
+          "description": "What the agent's model calls cost.",
           "title": "Usd",
           "type": "string"
         }

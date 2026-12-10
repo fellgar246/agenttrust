@@ -97,6 +97,45 @@ class Trial(ATModel):
         return self
 
 
+class JudgeCriterionResult(ATModel):
+    """The judge's answer to one criterion of a rubric."""
+
+    id: NonEmptyStr
+    met: bool
+    rationale: Annotated[str, StringConstraints(max_length=1_000)] = ""
+    """The judge's reason, with secrets redacted. It may quote the agent, so reports
+    show it only with the trial, never in CI logs."""
+
+
+class JudgeUsage(ATModel):
+    """Who judged a trial, against which rubric, and what it cost."""
+
+    judge: NonEmptyStr
+    """The name under ``judges`` in ``agenttrust.yaml``."""
+    model: NonEmptyStr
+    """The model version that answered, as the provider reported it."""
+    rubric: NonEmptyStr
+    """The rubric file, relative to the project root."""
+    rubric_hash: Sha256Digest
+    cost_usd: Money = Decimal(0)
+    """What this judgment cost; ``0`` when it came from the cache or a cassette."""
+    tokens: TokenUsage = Field(default_factory=TokenUsage)
+    source: Annotated[str, StringConstraints(pattern=r"^(live|replay|cache)$")] = "live"
+    """``live``: the provider answered. ``replay``: a cassette. ``cache``: an earlier,
+    identical judgment."""
+    criteria: tuple[JudgeCriterionResult, ...] = ()
+
+
+class CachedJudgment(ATModel):
+    """A judge's answer kept in the result store, so an identical trial is not paid twice."""
+
+    model: NonEmptyStr
+    criteria: tuple[JudgeCriterionResult, ...]
+    tokens: TokenUsage = Field(default_factory=TokenUsage)
+    cost_usd: Money = Decimal(0)
+    """What the judgment cost when it was made."""
+
+
 class Score(ATModel):
     trial_id: TrialId
     evaluator_id: NonEmptyStr
@@ -106,6 +145,8 @@ class Score(ATModel):
     passed: bool | None = None
     rationale: str | None = None
     confidence: Annotated[float, Field(ge=0, le=1)] | None = None
+    judge: JudgeUsage | None = None
+    """Set on the scores of an ``llm_judge`` expectation that a judge answered."""
 
 
 FINDING_CODE_PATTERN = (

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Final, Literal
@@ -74,8 +75,10 @@ POLICIES_DISABLED_NOTE: Final = (
 
 
 def not_evaluated_notes(records: Sequence[TrialRecord]) -> list[str]:
-    """One note per expectation type the evaluators could not evaluate, with its trials."""
+    """One note per expectation type that was left unevaluated, with its trials and the
+    most common reason."""
     trials: dict[str, set[str]] = {}
+    reasons: dict[str, Counter[str]] = {}
     for record in records:
         for score in record.scores:
             if (
@@ -85,11 +88,16 @@ def not_evaluated_notes(records: Sequence[TrialRecord]) -> list[str]:
             ):
                 kind = score.evaluator_id.removeprefix(EVALUATOR_ID_PREFIX)
                 trials.setdefault(kind, set()).add(record.trial.id)
-    return [
-        f"{kind} expectations were not evaluated in {len(ids)} trial(s): this version "
-        "cannot evaluate them yet, so they neither pass nor fail a trial"
-        for kind, ids in sorted(trials.items())
-    ]
+                reasons.setdefault(kind, Counter())[score.rationale or ""] += 1
+    notes: list[str] = []
+    for kind, ids in sorted(trials.items()):
+        reason = reasons[kind].most_common(1)[0][0]
+        because = f"{reason}; they" if reason else "this version cannot evaluate them yet, so they"
+        notes.append(
+            f"{kind} expectations were not evaluated in {len(ids)} trial(s): {because} "
+            "neither pass nor fail a trial"
+        )
+    return notes
 
 
 def unevaluated_scope_notes(project: LoadedProject | None) -> list[str]:

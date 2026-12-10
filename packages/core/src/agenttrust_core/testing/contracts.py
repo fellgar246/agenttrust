@@ -59,6 +59,7 @@ from agenttrust_core.models.domain import (
     AgentVersion,
     Alignment,
     BenchmarkResult,
+    CachedJudgment,
     CodeCoverage,
     Comparison,
     Experiment,
@@ -66,6 +67,7 @@ from agenttrust_core.models.domain import (
     GateDecision,
     GateOverride,
     JudgeCalibrationRecord,
+    JudgeCriterionResult,
     ModelRef,
     Proportion,
     Recall,
@@ -756,6 +758,23 @@ class ResultStoreContract:
         limited = result_store.list_judge_calibrations(limit=2)
         assert [item.id for item in limited] == newest_first[:2]
 
+    # ------------------------------------------------------------------ judge cache
+
+    def test_a_cached_judgment_reads_back_and_is_kept_once(self, result_store: ResultStore) -> None:
+        key = hashlib.sha256(b"judgment").hexdigest()
+        assert result_store.get_cached_judgment(key) is None
+        first = CachedJudgment(
+            model="judge-0001",
+            criteria=(JudgeCriterionResult(id="states-amount", met=True, rationale="ok"),),
+        )
+        result_store.put_cached_judgment(key, first)
+        result_store.put_cached_judgment(key, first.model_copy(update={"model": "other"}))
+        assert result_store.get_cached_judgment(key) == first
+
+    def test_a_judge_cache_key_must_be_a_sha256_hex_digest(self, result_store: ResultStore) -> None:
+        with pytest.raises(InvalidObjectKeyError):
+            result_store.get_cached_judgment("../runs/x")
+
     # ------------------------------------------------------------------ benchmark results
 
     def test_a_benchmark_result_reads_back_unchanged(self, result_store: ResultStore) -> None:
@@ -797,7 +816,7 @@ def _contract_benchmark_result() -> BenchmarkResult:
 def _contract_calibration() -> JudgeCalibrationRecord:
     return JudgeCalibrationRecord(
         id=new_id("cal"),
-        rubric="rubrics/refund_quality.md",
+        rubric="rubrics/refund_quality.yaml",
         judge="haiku",
         state="calibrated",
         kappa=0.8,

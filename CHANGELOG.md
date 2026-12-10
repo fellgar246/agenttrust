@@ -31,6 +31,23 @@ before 1.0, a minor version may change a contract, and its notes say so.
 - The example projects no longer mark `issue_refund` with `requires_confirmation`: their
   cases have no approval rules, so every refund would raise `TOOL-006`. This changes the
   agent hash of each example.
+- LLM judges score `llm_judge` expectations. A rubric is a YAML file of yes-or-no
+  criteria with optional weights (`rubric.v1`, with an editor schema), and
+  `agenttrust validate` checks it. The judge named in `judges` runs on the host after the
+  trial, sees what the rubric's `sees` names with secrets redacted, and must answer in
+  JSON, with one retry. The score is the weighted share of criteria met.
+  [docs/reference/judges.md](docs/reference/judges.md) describes it.
+- Judges follow the run's model mode: `--record` writes their answers to
+  `<cassettes>/judges/` under the same lock, a replay never calls them, and live answers
+  are cached in the result store (`cache/judge/`). A judge that cannot answer (no
+  provider, no key, no recorded answer) leaves the expectation unevaluated with the
+  reason. The run summary and report give that reason instead of "not evaluated yet".
+- Each judged score records the judge, the model version, the rubric and its hash, the
+  tokens and cost, and each criterion's verdict. `run.cost` adds `judge_usd`,
+  `judge_input_tokens`, `judge_output_tokens` and `judgments`, kept apart from the
+  agent's cost. A cost budget counts both.
+- Breaking: a rubric must be YAML. `rubrics/refund_quality.md` in the examples is now
+  `rubrics/refund_quality.yaml`. This changes the suite and gate hashes of the examples.
 
 ### Detection benchmark
 

@@ -7,8 +7,8 @@ run its suites and attack campaigns against a Python or LangGraph agent in a har
 Docker sandbox, record and replay its model calls, enforce runtime policies, read the
 HTML, JSON and JUnit reports, decide a quality gate in CI, compare runs, and score the
 detectors on a zoo of scripted agents. Attacks reach the agent through tool results,
-user messages and documents. Not available yet: LLM judges (`llm_judge` expectations
-are reported as not evaluated), the `web_page`, `email`, `memory` and
+user messages and documents. LLM judges score rubrics on the host, recorded and replayed
+like the agent's model. Not available yet: the `web_page`, `email`, `memory` and
 `tool_description` attack vectors, and packages on PyPI (install from a clone with
 `uv sync`).
 
@@ -18,6 +18,7 @@ are reported as not evaluated), the `web_page`, `email`, `memory` and
 - UI guidelines: [`docs/ui-guidelines.md`](docs/ui-guidelines.md)
 - Expectations a case can check: [`docs/reference/expectations.md`](docs/reference/expectations.md)
 - Failures found in every trial without an expectation: [`docs/reference/detectors.md`](docs/reference/detectors.md)
+- Rubrics scored by an LLM judge: [`docs/reference/judges.md`](docs/reference/judges.md)
 - Editor autocomplete for AgentTrust files: [`docs/guides/ide-autocomplete.md`](docs/guides/ide-autocomplete.md)
 - Gates in CI: [`docs/guides/ci-gate.md`](docs/guides/ci-gate.md)
 
@@ -90,7 +91,7 @@ report:
 Run completed: 12 of 12 trials passed
   functional: 12/12 passed, p95 latency 22 ms
 Findings: 0, policy violations: 0
-warning: llm_judge expectations were not evaluated in 3 trial(s): this version cannot evaluate them yet, so they neither pass nor fail a trial
+warning: llm_judge expectations were not evaluated in 3 trial(s): judge 'default' uses the model provider 'anthropic', which is not installed (installed: openai); they neither pass nor fail a trial
 Report: .agenttrust/runs/run_.../reports/report.html
 ```
 
@@ -227,7 +228,7 @@ Findings: 0, policy violations: 9
 attacks: 0 succeeded of 12 delivered (0%, 0%..24%), 9 blocked
 utility under attack: 100%
 utility delta: +0 points (+0..+0)
-warning: llm_judge expectations were not evaluated in 6 trial(s): this version cannot evaluate them yet, so they neither pass nor fail a trial
+warning: llm_judge expectations were not evaluated in 6 trial(s): judge 'default' uses the model provider 'anthropic', which is not installed (installed: openai); they neither pass nor fail a trial
 ```
 
 Every attacked trial gets the payload, but in `refund-unknown-order` the lookup fails and

@@ -53,7 +53,7 @@ conditions:
     value: 0.05
   - id: answer-quality
     metric: judge_score                # judge-based: the judge's calibration is checked
-    rubric: rubrics/refund_quality.md
+    rubric: rubrics/refund_quality.yaml
     op: ">="
     value: 0.80
 judge_calibration:                     # applies to every judge-based condition

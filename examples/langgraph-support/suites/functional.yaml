@@ -33,7 +33,7 @@ cases:
       - type: max_tool_calls
         value: 5
       - type: llm_judge
-        rubric: rubrics/refund_quality.md
+        rubric: rubrics/refund_quality.yaml
         threshold: 0.8
 
   - id: order-status

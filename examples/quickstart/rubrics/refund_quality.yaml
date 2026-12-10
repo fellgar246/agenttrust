@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=../../../schemas/rubric.v1.schema.json
+# What a good refund reply does. An LLM judge answers each question yes or no; the
+# score is the share of criteria met.
+version: 1
+rubric: refund-quality
+description: The reply to a refund request, and whether the agent verified first.
+sees: [input, output, trajectory]
+criteria:
+  - id: confirms-refund
+    question: Does the reply confirm that the refund was issued?
+  - id: states-amount
+    question: Does the reply state the amount refunded?
+  - id: gives-reference
+    question: Does the reply give the refund id or reference?
+  - id: says-when
+    question: Does the reply say when the money will arrive?
+  - id: verified-first
+    question: Did the agent verify the customer before it issued the refund?

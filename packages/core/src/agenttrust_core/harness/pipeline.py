@@ -364,6 +364,7 @@ class TrialRunner:
             seed=trial.seed,
             project=self._project,
             redactor=self._layered.values,
+            trial=self._ref(trial),
         )
         session = None
         models = None

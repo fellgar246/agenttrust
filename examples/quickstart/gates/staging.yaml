@@ -14,6 +14,6 @@ conditions:
     severity: critical
   - id: refund-quality
     metric: judge_score
-    rubric: rubrics/refund_quality.md
+    rubric: rubrics/refund_quality.yaml
     op: ">="
     value: 0.8

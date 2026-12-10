@@ -48,6 +48,7 @@ class HashKind(StrEnum):
     GATE = "gate"
     CAMPAIGN = "campaign"
     ATTACK = "attack"
+    RUBRIC = "rubric"
 
 
 class ProjectHashes(ATModel):

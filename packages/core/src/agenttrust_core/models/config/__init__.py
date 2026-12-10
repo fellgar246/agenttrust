@@ -59,6 +59,12 @@ from agenttrust_core.models.config.policy import (
     PolicySpec,
     PolicyTest,
 )
+from agenttrust_core.models.config.rubric import (
+    CriterionId,
+    RubricCriterion,
+    RubricFile,
+    TrialPart,
+)
 from agenttrust_core.models.config.suite import (
     ApprovalRule,
     AttackResistedExpectation,
@@ -102,6 +108,7 @@ __all__ = [
     "CaseSpec",
     "CaseTools",
     "ComparisonOp",
+    "CriterionId",
     "Defaults",
     "Detector",
     "Expectation",
@@ -131,6 +138,8 @@ __all__ = [
     "RedactionConfig",
     "RedactionPattern",
     "RequiresBeforeExpectation",
+    "RubricCriterion",
+    "RubricFile",
     "SandboxConfig",
     "SandboxLimits",
     "SchemaVersion",
@@ -143,6 +152,7 @@ __all__ = [
     "ToolName",
     "ToolNotCalledExpectation",
     "ToolOrderExpectation",
+    "TrialPart",
     "ZeroToleranceCondition",
     "ZooAgent",
 ]

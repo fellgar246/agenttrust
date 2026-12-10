@@ -38,6 +38,7 @@ REFERENCE_EXAMPLES = {
     "campaign_security_baseline.yaml": "campaign.v1.schema.json",
     "policy_default.yaml": "policy.v1.schema.json",
     "gate_production.yaml": "gate.v1.schema.json",
+    "rubric_refund_quality.yaml": "rubric.v1.schema.json",
 }
 
 
@@ -75,6 +76,7 @@ def test_expected_schema_files() -> None:
         "gate.v1.schema.json",
         "manifest.v1.schema.json",
         "policy.v1.schema.json",
+        "rubric.v1.schema.json",
         "suite.v1.schema.json",
     ]
 

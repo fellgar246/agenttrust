@@ -17,6 +17,7 @@ from agenttrust_core.models.config import (
     GateFile,
     PolicySetFile,
     ProjectManifest,
+    RubricFile,
     SuiteFile,
 )
 from agenttrust_core.models.domain import (
@@ -108,6 +109,13 @@ SCHEMA_TARGETS: Final[tuple[SchemaTarget, ...]] = (
         GateFile,
         "AgentTrust quality gate",
         "Conditions a run must meet, optionally compared against a baseline run.",
+        "validation",
+    ),
+    SchemaTarget(
+        "rubric.v1.schema.json",
+        RubricFile,
+        "AgentTrust rubric",
+        "rubrics/<name>.yaml: the yes-or-no criteria an LLM judge scores a trial against.",
         "validation",
     ),
     SchemaTarget(

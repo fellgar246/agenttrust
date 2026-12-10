@@ -223,6 +223,37 @@ def trials(draw: st.DrawFn, *, trial_id: str | None = None) -> d.Trial:
     )
 
 
+criterion_results = st.builds(
+    d.JudgeCriterionResult,
+    id=st.text(min_size=1, max_size=12),
+    met=st.booleans(),
+    rationale=st.text(max_size=40),
+)
+token_usages = st.builds(
+    d.TokenUsage,
+    input_tokens=st.integers(min_value=0, max_value=10**6),
+    output_tokens=st.integers(min_value=0, max_value=10**6),
+)
+judge_usages = st.builds(
+    d.JudgeUsage,
+    judge=st.text(min_size=1, max_size=12),
+    model=st.text(min_size=1, max_size=24),
+    rubric=st.text(min_size=1, max_size=24),
+    rubric_hash=digests,
+    cost_usd=money,
+    tokens=token_usages,
+    source=st.sampled_from(["live", "replay", "cache"]),
+    criteria=st.lists(criterion_results, max_size=3).map(tuple),
+)
+cached_judgments = st.builds(
+    d.CachedJudgment,
+    model=st.text(min_size=1, max_size=24),
+    criteria=st.lists(criterion_results, max_size=3).map(tuple),
+    tokens=token_usages,
+    cost_usd=money,
+)
+
+
 def scores(trial_id: st.SearchStrategy[str]) -> st.SearchStrategy[d.Score]:
     return st.builds(
         d.Score,
@@ -234,6 +265,7 @@ def scores(trial_id: st.SearchStrategy[str]) -> st.SearchStrategy[d.Score]:
         passed=st.none() | st.booleans(),
         rationale=opt_text,
         confidence=st.none() | st.floats(min_value=0, max_value=1),
+        judge=st.none() | judge_usages,
     )
 
 
@@ -763,6 +795,7 @@ ALL_ENTITIES: dict[str, st.SearchStrategy[Any]] = {
     "Run": runs(),
     "Trial": trials(),
     "Score": scores(ids("trl")),
+    "CachedJudgment": cached_judgments,
     "Finding": findings(ids("trl")),
     "Violation": violations(ids("trl")),
     "Experiment": experiments(),
