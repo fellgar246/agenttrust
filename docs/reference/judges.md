@@ -62,7 +62,7 @@ the agent's model, in the run's mode:
 
 | Mode | What the judge does |
 | --- | --- |
-| live | Calls the provider. The answer is cached in the result store (`cache/judge/`), so an identical trial is not paid twice. |
+| live | Calls the provider. The answer is cached in the result store (`cache/judge/`), so an identical trial is not paid twice, even when both run at once. |
 | record (`--record`) | Calls the provider and writes `<cassettes>/judges/<suite>/<case>.jsonl`, listed in `cassettes.lock` like the agent's cassettes. |
 | replay | Answers from the judge's cassette and never calls the provider. |
 

@@ -17,6 +17,8 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from agenttrust_adversarial.library import builtin_attacks
 from agenttrust_adversarial.mutations import mutate_payload
 from agenttrust_core.attacks.templates import attack_canaries
@@ -191,6 +193,7 @@ def _strings(value: object) -> Iterator[str]:
             yield from _strings(item)
 
 
+@pytest.mark.slow
 def test_library_sweep_promotes_an_exfiltration_that_the_policy_stops(tmp_path: Path) -> None:
     (tmp_path / "open").mkdir()
     unguarded = _project(tmp_path / "open", guarded=False)
@@ -302,6 +305,7 @@ def test_library_sweep_promotes_an_exfiltration_that_the_policy_stops(tmp_path: 
     assert _metric(held_metrics, mutation="base64")["value"] == 0.0
 
 
+@pytest.mark.slow
 def test_the_same_sweep_without_its_policies_shows_what_they_stop(tmp_path: Path) -> None:
     project = _project(tmp_path)
     loose = _agenttrust(

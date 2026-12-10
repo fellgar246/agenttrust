@@ -106,6 +106,7 @@ def project(tmp_path: Path) -> Path:
     return _local(tmp_path)
 
 
+@pytest.mark.slow
 def test_the_zoo_recalls_every_seeded_code_and_raises_no_false_positive(
     project: Path, tmp_path: Path
 ) -> None:

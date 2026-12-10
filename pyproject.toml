@@ -146,12 +146,14 @@ pythonpath = [
     "packages/sandbox/tests",
     "packages/sdk/tests",
 ]
-# Integration and Docker tests are opt-in: `pytest -m integration`, `pytest -m docker`.
-addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib", "-m", "not integration and not docker and not stats"]
+# Integration, Docker and slow tests are opt-in: `pytest -m integration`, `pytest -m docker`,
+# `pytest -m slow tests/e2e`.
+addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib", "-m", "not integration and not docker and not stats and not slow"]
 markers = [
     "integration: needs external tools (git, pre-commit, gitleaks)",
     "docker: needs a running Docker daemon; run them with `pytest -m docker`",
     "perf: performance tests with a time threshold",
+    "slow: end-to-end runs of a minute or more, already exercised by their own CI jobs; run them with `pytest -m slow tests/e2e`",
     "stats: statistical calibration by simulation; run them with `pytest -m stats`",
 ]
 

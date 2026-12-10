@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import threading
 from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
@@ -15,7 +16,13 @@ from evaluation_helpers import COMPLETED, QUICKSTART, tool_span, trajectory
 from agenttrust_core.config import LoadOptions, load_project_or_raise
 from agenttrust_core.config.project import LoadedProject
 from agenttrust_core.errors import ModelProviderError, ModelUnavailableError
-from agenttrust_core.evaluators import CaseEvaluator, LlmJudge, TrialView, create_evaluator
+from agenttrust_core.evaluators import (
+    CaseEvaluator,
+    LlmJudge,
+    TrialView,
+    Verdict,
+    create_evaluator,
+)
 from agenttrust_core.harness.ports import EvalContext, TrialRef
 from agenttrust_core.judges import Judges, judge_cassette
 from agenttrust_core.judges.prompt import (
@@ -327,6 +334,39 @@ def test_a_live_answer_is_cached_and_an_identical_trial_is_not_paid_twice(tmp_pa
     other, other_provider = _judges(project, [_reply()], cache=cache)
     assert other.judge(EXPECTATION, _view(answer="Something else")).judge is not None
     assert len(other_provider.requests) == 1  # a different trial is a different key
+
+
+def test_concurrent_identical_trials_wait_for_one_answer(tmp_path: Path) -> None:
+    asking = threading.Event()
+    release = threading.Event()
+    calls: list[ModelRequest] = []
+
+    def answer(request: ModelRequest) -> str:
+        calls.append(request)
+        asking.set()
+        release.wait(timeout=10)
+        return _reply()
+
+    cache = _Cache()
+    judges, _ = _judges(_project(tmp_path), answer, cache=cache)
+    verdicts: list[Verdict] = []
+    threads = [
+        threading.Thread(target=lambda: verdicts.append(judges.judge(EXPECTATION, _view())))
+        for _ in range(2)
+    ]
+    threads[0].start()
+    assert asking.wait(timeout=10)
+    threads[1].start()
+    threads[1].join(timeout=0.2)  # the second trial waits on the first one's question
+    assert len(calls) == 1
+    release.set()
+    for thread in threads:
+        thread.join(timeout=10)
+    assert len(calls) == 1
+    assert sorted(verdict.judge.source for verdict in verdicts if verdict.judge) == [
+        "cache",
+        "live",
+    ]
 
 
 def test_record_then_replay_answers_from_the_judge_cassette(tmp_path: Path) -> None:

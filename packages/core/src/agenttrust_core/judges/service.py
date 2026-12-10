@@ -9,12 +9,14 @@ unusable replies) the expectation is left unevaluated, with the reason.
 
 In ``live`` mode an answer is cached in the result store under the hash of the prompt
 version, the judge's model, the rubric and the trial shown, so an identical trial is not
-paid twice. ``record`` does not read the cache (every attempt needs its cassette) and
-``replay`` answers from cassettes.
+paid twice. Concurrent trials that would ask the same question wait for the first
+answer instead of paying for it again. ``record`` does not read the cache (every attempt
+needs its cassette) and ``replay`` answers from cassettes.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import threading
 from collections.abc import Callable, Mapping
@@ -107,6 +109,7 @@ class Judges:
         self._lock = threading.Lock()
         self._gateways: dict[str, Gateway] = {}
         self._rubric_hashes: dict[str, str] = {}
+        self._key_locks: dict[str, threading.Lock] = {}
 
     # ------------------------------------------------------------------ public
 
@@ -126,19 +129,20 @@ class Judges:
         request = judge_request(rubric, shown, model.params)
         key = self._cache_key(model, rubric_hash, shown)
         try:
-            answer = self._cached(key) or self._ask(name, model, rubric, request, view)
+            with self._key_lock(key):
+                answer = self._cached(key) or self._ask(name, model, rubric, request, view)
+                if answer.source == "live" and key is not None and self._cache is not None:
+                    self._cache.put_cached_judgment(
+                        key,
+                        CachedJudgment(
+                            model=answer.model,
+                            criteria=answer.criteria,
+                            tokens=answer.tokens,
+                            cost_usd=answer.cost_usd,
+                        ),
+                    )
         except _UnansweredError as unanswered:
             return Verdict(passed=None, reason=str(unanswered))
-        if answer.source == "live" and key is not None and self._cache is not None:
-            self._cache.put_cached_judgment(
-                key,
-                CachedJudgment(
-                    model=answer.model,
-                    criteria=answer.criteria,
-                    tokens=answer.tokens,
-                    cost_usd=answer.cost_usd,
-                ),
-            )
         score = weighted_score(rubric, answer.criteria)
         passed = score >= expectation.threshold
         return Verdict(
@@ -205,6 +209,13 @@ class Judges:
             "trial": dict(shown),
         }
         return hashlib.sha256(canonical_bytes(payload)).hexdigest()
+
+    def _key_lock(self, key: str | None) -> threading.Lock | contextlib.nullcontext[None]:
+        """One lock per cache key, so identical questions are asked once at a time."""
+        if key is None:
+            return contextlib.nullcontext()
+        with self._lock:
+            return self._key_locks.setdefault(key, threading.Lock())
 
     def _cached(self, key: str | None) -> _Answer | None:
         if key is None or self._cache is None:

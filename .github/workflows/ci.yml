@@ -67,14 +67,14 @@ jobs:
       - name: JSON Schemas match the models
         run: uv run python -m agenttrust_core.schemas export --check
 
-  test:
+  test: # Python 3.12 on Ubuntu is the coverage job
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
-        python: ["3.12", "3.13"]
+        python: ["3.13"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -90,7 +90,7 @@ jobs:
         run: uv run pytest
       - name: Tests without timing thresholds (they are checked on Ubuntu)
         if: matrix.os != 'ubuntu-latest'
-        run: uv run pytest -m "not integration and not docker and not stats and not perf"
+        run: uv run pytest -m "not integration and not docker and not stats and not slow and not perf"
 
   e2e: # the installed command on the example project
     runs-on: ubuntu-latest
@@ -107,8 +107,8 @@ jobs:
       - run: uv sync
       - name: Validate the quickstart example
         run: uv run agenttrust validate --project examples/quickstart
-      - name: End-to-end tests
-        run: uv run pytest tests/e2e
+      - name: End-to-end tests, the slow ones included
+        run: uv run pytest -m "not integration and not docker and not stats" tests/e2e
 
   benchmark: # the scripted zoo; any false negative or false positive fails the job
     runs-on: ubuntu-latest

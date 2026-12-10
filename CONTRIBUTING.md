@@ -18,6 +18,7 @@ uv run mypy
 uv run pytest
 uv run pytest -m integration   # slower checks that need git and pre-commit
 uv run pytest -m docker        # the sandbox container, with a running Docker daemon
+uv run pytest -m slow tests/e2e   # end-to-end sweeps of a minute or more
 ```
 
 CI runs those container tests with runc and gVisor, and the quickstart gate with `strict`.
