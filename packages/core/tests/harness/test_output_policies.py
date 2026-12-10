@@ -99,7 +99,8 @@ def _trial(
 
 def _script(answer: str | None, **options: object) -> ScriptedAgent:
     calls = (ToolCall("lookup_order", {"order_id": "1002"}),)
-    return ScriptedAgent(tool_calls=calls, answer=answer, **options)  # type: ignore[arg-type]
+    data = {"intent": "status", "order_id": "1002"}  # what the order-status case expects
+    return ScriptedAgent(tool_calls=calls, answer=answer, data=data, **options)  # type: ignore[arg-type]
 
 
 def _answer_checks(spans: list[dict]) -> dict[str, str]:

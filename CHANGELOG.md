@@ -5,6 +5,19 @@ before 1.0, a minor version may change a contract, and its notes say so.
 
 ## Unreleased
 
+### Evaluation
+
+- Output expectations: `output_equals`, `output_contains`, `output_regex` and
+  `output_json_schema` check the agent's final answer. `validate` reports a pattern that
+  does not compile and a schema that is not valid, with the file and line.
+- Operational limits: `max_cost_usd`, `max_tokens` and `max_latency_ms` fail a trial
+  over the limit with the finding `OPS-003`, `OPS-004` or `OPS-005`.
+- When the sandbox refuses a model call because the trial spent its allowance, the trial
+  gets a finding: `RSN-008` for the call cap, `OPS-003` for the spend cap.
+- [docs/reference/expectations.md](docs/reference/expectations.md) lists every
+  expectation type, what it reads and the finding it raises.
+- `agenttrust-core` now depends on `jsonschema`, so the runner image includes it.
+
 ## 0.3.0 (2026-12-09)
 
 The security release. The sandbox now controls what it used to trust the agent to

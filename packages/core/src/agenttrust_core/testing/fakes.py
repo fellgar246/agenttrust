@@ -89,6 +89,8 @@ class ScriptedAgent:
 
     tool_calls: tuple[ToolCall, ...] = ()
     answer: str | None = "Done."
+    data: JsonValue = None
+    """Structured output returned with the answer."""
     outcome: AgentOutcome = AgentOutcome.COMPLETED
     error_type: str = "RuntimeError"
     """Exception type reported for ``agent_error`` and ``infra_error``."""
@@ -350,7 +352,9 @@ class FakeSandboxSession:
         return AgentResult(
             outcome=script.outcome,
             output=(
-                TrialOutput(text=_answer_text(script, replies, canaries)) if completed else None
+                TrialOutput(text=_answer_text(script, replies, canaries), data=script.data)
+                if completed
+                else None
             ),
             error=error,
             spans=jsonl,

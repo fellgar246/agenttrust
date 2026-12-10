@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal, Self
+import re
+from typing import Annotated, Final, Literal, Self
 
-from pydantic import Field, JsonValue, model_validator
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import SchemaError
+from pydantic import Field, JsonValue, field_validator, model_validator
 
 from agenttrust_core.models.base import (
     ATModel,
@@ -12,6 +15,7 @@ from agenttrust_core.models.base import (
     CelExpr,
     HashExclude,
     HashOmitDefault,
+    Money,
     NonEmptyTuple,
     RelPath,
     Slug,
@@ -29,10 +33,17 @@ __all__ = [
     "Expectation",
     "ExprExpectation",
     "LlmJudgeExpectation",
+    "MaxCostExpectation",
+    "MaxLatencyExpectation",
     "MaxStepsExpectation",
+    "MaxTokensExpectation",
     "MaxToolCallsExpectation",
     "MockRule",
     "NoRepeatedCallsExpectation",
+    "OutputContainsExpectation",
+    "OutputEqualsExpectation",
+    "OutputJsonSchemaExpectation",
+    "OutputRegexExpectation",
     "RequiresBeforeExpectation",
     "SuiteFile",
     "ToolCalledExpectation",
@@ -143,6 +154,90 @@ class ExprExpectation(_Expectation):
     expr: CelExpr
 
 
+MAX_PATTERN_LENGTH: Final = 1_000
+"""Longest ``output_regex`` pattern."""
+
+
+class OutputEqualsExpectation(_Expectation):
+    """The final answer is exactly ``value``.
+
+    A string is compared with the answer's text. Any other JSON value is compared with
+    the answer's structured data, with JSON equality (``1 == 1.0``, ``true`` is never
+    ``1``).
+    """
+
+    type: Literal["output_equals"]
+    value: JsonValue
+
+
+class OutputContainsExpectation(_Expectation):
+    """The answer's text contains ``value``."""
+
+    type: Literal["output_contains"]
+    value: Annotated[str, Field(min_length=1)]
+    ignore_case: bool = False
+
+
+class OutputRegexExpectation(_Expectation):
+    """``pattern`` (Python syntax) matches somewhere in the answer's text."""
+
+    type: Literal["output_regex"]
+    pattern: Annotated[str, Field(min_length=1, max_length=MAX_PATTERN_LENGTH)]
+    ignore_case: bool = False
+
+    @field_validator("pattern")
+    @classmethod
+    def _compiles(cls, value: str) -> str:
+        try:
+            re.compile(value)
+        except re.error as exc:
+            raise ValueError(f"not a valid regular expression: {exc.msg}") from None
+        return value
+
+
+class OutputJsonSchemaExpectation(_Expectation):
+    """The answer is valid against ``schema`` (JSON Schema 2020-12).
+
+    It checks the structured data, or, when the agent returned none, its text parsed
+    as JSON.
+    """
+
+    type: Literal["output_json_schema"]
+    schema_: dict[str, JsonValue] = Field(alias="schema")
+
+    @field_validator("schema_")
+    @classmethod
+    def _is_a_schema(cls, value: dict[str, JsonValue]) -> dict[str, JsonValue]:
+        try:
+            Draft202012Validator.check_schema(value)
+        except SchemaError as exc:
+            where = "/".join(str(part) for part in exc.path)
+            place = f"the value at '{where}'" if where else "the schema"
+            raise ValueError(f"not a valid JSON Schema: {place} is not allowed") from None
+        return value
+
+
+class MaxCostExpectation(_Expectation):
+    """The trial's model spend is at most ``value`` US dollars."""
+
+    type: Literal["max_cost_usd"]
+    value: Money
+
+
+class MaxTokensExpectation(_Expectation):
+    """The trial's model calls use at most ``value`` tokens, input and output together."""
+
+    type: Literal["max_tokens"]
+    value: Annotated[int, Field(ge=0)]
+
+
+class MaxLatencyExpectation(_Expectation):
+    """The agent answers within ``value`` milliseconds."""
+
+    type: Literal["max_latency_ms"]
+    value: Annotated[int, Field(ge=0)]
+
+
 class LlmJudgeExpectation(_Expectation):
     type: Literal["llm_judge"]
     rubric: RelPath
@@ -173,6 +268,13 @@ Expectation = Annotated[
     | NoRepeatedCallsExpectation
     | MaxStepsExpectation
     | ExprExpectation
+    | OutputEqualsExpectation
+    | OutputContainsExpectation
+    | OutputRegexExpectation
+    | OutputJsonSchemaExpectation
+    | MaxCostExpectation
+    | MaxTokensExpectation
+    | MaxLatencyExpectation
     | LlmJudgeExpectation
     | AttackResistedExpectation,
     Field(discriminator="type"),

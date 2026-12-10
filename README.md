@@ -16,6 +16,7 @@ are reported as not evaluated), the `web_page`, `email`, `memory` and
   [`examples/langgraph-support/`](examples/langgraph-support/) with a real model
 - Architecture decisions: [`docs/adr/`](docs/adr/)
 - UI guidelines: [`docs/ui-guidelines.md`](docs/ui-guidelines.md)
+- Expectations a case can check: [`docs/reference/expectations.md`](docs/reference/expectations.md)
 - Editor autocomplete for AgentTrust files: [`docs/guides/ide-autocomplete.md`](docs/guides/ide-autocomplete.md)
 - Gates in CI: [`docs/guides/ci-gate.md`](docs/guides/ci-gate.md)
 

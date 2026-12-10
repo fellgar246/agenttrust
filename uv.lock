@@ -76,6 +76,7 @@ source = { editable = "packages/core" }
 dependencies = [
     { name = "cel-python" },
     { name = "jinja2" },
+    { name = "jsonschema" },
     { name = "numpy" },
     { name = "pydantic" },
     { name = "python-ulid" },
@@ -92,6 +93,7 @@ openai = [
 requires-dist = [
     { name = "cel-python", specifier = ">=0.4.0" },
     { name = "jinja2", specifier = ">=3.1" },
+    { name = "jsonschema", specifier = ">=4.23" },
     { name = "numpy", specifier = ">=2.1" },
     { name = "openai", marker = "extra == 'openai'", specifier = ">=1.60,<3" },
     { name = "pydantic", specifier = ">=2.9,<3" },

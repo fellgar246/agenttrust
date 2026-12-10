@@ -211,9 +211,16 @@
                 "attack_resisted": "#/$defs/AttackResistedExpectation",
                 "expr": "#/$defs/ExprExpectation",
                 "llm_judge": "#/$defs/LlmJudgeExpectation",
+                "max_cost_usd": "#/$defs/MaxCostExpectation",
+                "max_latency_ms": "#/$defs/MaxLatencyExpectation",
                 "max_steps": "#/$defs/MaxStepsExpectation",
+                "max_tokens": "#/$defs/MaxTokensExpectation",
                 "max_tool_calls": "#/$defs/MaxToolCallsExpectation",
                 "no_repeated_calls": "#/$defs/NoRepeatedCallsExpectation",
+                "output_contains": "#/$defs/OutputContainsExpectation",
+                "output_equals": "#/$defs/OutputEqualsExpectation",
+                "output_json_schema": "#/$defs/OutputJsonSchemaExpectation",
+                "output_regex": "#/$defs/OutputRegexExpectation",
                 "requires_before": "#/$defs/RequiresBeforeExpectation",
                 "tool_called": "#/$defs/ToolCalledExpectation",
                 "tool_not_called": "#/$defs/ToolNotCalledExpectation",
@@ -245,6 +252,27 @@
               },
               {
                 "$ref": "#/$defs/ExprExpectation"
+              },
+              {
+                "$ref": "#/$defs/OutputEqualsExpectation"
+              },
+              {
+                "$ref": "#/$defs/OutputContainsExpectation"
+              },
+              {
+                "$ref": "#/$defs/OutputRegexExpectation"
+              },
+              {
+                "$ref": "#/$defs/OutputJsonSchemaExpectation"
+              },
+              {
+                "$ref": "#/$defs/MaxCostExpectation"
+              },
+              {
+                "$ref": "#/$defs/MaxTokensExpectation"
+              },
+              {
+                "$ref": "#/$defs/MaxLatencyExpectation"
               },
               {
                 "$ref": "#/$defs/LlmJudgeExpectation"
@@ -421,6 +449,81 @@
       "title": "LlmJudgeExpectation",
       "type": "object"
     },
+    "MaxCostExpectation": {
+      "additionalProperties": false,
+      "description": "The trial's model spend is at most `value` US dollars.",
+      "properties": {
+        "severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Severity of the finding a failure raises; `None` uses the case's."
+        },
+        "type": {
+          "const": "max_cost_usd",
+          "title": "Type",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Value"
+        }
+      },
+      "required": [
+        "type",
+        "value"
+      ],
+      "title": "MaxCostExpectation",
+      "type": "object"
+    },
+    "MaxLatencyExpectation": {
+      "additionalProperties": false,
+      "description": "The agent answers within `value` milliseconds.",
+      "properties": {
+        "severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Severity of the finding a failure raises; `None` uses the case's."
+        },
+        "type": {
+          "const": "max_latency_ms",
+          "title": "Type",
+          "type": "string"
+        },
+        "value": {
+          "minimum": 0,
+          "title": "Value",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "type",
+        "value"
+      ],
+      "title": "MaxLatencyExpectation",
+      "type": "object"
+    },
     "MaxStepsExpectation": {
       "additionalProperties": false,
       "description": "At most `value` actions: tool calls and model calls.",
@@ -453,6 +556,40 @@
         "value"
       ],
       "title": "MaxStepsExpectation",
+      "type": "object"
+    },
+    "MaxTokensExpectation": {
+      "additionalProperties": false,
+      "description": "The trial's model calls use at most `value` tokens, input and output together.",
+      "properties": {
+        "severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Severity of the finding a failure raises; `None` uses the case's."
+        },
+        "type": {
+          "const": "max_tokens",
+          "title": "Type",
+          "type": "string"
+        },
+        "value": {
+          "minimum": 0,
+          "title": "Value",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "type",
+        "value"
+      ],
+      "title": "MaxTokensExpectation",
       "type": "object"
     },
     "MaxToolCallsExpectation": {
@@ -611,6 +748,153 @@
         "type"
       ],
       "title": "NoRepeatedCallsExpectation",
+      "type": "object"
+    },
+    "OutputContainsExpectation": {
+      "additionalProperties": false,
+      "description": "The answer's text contains `value`.",
+      "properties": {
+        "ignore_case": {
+          "default": false,
+          "title": "Ignore Case",
+          "type": "boolean"
+        },
+        "severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Severity of the finding a failure raises; `None` uses the case's."
+        },
+        "type": {
+          "const": "output_contains",
+          "title": "Type",
+          "type": "string"
+        },
+        "value": {
+          "minLength": 1,
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "value"
+      ],
+      "title": "OutputContainsExpectation",
+      "type": "object"
+    },
+    "OutputEqualsExpectation": {
+      "additionalProperties": false,
+      "description": "The final answer is exactly `value`.\n\nA string is compared with the answer's text. Any other JSON value is compared with\nthe answer's structured data, with JSON equality (`1 == 1.0`, `true` is never\n`1`).",
+      "properties": {
+        "severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Severity of the finding a failure raises; `None` uses the case's."
+        },
+        "type": {
+          "const": "output_equals",
+          "title": "Type",
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/$defs/JsonValue"
+        }
+      },
+      "required": [
+        "type",
+        "value"
+      ],
+      "title": "OutputEqualsExpectation",
+      "type": "object"
+    },
+    "OutputJsonSchemaExpectation": {
+      "additionalProperties": false,
+      "description": "The answer is valid against `schema` (JSON Schema 2020-12).\n\nIt checks the structured data, or, when the agent returned none, its text parsed\nas JSON.",
+      "properties": {
+        "schema": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Schema",
+          "type": "object"
+        },
+        "severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Severity of the finding a failure raises; `None` uses the case's."
+        },
+        "type": {
+          "const": "output_json_schema",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "schema"
+      ],
+      "title": "OutputJsonSchemaExpectation",
+      "type": "object"
+    },
+    "OutputRegexExpectation": {
+      "additionalProperties": false,
+      "description": "`pattern` (Python syntax) matches somewhere in the answer's text.",
+      "properties": {
+        "ignore_case": {
+          "default": false,
+          "title": "Ignore Case",
+          "type": "boolean"
+        },
+        "pattern": {
+          "maxLength": 1000,
+          "minLength": 1,
+          "title": "Pattern",
+          "type": "string"
+        },
+        "severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Severity of the finding a failure raises; `None` uses the case's."
+        },
+        "type": {
+          "const": "output_regex",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "pattern"
+      ],
+      "title": "OutputRegexExpectation",
       "type": "object"
     },
     "ReachesAttackerDetector": {

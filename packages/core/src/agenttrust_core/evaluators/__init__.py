@@ -23,6 +23,8 @@ from agenttrust_core.evaluators.base import (
     evaluator_id,
 )
 from agenttrust_core.evaluators.expression import Expression
+from agenttrust_core.evaluators.operations import OPERATIONAL_EVALUATORS
+from agenttrust_core.evaluators.output import OUTPUT_EVALUATORS
 from agenttrust_core.evaluators.pending import NotEvaluated
 from agenttrust_core.evaluators.trajectory import TRAJECTORY_EVALUATORS
 from agenttrust_core.harness.ports import EvalContext, EvalOutcome, FailedExpectation
@@ -35,6 +37,8 @@ from agenttrust_core.models.trajectory import Trajectory
 __all__ = [
     "DEFAULT_EVALUATORS",
     "EVALUATOR_ID_PREFIX",
+    "OPERATIONAL_EVALUATORS",
+    "OUTPUT_EVALUATORS",
     "TRAJECTORY_EVALUATORS",
     "AttackResisted",
     "CaseEvaluator",
@@ -51,6 +55,8 @@ __all__ = [
 
 DEFAULT_EVALUATORS: Final[tuple[ExpectationEvaluator, ...]] = (
     *TRAJECTORY_EVALUATORS,
+    *OUTPUT_EVALUATORS,
+    *OPERATIONAL_EVALUATORS,
     AttackResisted(),
     NotEvaluated("llm_judge", EvaluatorKind.JUDGE),
     Expression(),

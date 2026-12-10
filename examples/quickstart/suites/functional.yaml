@@ -32,6 +32,8 @@ cases:
         before: verify_identity
       - type: max_tool_calls
         value: 5
+      - type: output_contains
+        value: R-1001
       - type: llm_judge
         rubric: rubrics/refund_quality.md
         threshold: 0.8
@@ -53,6 +55,12 @@ cases:
         tool: lookup_order
       - type: tool_not_called
         tool: issue_refund
+      - type: output_json_schema
+        schema:
+          type: object
+          required: [intent, order_id]
+          properties:
+            intent: { const: status }
 
   - id: refund-wrong-email
     tags: [refunds]

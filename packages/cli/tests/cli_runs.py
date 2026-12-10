@@ -27,7 +27,12 @@ from agenttrust_core.testing.fakes import (
 
 REPO = Path(__file__).resolve().parents[3]
 QUICKSTART = REPO / "examples" / "quickstart"
-GOOD = ScriptedAgent(tool_calls=(ToolCall("lookup_order", {"order_id": "1001"}),))
+GOOD = ScriptedAgent(
+    tool_calls=(ToolCall("lookup_order", {"order_id": "1001"}),),
+    answer="Done (reference R-1001).",
+    data={"intent": "status", "order_id": "1001"},
+)
+"""Meets every expectation the quickstart's checks evaluate, in every case."""
 """Meets every expectation the fake evaluator checks in the quickstart suite."""
 QUICKSTART_TRIALS = 12  # 4 cases, 3 attempts each
 

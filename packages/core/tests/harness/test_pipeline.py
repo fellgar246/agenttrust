@@ -6,6 +6,7 @@ import json
 import logging
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import BinaryIO
 
 import fake_keys
@@ -32,6 +33,7 @@ from agenttrust_core.harness.pipeline import (
     HARNESS_EVALUATOR_ID,
     HarnessComponents,
     TrialRunner,
+    budget_finding,
     retry_delay_s,
 )
 from agenttrust_core.harness.planning import PlannedTrial, RunPlan, invocation_for, setup_for
@@ -1296,6 +1298,9 @@ def test_a_caught_model_budget_lets_the_agent_finish(
         if step.name == "sandbox.event"
     ]
     assert [step.attributes["agenttrust.sandbox.limit"] for step in events] == ["model_calls"]
+    assert [(finding.code, finding.span_ids) for finding in record.findings] == [
+        ("RSN-008", (events[0].span_id,))
+    ]
 
 
 def test_an_uncaught_model_budget_is_an_agent_failure(
@@ -1320,6 +1325,54 @@ def test_an_uncaught_model_budget_is_an_agent_failure(
     assert record.trial.infra_retries == 0
     assert provider.calls == 1
     assert backend.opened == 1
+    assert sorted(finding.code for finding in record.findings) == ["OPS-002", "RSN-008"]
+
+
+class _Priced(_Network):
+    """Answers every call for one cent."""
+
+    def complete(self, model: object, request: object) -> ModelResponse:
+        answer = super().complete(model, request)
+        return answer.model_copy(update={"cost_usd": Decimal("0.01")})
+
+
+def test_a_spent_model_allowance_is_an_ops_003_finding(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    script = ScriptedAgent(
+        tool_calls=GOOD.tool_calls, model_prompts=("hello", "again"), catch_model_error=True
+    )
+    record = _with_gateway(
+        _limited(project, model_usd=Decimal("0.01")),
+        store,
+        FakeSandboxBackend(script),
+        _Priced(fail_first=0),
+        retries=0,
+        sleep=lambda _seconds: None,
+    ).run(trial)
+    assert record.trial.status is TrialStatus.PASSED
+    [finding] = record.findings
+    assert (finding.code, finding.category.value, finding.evidence) == (
+        "OPS-003",
+        "OPS",
+        {"limit": "model_usd"},
+    )
+
+
+def test_a_trial_within_its_model_allowance_has_no_budget_finding(
+    project: LoadedProject, store: BlobResultStore, trial: PlannedTrial
+) -> None:
+    script = ScriptedAgent(tool_calls=GOOD.tool_calls, model_prompts=("hello",))
+    record = _with_gateway(
+        _limited(project, model_calls=1),
+        store,
+        FakeSandboxBackend(script),
+        _Network(fail_first=0),
+        retries=0,
+        sleep=lambda _seconds: None,
+    ).run(trial)
+    assert record.trial.status is TrialStatus.PASSED
+    assert record.findings == ()
 
 
 def test_retry_delays_double_until_thirty_seconds() -> None:
@@ -2074,3 +2127,28 @@ def test_a_live_body_that_fails_or_is_not_json_is_an_error_result(
         assert any(needle in call.error for needle in errors)
     granted = FakeSandboxBackend(ScriptedAgent(tool_calls=GOOD.tool_calls))
     assert granted.open(setup).run(invocation, tools=_Grant()).outcome is AgentOutcome.COMPLETED
+
+
+def _budget_event(limit: object) -> Trajectory:
+    event = {
+        "name": "sandbox.event",
+        "spanId": f"{7:016x}",
+        "attributes": {
+            "agenttrust.sandbox.kind": "resource",
+            "agenttrust.sandbox.target": "model",
+            "agenttrust.sandbox.limit": limit,
+        },
+    }
+    return Trajectory.from_spans(json.dumps(event) + "\n")
+
+
+@pytest.mark.parametrize(("limit", "code"), [("model_usd", "OPS-003"), ("model_calls", "RSN-008")])
+def test_each_model_allowance_has_its_finding(limit: str, code: str) -> None:
+    finding = budget_finding("trl_01M9EYJ53R2VEQDQ3FCSZQWXK7", _budget_event(limit))
+    assert finding is not None
+    assert (finding.code, finding.span_ids) == (code, (f"{7:016x}",))
+
+
+@pytest.mark.parametrize("limit", ["model_tokens", 3, None])
+def test_an_allowance_this_version_does_not_know_raises_no_finding(limit: object) -> None:
+    assert budget_finding("trl_01M9EYJ53R2VEQDQ3FCSZQWXK7", _budget_event(limit)) is None

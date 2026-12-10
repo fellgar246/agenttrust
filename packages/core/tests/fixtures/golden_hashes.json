@@ -16,7 +16,7 @@
       "default": "sha256:e9bcee6c600365180ac0659893cb1b62e4df2fdbba6f624f4a20eda1ad4eace4"
     },
     "suites": {
-      "functional": "sha256:c3bbd24a93e393ecb63dbf92ab7cfda3ee0061949c2988f9802d7233611f8876"
+      "functional": "sha256:56a780569233c17afd5095f31ec1dfdc03a2af05e4b4d1747b0f7b152cd40ead"
     }
   },
   "valid_full": {
