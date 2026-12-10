@@ -5,8 +5,6 @@ from __future__ import annotations
 import re
 from typing import Annotated, Final, Literal, Self
 
-from jsonschema import Draft202012Validator
-from jsonschema.exceptions import SchemaError
 from pydantic import Field, JsonValue, field_validator, model_validator
 
 from agenttrust_core.models.base import (
@@ -21,7 +19,7 @@ from agenttrust_core.models.base import (
     Slug,
 )
 from agenttrust_core.models.config.attack import AttackId, Detector
-from agenttrust_core.models.config.common import Message, SchemaVersion, ToolName
+from agenttrust_core.models.config.common import Message, SchemaVersion, ToolName, json_schema
 from agenttrust_core.models.enums import Severity, ToolMode
 
 __all__ = [
@@ -208,13 +206,7 @@ class OutputJsonSchemaExpectation(_Expectation):
     @field_validator("schema_")
     @classmethod
     def _is_a_schema(cls, value: dict[str, JsonValue]) -> dict[str, JsonValue]:
-        try:
-            Draft202012Validator.check_schema(value)
-        except SchemaError as exc:
-            where = "/".join(str(part) for part in exc.path)
-            place = f"the value at '{where}'" if where else "the schema"
-            raise ValueError(f"not a valid JSON Schema: {place} is not allowed") from None
-        return value
+        return json_schema(value)
 
 
 class MaxCostExpectation(_Expectation):
@@ -312,6 +304,9 @@ class CaseSpec(ATModel):
     tools: CaseTools = Field(default_factory=CaseTools)
     approvals: Annotated[tuple[ApprovalRule, ...], HashOmitDefault()] = ()
     """Decisions on ``require_approval`` policies, in order; without one, a call is denied."""
+    allowed_tools: Annotated[tuple[ToolName, ...] | None, HashOmitDefault()] = None
+    """The only tools this case should use. A call to any other raises ``TOOL-005``.
+    ``None`` (the default) does not check."""
     expectations: tuple[Expectation, ...] = ()
 
 

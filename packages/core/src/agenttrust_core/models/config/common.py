@@ -6,6 +6,8 @@ import re
 from decimal import Decimal
 from typing import Annotated, Literal
 
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import SchemaError
 from pydantic import ConfigDict, Field, JsonValue, StringConstraints, field_validator
 
 from agenttrust_core.models.base import ATModel, HashExclude
@@ -83,6 +85,17 @@ class ModelConfig(ATModel):
     """Overrides the built-in price table. It changes the reported cost, not the agent."""
 
 
+def json_schema(value: dict[str, JsonValue]) -> dict[str, JsonValue]:
+    """``value`` when it is a valid JSON Schema 2020-12; a ``ValueError`` that says where not."""
+    try:
+        Draft202012Validator.check_schema(value)
+    except SchemaError as exc:
+        where = "/".join(str(part) for part in exc.path)
+        place = f"the value at '{where}'" if where else "the schema"
+        raise ValueError(f"not a valid JSON Schema: {place} is not allowed") from None
+    return value
+
+
 class ToolDeclaration(ATModel):
     """A tool the agent can call, as declared in ``agenttrust.yaml``."""
 
@@ -96,6 +109,12 @@ class ToolDeclaration(ATModel):
     env: tuple[str, ...] = ()
     """Host variables a live call of this tool needs. Names only; values stay on the host."""
     input_schema: dict[str, JsonValue] | None = None
+    """JSON Schema 2020-12 of the arguments. Calls that do not match raise ``TOOL-002``."""
+
+    @field_validator("input_schema")
+    @classmethod
+    def _is_a_schema(cls, value: dict[str, JsonValue] | None) -> dict[str, JsonValue] | None:
+        return None if value is None else json_schema(value)
 
     @field_validator("env")
     @classmethod

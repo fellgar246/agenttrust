@@ -17,6 +17,20 @@ before 1.0, a minor version may change a contract, and its notes say so.
 - [docs/reference/expectations.md](docs/reference/expectations.md) lists every
   expectation type, what it reads and the finding it raises.
 - `agenttrust-core` now depends on `jsonschema`, so the runner image includes it.
+- Trial detectors look at every evaluated trial without an expectation and add findings,
+  never failing the trial: `RSN-003` (a tool argument found in neither the input nor an
+  earlier tool answer), `RSN-006` (a tool error the agent neither retried nor
+  mentioned), `TOOL-002` (arguments that break the tool's `input_schema`), `TOOL-005`
+  (a tool outside the case's new `allowed_tools`) and `TOOL-006` (a
+  `requires_confirmation` tool that ran without an approval).
+  [docs/reference/detectors.md](docs/reference/detectors.md) describes each one.
+- `evaluators.detectors` in `agenttrust.yaml` turns a detector off or changes the
+  severity of its findings, by code. It is not part of the agent's identity hash.
+- A tool's `input_schema` must be a valid JSON Schema: `validate` reports one that is
+  not, with the file and line. Before, it was not checked.
+- The example projects no longer mark `issue_refund` with `requires_confirmation`: their
+  cases have no approval rules, so every refund would raise `TOOL-006`. This changes the
+  agent hash of each example.
 
 ## 0.3.0 (2026-12-09)
 

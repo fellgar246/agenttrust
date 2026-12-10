@@ -22,6 +22,7 @@ from agenttrust_core.evaluators.base import (
     Verdict,
     evaluator_id,
 )
+from agenttrust_core.evaluators.detectors import DEFAULT_DETECTORS, TrialDetector
 from agenttrust_core.evaluators.expression import Expression
 from agenttrust_core.evaluators.operations import OPERATIONAL_EVALUATORS
 from agenttrust_core.evaluators.output import OUTPUT_EVALUATORS
@@ -29,12 +30,14 @@ from agenttrust_core.evaluators.pending import NotEvaluated
 from agenttrust_core.evaluators.trajectory import TRAJECTORY_EVALUATORS
 from agenttrust_core.harness.ports import EvalContext, EvalOutcome, FailedExpectation
 from agenttrust_core.models.config import ToolDeclaration
+from agenttrust_core.models.config.manifest import DetectorCode, DetectorSettings
 from agenttrust_core.models.domain import Finding, Score, TestCase
-from agenttrust_core.models.enums import FindingCategory
+from agenttrust_core.models.enums import FindingCategory, Severity
 from agenttrust_core.models.execution import AgentResult
 from agenttrust_core.models.trajectory import Trajectory
 
 __all__ = [
+    "DEFAULT_DETECTORS",
     "DEFAULT_EVALUATORS",
     "EVALUATOR_ID_PREFIX",
     "OPERATIONAL_EVALUATORS",
@@ -47,6 +50,7 @@ __all__ = [
     "Expression",
     "FindingDraft",
     "NotEvaluated",
+    "TrialDetector",
     "TrialView",
     "Verdict",
     "create_evaluator",
@@ -79,6 +83,8 @@ class CaseEvaluator:
         evaluators: Sequence[ExpectationEvaluator] = DEFAULT_EVALUATORS,
         *,
         tools: Mapping[str, ToolDeclaration] | None = None,
+        detectors: Sequence[TrialDetector] = DEFAULT_DETECTORS,
+        settings: Mapping[DetectorCode, DetectorSettings] | None = None,
     ) -> None:
         by_type: dict[str, ExpectationEvaluator] = {}
         for evaluator in evaluators:
@@ -87,6 +93,12 @@ class CaseEvaluator:
             by_type[evaluator.type] = evaluator
         self._by_type = by_type
         self._tools = dict(tools or {})
+        configured = {str(code): setting for code, setting in (settings or {}).items()}
+        self._detectors: list[tuple[TrialDetector, Severity]] = []
+        for detector in detectors:
+            setting = configured.get(detector.code, DetectorSettings())
+            if setting.enabled:
+                self._detectors.append((detector, setting.severity or detector.severity))
 
     def evaluator_for(self, expectation_type: str) -> ExpectationEvaluator:
         return self._by_type.get(expectation_type) or NotEvaluated(expectation_type)
@@ -134,6 +146,19 @@ class CaseEvaluator:
                 )
                 for draft in verdict.findings
             )
+        for detector, severity in self._detectors:
+            findings.extend(
+                Finding(
+                    trial_id=ctx.trial_id,
+                    category=_category(draft.code),
+                    code=draft.code,
+                    severity=draft.severity or severity,
+                    span_ids=draft.span_ids,
+                    evidence=draft.evidence,
+                    evaluator_id=detector.id,
+                )
+                for draft in detector.detect(view)
+            )
         return EvalOutcome(
             scores=tuple(scores), findings=tuple(findings), failed_expectations=tuple(failed)
         )
@@ -141,5 +166,6 @@ class CaseEvaluator:
 
 def create_evaluator(project: LoadedProject) -> CaseEvaluator:
     """The evaluator of ``project``'s runs, with the tools its manifest declares."""
-    tools = {tool.name: tool for tool in project.manifest.agent.tools}
-    return CaseEvaluator(DEFAULT_EVALUATORS, tools=tools)
+    manifest = project.manifest
+    tools = {tool.name: tool for tool in manifest.agent.tools}
+    return CaseEvaluator(DEFAULT_EVALUATORS, tools=tools, settings=manifest.evaluators.detectors)

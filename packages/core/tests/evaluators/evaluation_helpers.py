@@ -9,6 +9,7 @@ from typing import Any
 
 from agenttrust_core.config import LoadOptions, load_project_or_raise
 from agenttrust_core.config.project import LoadedProject
+from agenttrust_core.evaluators import DEFAULT_EVALUATORS, CaseEvaluator
 from agenttrust_core.harness.ports import EvalContext
 from agenttrust_core.models.domain import TestCase
 from agenttrust_core.models.execution import AgentOutcome, AgentResult
@@ -90,3 +91,10 @@ def eval_context() -> EvalContext:
 
 def quickstart() -> LoadedProject:
     return _quickstart()
+
+
+def expectations_only() -> CaseEvaluator:
+    """The quickstart's evaluator without the trial detectors, to test expectations alone."""
+    project = _quickstart()
+    tools = {tool.name: tool for tool in project.manifest.agent.tools}
+    return CaseEvaluator(DEFAULT_EVALUATORS, tools=tools, detectors=())

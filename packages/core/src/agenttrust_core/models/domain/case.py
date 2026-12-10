@@ -30,6 +30,8 @@ class TestCase(ATModel):
     mocks: Mapping[ToolName, tuple[MockRule, ...]] = Field(default_factory=dict)
     approvals: tuple[ApprovalRule, ...] = ()
     """Decisions on ``require_approval`` policies; the host's tool broker applies them."""
+    allowed_tools: tuple[ToolName, ...] | None = None
+    """The only tools the case should use; ``None`` does not check."""
     expectations: tuple[Expectation, ...] = ()
     repeat: Annotated[int, Field(ge=1)]
     tags: tuple[str, ...] = ()

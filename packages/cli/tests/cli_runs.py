@@ -6,7 +6,9 @@ real components, which are not installed in the test environment.
 
 from __future__ import annotations
 
+import dataclasses
 import json
+import re
 import shutil
 from pathlib import Path
 from typing import Any
@@ -17,6 +19,7 @@ from typer.testing import CliRunner, Result
 from agenttrust_cli.main import app
 from agenttrust_core.harness import HarnessComponents
 from agenttrust_core.harness.environment import CI_PROVIDERS
+from agenttrust_core.models.execution import AgentInvocation
 from agenttrust_core.testing.fakes import (
     FakeEvaluator,
     FakeSandboxBackend,
@@ -33,7 +36,29 @@ GOOD = ScriptedAgent(
     data={"intent": "status", "order_id": "1001"},
 )
 """Meets every expectation the quickstart's checks evaluate, in every case."""
-"""Meets every expectation the fake evaluator checks in the quickstart suite."""
+UNKNOWN_ORDER = "1099"
+"""The order of the quickstart case whose lookup fails."""
+_ORDER = re.compile(r"order (\d+)")
+_LOCAL_OUTPUT = shutil.ignore_patterns(".agenttrust")
+"""Runs a developer made in the example are not part of the copy."""
+
+
+def support_agent(invocation: AgentInvocation) -> ScriptedAgent:
+    """``GOOD``, but it looks up the order the customer names and says when it is missing.
+
+    The trial detectors find nothing in its trials, so it can be a golden agent.
+    """
+    match = _ORDER.search(invocation.input.messages[0].content)
+    order = match.group(1) if match else "1001"
+    answer = GOOD.answer if order != UNKNOWN_ORDER else f"Sorry, order {order} was not found."
+    return dataclasses.replace(
+        GOOD,
+        tool_calls=(ToolCall("lookup_order", {"order_id": order}),),
+        answer=answer,
+        data={"intent": "status", "order_id": order},
+    )
+
+
 QUICKSTART_TRIALS = 12  # 4 cases, 3 attempts each
 
 runner = CliRunner()
@@ -47,7 +72,7 @@ def clean_environment(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def copy_quickstart(tmp_path: Path, *, profile: str | None = None) -> Path:
-    root = Path(shutil.copytree(QUICKSTART, tmp_path / "quickstart"))
+    root = Path(shutil.copytree(QUICKSTART, tmp_path / "quickstart", ignore=_LOCAL_OUTPUT))
     (root / ".env").unlink(missing_ok=True)
     if profile is not None:
         edit(

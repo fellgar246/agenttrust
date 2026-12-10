@@ -12,6 +12,9 @@ it, and the kind of evidence it rests on:
 - `trajectory`: the agent's steps and tool calls.
 - `judge`: a model's judgment against a rubric.
 
+Some failures need no expectation: the [trial detectors](detectors.md) look for them in
+every trial and add findings without failing it.
+
 Reasons name tools, counts and the values written in the suite. They never quote the
 agent's answer, arguments or tool results, because reasons are shown in CI logs and
 JUnit.

@@ -8,14 +8,14 @@ import pytest
 from evaluation_helpers import (
     COMPLETED,
     eval_context,
+    expectations_only,
     make_case,
-    quickstart,
     tool_span,
     trajectory,
 )
 from pydantic import ValidationError
 
-from agenttrust_core.evaluators import TRAJECTORY_EVALUATORS, TrialView, create_evaluator
+from agenttrust_core.evaluators import TRAJECTORY_EVALUATORS, TrialView
 from agenttrust_core.evaluators.trajectory import ToolCalled
 from agenttrust_core.harness.ports import EvalOutcome
 from agenttrust_core.models.config import SuiteFile
@@ -25,7 +25,7 @@ from agenttrust_core.models.trajectory import Trajectory
 
 
 def _evaluate(expectation: dict[str, Any], path: Trajectory, **case: Any) -> EvalOutcome:
-    evaluator = create_evaluator(quickstart())
+    evaluator = expectations_only()
     return evaluator.evaluate(make_case(expectation, **case), path, COMPLETED, eval_context())
 
 

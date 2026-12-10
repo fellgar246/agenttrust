@@ -5,19 +5,22 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from enum import StrEnum
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import Field, HttpUrl, JsonValue, StringConstraints, field_validator, model_validator
 
 from agenttrust_core.egress import parse_allow_entry
 from agenttrust_core.models.base import ATModel, Money, RelPath, Slug
 from agenttrust_core.models.config.common import ModelConfig, SchemaVersion, ToolDeclaration
-from agenttrust_core.models.enums import ModelMode, NetworkMode, SandboxProfile, ToolMode
+from agenttrust_core.models.enums import ModelMode, NetworkMode, SandboxProfile, Severity, ToolMode
 
 __all__ = [
     "BUILTIN_ADAPTERS",
     "AgentConfig",
     "Defaults",
+    "DetectorCode",
+    "DetectorSettings",
+    "EvaluatorsConfig",
     "NetworkConfig",
     "PiiKind",
     "ProjectManifest",
@@ -149,6 +152,22 @@ class RedactionConfig(ATModel):
     """Entry points from the ``agenttrust.redaction_detectors`` group."""
 
 
+DetectorCode = Literal["RSN-003", "RSN-006", "TOOL-002", "TOOL-005", "TOOL-006"]
+"""The taxonomy codes the built-in trial detectors raise."""
+
+
+class DetectorSettings(ATModel):
+    enabled: bool = True
+    severity: Severity | None = None
+    """Severity of its findings; ``None`` keeps the detector's own."""
+
+
+class EvaluatorsConfig(ATModel):
+    detectors: dict[DetectorCode, DetectorSettings] = Field(default_factory=dict)
+    """Settings of the detectors that run on every trial, by the code they raise.
+    A detector without an entry runs with its own severity."""
+
+
 class Defaults(ATModel):
     repeat: Annotated[int, Field(ge=1)] = 3
     tool_mode: ToolMode = ToolMode.MOCK
@@ -170,6 +189,8 @@ class ProjectManifest(ATModel):
     policies: tuple[RelPath, ...] = ()
     gates: tuple[RelPath, ...] = ()
     judges: dict[Slug, ModelConfig] = Field(default_factory=dict)
+    evaluators: EvaluatorsConfig = Field(default_factory=EvaluatorsConfig)
+    """How the trials are evaluated. Not part of the agent identity hash."""
     redaction: RedactionConfig = Field(default_factory=RedactionConfig)
     """Project redaction. Not part of the agent identity hash."""
     retention_days: Annotated[int, Field(ge=1)] | None = None

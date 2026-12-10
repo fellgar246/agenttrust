@@ -194,6 +194,23 @@
     "CaseSpec": {
       "additionalProperties": false,
       "properties": {
+        "allowed_tools": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^[A-Za-z_][A-Za-z0-9_.-]{0,127}$",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The only tools this case should use. A call to any other raises `TOOL-005`.\n`None` (the default) does not check.",
+          "title": "Allowed Tools"
+        },
         "approvals": {
           "default": [],
           "description": "Decisions on `require_approval` policies, in order; without one, a call is denied.",

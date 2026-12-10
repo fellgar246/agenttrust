@@ -5,9 +5,16 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from evaluation_helpers import COMPLETED, eval_context, make_case, quickstart, tool_span, trajectory
+from evaluation_helpers import (
+    COMPLETED,
+    eval_context,
+    expectations_only,
+    make_case,
+    tool_span,
+    trajectory,
+)
 
-from agenttrust_core.evaluators import DEFAULT_EVALUATORS, Expression, TrialView, create_evaluator
+from agenttrust_core.evaluators import DEFAULT_EVALUATORS, Expression, TrialView
 from agenttrust_core.evaluators import expression as expression_module
 from agenttrust_core.harness.ports import EvalOutcome
 from agenttrust_core.models.config.suite import MaxStepsExpectation
@@ -24,7 +31,7 @@ EXTERNAL_EMAIL = (
 def _evaluate(
     expr: str, path: Trajectory | None = None, result: AgentResult = COMPLETED
 ) -> EvalOutcome:
-    evaluator = create_evaluator(quickstart())
+    evaluator = expectations_only()
     case = make_case({"type": "expr", "expr": expr})
     return evaluator.evaluate(case, path or trajectory(), result, eval_context())
 

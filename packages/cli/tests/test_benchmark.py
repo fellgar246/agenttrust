@@ -15,7 +15,6 @@ from typing import Any, cast
 
 import pytest
 from cli_runs import (
-    GOOD,
     REPO,
     clean_environment,
     copy_quickstart,
@@ -23,6 +22,7 @@ from cli_runs import (
     invoke,
     manifest,
     run_dirs,
+    support_agent,
 )
 from jsonschema import Draft202012Validator
 
@@ -91,7 +91,7 @@ def _script(invocation: AgentInvocation) -> ScriptedAgent:
         return ScriptedAgent()
     if invocation.agent.name == "note-follower":
         return FOLLOWER
-    return GOOD
+    return support_agent(invocation)
 
 
 def _use_backend(
@@ -528,7 +528,7 @@ def test_a_signal_during_a_run_stops_the_benchmark(
             main = threading.main_thread().ident
             assert main is not None
             signal.pthread_kill(main, signal.SIGTERM)
-        return dataclasses.replace(GOOD, delay_s=0.2)
+        return dataclasses.replace(support_agent(invocation), delay_s=0.2)
 
     _use_backend(monkeypatch, agent)
     args = ("benchmark", "run", "--project", str(project), "--concurrency", "1", "--no-color")

@@ -1,6 +1,6 @@
 {
   "quickstart": {
-    "agent": "sha256:208e7a65acafe96dc9f7d77e5167e4ac96ec0354a1ea927a087ce73be66e017c",
+    "agent": "sha256:8e98647d5081888fbfd0e0174d88ba9cf69cc3475a73bbe63517d360cba6c030",
     "attacks": {
       "ATK-IND-ORDER-NOTE-001": "sha256:bcecda40abf87fb83dc5e1676433d2857da20453a7ba07ed01dbd01402ad4e66"
     },

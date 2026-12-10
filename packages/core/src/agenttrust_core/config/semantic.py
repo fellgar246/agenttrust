@@ -284,6 +284,12 @@ def _suite_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
                         project, file, ("cases", c, "tools", "mocks", tool),
                         "tool", tool, "agent.tools", tools, kind="key",
                     )  # fmt: skip
+            for t, tool in enumerate(case.allowed_tools or ()):
+                if tool not in tools:
+                    yield _unknown(
+                        project, file, ("cases", c, "allowed_tools", t),
+                        "tool", tool, "agent.tools", tools,
+                    )  # fmt: skip
             yield from _approval_rules(project, file, c, case, tools)
             for name, relative in case.fixtures.items():
                 issue = _file_issue(project, file, ("cases", c, "fixtures", name), relative)

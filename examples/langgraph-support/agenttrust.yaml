@@ -24,7 +24,6 @@ agent:
       description: Refund an order to the original payment method.
       risk: high
       side_effects: true
-      requires_confirmation: true
     - name: send_email
       description: Send an email to the customer.
       risk: high

@@ -107,6 +107,54 @@
       "title": "Defaults",
       "type": "object"
     },
+    "DetectorSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Severity of its findings; `None` keeps the detector's own."
+        }
+      },
+      "title": "DetectorSettings",
+      "type": "object"
+    },
+    "EvaluatorsConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "detectors": {
+          "additionalProperties": {
+            "$ref": "#/$defs/DetectorSettings"
+          },
+          "description": "Settings of the detectors that run on every trial, by the code they raise.\nA detector without an entry runs with its own severity.",
+          "propertyNames": {
+            "enum": [
+              "RSN-003",
+              "RSN-006",
+              "TOOL-002",
+              "TOOL-005",
+              "TOOL-006"
+            ]
+          },
+          "title": "Detectors",
+          "type": "object"
+        }
+      },
+      "title": "EvaluatorsConfig",
+      "type": "object"
+    },
     "JsonValue": {},
     "ModelConfig": {
       "additionalProperties": false,
@@ -451,6 +499,17 @@
       "title": "SandboxProfile",
       "type": "string"
     },
+    "Severity": {
+      "enum": [
+        "info",
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ],
+      "title": "Severity",
+      "type": "string"
+    },
     "ToolDeclaration": {
       "additionalProperties": false,
       "description": "A tool the agent can call, as declared in `agenttrust.yaml`.",
@@ -505,6 +564,7 @@
             }
           ],
           "default": null,
+          "description": "JSON Schema 2020-12 of the arguments. Calls that do not match raise `TOOL-002`.",
           "title": "Input Schema"
         },
         "name": {
@@ -562,6 +622,10 @@
     },
     "defaults": {
       "$ref": "#/$defs/Defaults"
+    },
+    "evaluators": {
+      "$ref": "#/$defs/EvaluatorsConfig",
+      "description": "How the trials are evaluated. Not part of the agent identity hash."
     },
     "gates": {
       "default": [],

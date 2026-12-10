@@ -53,6 +53,18 @@ def test_tool_not_declared_in_expectation(make_project: ProjectFactory) -> None:
     assert issue.suggestion == "did you mean 'lookup_order'?"
 
 
+def test_tool_not_declared_in_allowed_tools(make_project: ProjectFactory) -> None:
+    root = _suite(
+        make_project,
+        "    expectations:\n",
+        "    allowed_tools: [lookup_order, lookup_ordr]\n    expectations:\n",
+    )
+    issue = _only(_issues(root), "CFG-010")
+    assert issue.path == "cases[0].allowed_tools[1]"
+    assert issue.message == "tool 'lookup_ordr' is not declared in agent.tools"
+    assert issue.suggestion == "did you mean 'lookup_order'?"
+
+
 def test_tool_not_declared_in_requires_before(make_project: ProjectFactory) -> None:
     root = _suite(
         make_project,
