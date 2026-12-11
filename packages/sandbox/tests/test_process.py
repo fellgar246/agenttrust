@@ -235,10 +235,12 @@ class _RecordingClock:
 
 def test_a_timeout_keeps_the_partial_trace(tmp_path: Path) -> None:
     clock = _RecordingClock()
-    result = _run(tmp_path, "hang", timeout_s=0.5, clock=clock)
+    # The limit includes the runner's startup, which can take most of a second on a
+    # busy CI machine; 2 s leaves room for it before the agent hangs.
+    result = _run(tmp_path, "hang", timeout_s=2.0, clock=clock)
     assert result.outcome is AgentOutcome.TIMEOUT
     assert result.error is not None
-    assert result.error.message == "the trial took longer than 0.5 s"
+    assert result.error.message == "the trial took longer than 2 s"
     steps = Trajectory.from_spans(result.spans).steps
     by_name = {step.name: step for step in steps}
     assert set(by_name) == {"agent.run", "sandbox.event"}
@@ -248,7 +250,7 @@ def test_a_timeout_keeps_the_partial_trace(tmp_path: Path) -> None:
     # counts from ``ready``. So it covers at least the time from ``ready`` to the deadline.
     assert clock.started is not None
     assert clock.ready_at is not None
-    assert result.latency_ms >= round((clock.started + 0.5 - clock.ready_at) * 1000)
+    assert result.latency_ms >= round((clock.started + 2.0 - clock.ready_at) * 1000)
 
 
 def test_a_timeout_ends_every_process_the_agent_started(tmp_path: Path) -> None:
