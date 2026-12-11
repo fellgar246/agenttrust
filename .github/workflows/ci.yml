@@ -141,6 +141,39 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  holdout: # a detector and a hold-out agent must not change in the same push
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch the commit this change is compared with
+        run: |
+          if [ "$EVENT" = "pull_request" ]; then
+            git fetch --no-tags origin "$BASE_REF"
+          else
+            git fetch --no-tags origin "$DEFAULT_BRANCH"
+          fi
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.12"
+          enable-cache: true
+      - run: uv sync
+      - name: Refuse a detector change that also edits the hold-out
+        env:
+          BEFORE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          FALLBACK: origin/${{ github.event.repository.default_branch }}
+        run: uv run python -m agenttrust_core.benchmark.holdout_guard --before "$BEFORE" --fallback "$FALLBACK"
+
   calibration: # null simulations for the comparison statistics, with a fixed seed
     runs-on: ubuntu-latest
     timeout-minutes: 15

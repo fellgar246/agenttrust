@@ -156,6 +156,23 @@
           ],
           "title": "Role",
           "type": "string"
+        },
+        "split": {
+          "anyOf": [
+            {
+              "enum": [
+                "dev",
+                "holdout"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "`dev` or `holdout`. Empty uses the file's `split`, which defaults to `dev`.",
+          "title": "Split"
         }
       },
       "required": [
@@ -199,7 +216,7 @@
     },
     "split": {
       "default": "dev",
-      "description": "Whether this zoo is for tuning detectors or only for measurement.\n\nA file that omits it is development.",
+      "description": "Default `split` for an agent that does not set its own.\n\nA file that omits it is development. An agent's own `split` wins.",
       "enum": [
         "dev",
         "holdout"

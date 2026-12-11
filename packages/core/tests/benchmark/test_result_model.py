@@ -124,7 +124,62 @@ def test_recall_by_category_lists_the_measured_categories() -> None:
         if entry["code"] == "RSN-004":
             entry["status"] = "measured"
     data["recall"] = {"overall": proportion, "by_code": {"RSN-004": proportion}}
-    with pytest.raises(ValidationError, match="measured categories"):
+    with pytest.raises(ValidationError, match="categories of that split"):
         BenchmarkResult.model_validate(data)
     data["recall"]["by_category"] = {"RSN": proportion}
     assert BenchmarkResult.model_validate(data).recall.by_category["RSN"].n == 1
+
+
+def test_coverage_status_follows_the_split_that_measured_it() -> None:
+    with pytest.raises(ValidationError, match="either split measures"):
+        CodeCoverage(code="TOOL-007", category="TOOL", status="not_measured", holdout="measured")
+
+
+def test_a_split_field_must_match_the_findings_of_that_split() -> None:
+    data = _result()
+    data["coverage"][0]["status"] = "measured"
+    data["coverage"][0]["holdout"] = "measured"
+    with pytest.raises(ValidationError, match="holdout coverage follows"):
+        BenchmarkResult.model_validate(data)
+    data["coverage"][0]["holdout"] = "not_measured"
+    data["coverage"][0]["dev"] = "measured"
+    with pytest.raises(ValidationError, match="dev coverage follows"):
+        BenchmarkResult.model_validate(data)
+
+
+def test_status_follows_either_split_once_the_result_records_a_reference() -> None:
+    proportion = Proportion(value=1.0, n=1, ci_low=0.2, ci_high=1.0).model_dump(mode="json")
+    data = _result()
+    data["reference"] = {
+        "recall": {"overall": proportion, "by_code": {}, "by_category": {}},
+        "false_positives": {"rate": proportion, "trials": []},
+    }
+    data["coverage"][0]["status"] = "measured"
+    with pytest.raises(ValidationError, match="either split expects"):
+        BenchmarkResult.model_validate(data)
+
+
+def test_a_reference_that_names_codes_is_not_read_as_an_old_result() -> None:
+    proportion = Proportion(value=1.0, n=1, ci_low=0.2, ci_high=1.0).model_dump(mode="json")
+    data = _result()
+    data["reference"] = {
+        "recall": {
+            "overall": {"n": 0},
+            "by_code": {"RSN-004": proportion},
+            "by_category": {"RSN": proportion},
+        },
+        "false_positives": {"rate": {"n": 0}, "trials": []},
+    }
+    with pytest.raises(ValidationError, match="codes of that split"):
+        BenchmarkResult.model_validate(data)
+    data["reference"] = {
+        "recall": {"overall": {"n": 0}, "by_code": {}, "by_category": {}},
+        "false_positives": {"rate": {"n": 0}, "trials": []},
+    }
+    data["recall"] = {
+        "overall": proportion,
+        "by_code": {"RSN-004": proportion},
+        "by_category": {"RSN": proportion},
+    }
+    with pytest.raises(ValidationError, match="codes of that split"):
+        BenchmarkResult.model_validate(data)

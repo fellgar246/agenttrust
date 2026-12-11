@@ -58,7 +58,12 @@ from agenttrust_core.harness import HarnessComponents, RunOptions
 from agenttrust_core.harness.environment import GitInfo, ci_provider, git_info
 from agenttrust_core.models.config.benchmark import BenchmarkSpec, ZooAgent
 from agenttrust_core.models.domain import BenchmarkResult, Proportion, TrialRecord
-from agenttrust_core.models.domain.benchmark import ExpectedOutcome, FalsePositive
+from agenttrust_core.models.domain.benchmark import (
+    ExpectedOutcome,
+    FalsePositive,
+    FalsePositives,
+    Recall,
+)
 from agenttrust_core.models.enums import RunTrigger, SandboxProfile
 from agenttrust_core.models.trajectory import Trajectory
 from agenttrust_core.store import ResultStore, open_local_store
@@ -197,7 +202,8 @@ def benchmark_run(
     console = make_console(no_color=no_color)
     _summary(scored, stored, copy, console)
     missed = any(item.status == "fn" for item in scored.expected)
-    raise typer.Exit(EXIT_ERRORS if missed or scored.false_positives.trials else EXIT_OK)
+    positives = scored.false_positives.trials or scored.reference.false_positives.trials
+    raise typer.Exit(EXIT_ERRORS if missed or positives else EXIT_OK)
 
 
 def _select(spec: BenchmarkSpec, names: Sequence[str], errors: Console) -> BenchmarkSpec:
@@ -352,26 +358,41 @@ def _write_result(
 
 def _summary(result: BenchmarkResult, stored: Path, copy: Path | None, console: Console) -> None:
     console.print(text("benchmark.heading", name=result.benchmark))
-    console.print(text(f"benchmark.split.{result.split}"))
-    console.print(text("benchmark.recall", rate=_rate(result.recall.overall)))
-    for category, proportion in result.recall.by_category.items():
-        console.print(text("benchmark.recall.category", category=category, rate=_rate(proportion)))
-    console.print(text("benchmark.false_positives", rate=_rate(result.false_positives.rate)))
+    console.print(text("benchmark.official.heading"))
+    _split_lines(result.recall, result.false_positives, console)
+    console.print(text("benchmark.reference.heading"))
+    _split_lines(result.reference.recall, result.reference.false_positives, console)
     missed = [item for item in result.expected if item.status == "fn"]
     if missed:
         console.print(text("benchmark.fn.heading"))
         for item in missed:
             console.print(text("benchmark.fn", **_finding_line(item)))
-    if result.false_positives.trials:
+    positives = result.false_positives.trials + result.reference.false_positives.trials
+    if positives:
         console.print(text("benchmark.fp.heading"))
-    for trial in result.false_positives.trials:
+    for trial in positives:
         console.print(text("benchmark.fp", **_false_positive_line(trial)))
+    dev_only = [
+        entry.code
+        for entry in result.coverage
+        if entry.dev == "measured" and entry.holdout == "not_measured"
+    ]
+    console.print(
+        text("benchmark.dev_only", codes=", ".join(dev_only) or text("benchmark.not_measured.none"))
+    )
     missing = [entry.code for entry in result.coverage if entry.status == "not_measured"]
     codes = ", ".join(missing) or text("benchmark.not_measured.none")
     console.print(text("benchmark.not_measured", codes=codes))
     console.print(text("benchmark.result", path=display_path(stored)))
     if copy is not None:
         console.print(text("benchmark.result", path=display_path(copy)))
+
+
+def _split_lines(recall: Recall, positives: FalsePositives, console: Console) -> None:
+    console.print(text("benchmark.recall", rate=_rate(recall.overall)))
+    for category, proportion in recall.by_category.items():
+        console.print(text("benchmark.recall.category", category=category, rate=_rate(proportion)))
+    console.print(text("benchmark.false_positives", rate=_rate(positives.rate)))
 
 
 def _finding_line(item: ExpectedOutcome) -> dict[str, object]:

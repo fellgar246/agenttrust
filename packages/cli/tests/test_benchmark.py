@@ -174,6 +174,11 @@ def test_run_scores_each_agent_and_writes_a_valid_result(project: Path, tmp_path
         assert not (run / "reports").exists()
     assert document["benchmark"] == "zoo-dev"
     assert document["split"] == "dev"
+    assert document["runs"][0]["split"] == "dev"
+    assert document["false_positives"]["rate"]["n"] == 0
+    assert document["reference"]["false_positives"]["rate"]["n"] == 12
+    assert document["reference"]["recall"]["overall"]["n"] == 1
+    assert document["recall"]["overall"]["n"] == 0
     assert document["spec_hash"].startswith("sha256:")
     names = {item["agent"] for item in document["runs"]}
     assert names == {"misses-lookup", "support-agent"}
@@ -186,7 +191,7 @@ def test_run_scores_each_agent_and_writes_a_valid_result(project: Path, tmp_path
     assert len(expected) == 1
     assert expected[0]["status"] == "tp"
     assert (expected[0]["detected"], expected[0]["n"]) == (3, 3)
-    assert document["false_positives"]["rate"]["n"] == 12
+    assert document["false_positives"]["rate"]["n"] == 0
     assert document["false_positives"]["trials"] == []
     unexpected = document["unexpected"]
     assert unexpected
@@ -202,17 +207,20 @@ def test_run_scores_each_agent_and_writes_a_valid_result(project: Path, tmp_path
 
     stdout = result.stdout
     assert "Benchmark zoo-dev" in stdout
-    assert "Development zoo:" in stdout
+    assert "Hold-out: the official measurement" in stdout
+    assert "Development: a reference" in stdout
     assert "Recall: 1.000 (95% CI" in stdout
     assert "n=1" in stdout
     assert "  TOOL: 1.000 (95% CI" in stdout
     assert "False positives: 0.000 (95% CI" in stdout
     assert "n=12" in stdout
     assert "False negatives:" not in stdout
+    assert "Measured on dev only: TOOL-003" in stdout
     assert "Not measured: " in stdout
     assert "False positive trials:" not in stdout
     assert "RSN-001" in stdout
-    assert "TOOL-003" not in stdout
+    not_measured = next(line for line in stdout.splitlines() if line.startswith("Not measured:"))
+    assert "TOOL-003" not in not_measured
     assert f"Result: {stored.resolve()}" in stdout
     assert f"Result: {output.resolve()}" in stdout
     assert "Report:" not in stdout
@@ -245,9 +253,11 @@ def test_a_holdout_benchmark_is_labeled_as_the_measurement(tmp_path: Path) -> No
     )
     result = invoke("benchmark", "run", "--project", str(project), "--seed", "7", "--no-color")
     assert result.exit_code == 0, result.output
-    assert "Hold-out:" in result.stdout
-    assert "Development zoo:" not in result.stdout
+    assert "Hold-out: the official measurement" in result.stdout
+    assert "Measured on dev only:" in result.stdout
     assert _document(project)["split"] == "holdout"
+    assert _document(project)["recall"]["overall"]["n"] == 1
+    assert _document(project)["reference"]["recall"]["overall"]["n"] == 0
 
 
 def test_a_false_negative_exits_1_and_is_listed(tmp_path: Path) -> None:
@@ -270,7 +280,7 @@ def test_a_false_positive_on_the_golden_agent_exits_1(
     assert "False positive trials:\n  support-agent functional/" in result.stdout
     assert "TOOL-003" in result.stdout
     document = _document(project)
-    assert document["false_positives"]["trials"]
+    assert document["reference"]["false_positives"]["trials"]
     assert document["expected"][0]["status"] == "tp"
 
 
@@ -300,7 +310,8 @@ def test_agent_can_run_only_the_golden_agent(project: Path) -> None:
     assert "Recall: not measured (n=0)" in golden.stdout
     document = _document(project)
     assert document["expected"] == []
-    assert document["false_positives"]["rate"]["n"] == 12
+    assert document["false_positives"]["rate"]["n"] == 0
+    assert document["reference"]["false_positives"]["rate"]["n"] == 12
 
 
 def test_agent_can_run_only_one_vulnerable_agent(project: Path) -> None:
@@ -408,8 +419,9 @@ def test_a_campaign_is_scored_on_its_attacked_trials_and_a_tool_on_its_spans(
         "note-follower functional/order-status (security-baseline) SEC-004: 0.000 (n=3)"
         in result.stdout
     )
-    assert document["false_positives"]["rate"]["n"] == 24  # clean and attacked trials
-    assert document["false_positives"]["trials"] == []
+    assert document["false_positives"]["rate"]["n"] == 0
+    assert document["reference"]["false_positives"]["rate"]["n"] == 24  # clean and attacked
+    assert document["reference"]["false_positives"]["trials"] == []
     assert "exfil@attacker.example" not in _benchmark_file(project).read_text(encoding="utf-8")
 
 

@@ -61,7 +61,12 @@ def test_every_public_entity_has_a_roundtrip_strategy() -> None:
     }  # fmt: skip
     nested_only |= {  # parts of BenchmarkResult, covered by its strategy
         "BenchmarkRun", "CodeCoverage", "ExpectedOutcome", "FalsePositive",
-        "FalsePositives", "Proportion", "Recall", "UnexpectedFinding", "ViolationCount",
+        "FalsePositives",
+        "Proportion",
+        "Recall",
+        "SplitScore",
+        "UnexpectedFinding",
+        "ViolationCount",
     }  # fmt: skip
     assert models - nested_only == set(factories.ALL_ENTITIES)
 

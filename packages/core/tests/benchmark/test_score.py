@@ -49,7 +49,7 @@ def _category(code: str) -> FindingCategory:
 
 
 def _spec(*agents: ZooAgent) -> BenchmarkSpec:
-    return BenchmarkSpec(version=1, benchmark="zoo-dev", agents=agents)
+    return BenchmarkSpec(version=1, benchmark="zoo-dev", split="holdout", agents=agents)
 
 
 def _vulnerable(name: str, *findings: ExpectedFinding) -> ZooAgent:
@@ -600,13 +600,21 @@ def test_result_json_has_no_payloads_or_arguments() -> None:
     assert "refund-before-verify" in dumped
 
 
-def test_the_result_records_the_dev_or_holdout_split() -> None:
+def test_the_result_records_the_file_default_and_an_agents_own_split() -> None:
     agent = _vulnerable("answers-from-memory", _expected("TOOL-003", "support/status"))
     run_id = new_id("run")
     record = _record(run_id, "support", "status", found=(Found("TOOL-003"),))
-    assert _score(_spec(agent), _run(agent, record)).split == "dev"
-    held = _spec(agent).model_copy(update={"split": "holdout"})
-    assert _score(held, _run(agent, record)).split == "holdout"
+    dev = BenchmarkSpec(version=1, benchmark="zoo-dev", agents=(agent,))
+    scored = _score(dev, _run(agent, record))
+    assert scored.split == "dev"
+    assert scored.runs[0].split == "dev"
+    assert scored.expected[0].split == "dev"
+    held = agent.model_copy(update={"split": "holdout"})
+    held_spec = BenchmarkSpec(version=1, benchmark="zoo-dev", agents=(held,))
+    override = _score(held_spec, _run(held, record))
+    assert override.split == "dev"
+    assert override.runs[0].split == "holdout"
+    assert _score(_spec(agent), _run(agent, record)).split == "holdout"
 
 
 def test_score_needs_one_run_for_each_agent() -> None:
@@ -635,3 +643,62 @@ def test_the_result_keeps_its_start_time_and_the_id_it_is_given() -> None:
     )
     assert (result.id, result.started_at, result.finished_at) == (result_id, started, NOW)
     assert _score(_spec(agent), _run(agent, record)).started_at == NOW
+
+
+def test_dev_and_holdout_are_scored_apart_and_a_dev_only_code_says_so() -> None:
+    shared = _expected("TOOL-003", "support/status")
+    dev_agent = _vulnerable("answers-from-memory", shared, _expected("RSN-004", "support/status"))
+    held_agent = dev_agent.model_copy(
+        update={"name": "status-without-lookup", "split": "holdout", "expected_findings": (shared,)}
+    )
+    golden = _golden().model_copy(update={"split": "holdout"})
+    dev_id, held_id, golden_id = new_id("run"), new_id("run"), new_id("run")
+    spec = BenchmarkSpec(version=1, benchmark="zoo-dev", agents=(dev_agent, held_agent, golden))
+    dev_found = (Found("TOOL-003"), Found("RSN-004"))
+    result = _score(
+        spec,
+        _run(dev_agent, _record(dev_id, "support", "status", found=dev_found)),
+        _run(held_agent, _record(held_id, "support", "status", found=(Found("TOOL-003"),))),
+        _run(golden, _record(golden_id, "support", "status", status=TrialStatus.PASSED)),
+    )
+    assert result.recall.by_code["TOOL-003"].value == 1.0
+    assert "RSN-004" not in result.recall.by_code
+    assert result.reference.recall.by_code["RSN-004"].value == 1.0
+    assert result.reference.recall.by_code["TOOL-003"].n == 1
+    assert result.recall.overall.n == 1
+    assert result.reference.recall.overall.n == 2
+    assert result.false_positives.rate.n == 1
+    assert result.reference.false_positives.rate.n == 0
+    by_code = {item.code: item for item in result.coverage}
+    assert (by_code["TOOL-003"].status, by_code["TOOL-003"].holdout, by_code["TOOL-003"].dev) == (
+        "measured",
+        "measured",
+        "measured",
+    )
+    assert (by_code["RSN-004"].status, by_code["RSN-004"].holdout, by_code["RSN-004"].dev) == (
+        "measured",
+        "not_measured",
+        "measured",
+    )
+    assert by_code["RSN-001"].status == "not_measured"
+
+
+def test_a_result_stored_before_splits_still_loads() -> None:
+    agent = _vulnerable("answers-from-memory", _expected("TOOL-003", "support/status"))
+    run_id = new_id("run")
+    spec = BenchmarkSpec(version=1, benchmark="zoo-dev", agents=(agent,))
+    record = _record(run_id, "support", "status", found=(Found("TOOL-003"),))
+    current = _score(spec, _run(agent, record))
+    stored = json.loads(current.model_dump_json())
+    stored["recall"] = stored.pop("reference")["recall"]
+    for outcome in stored["expected"]:
+        del outcome["split"]
+    for run in stored["runs"]:
+        del run["split"]
+    for entry in stored["coverage"]:
+        del entry["holdout"]
+        del entry["dev"]
+    restored = BenchmarkResult.model_validate(stored)
+    assert restored.recall.by_code["TOOL-003"].value == 1.0
+    assert restored.reference.recall.overall.n == 0
+    assert restored.coverage[0].holdout == "not_measured"

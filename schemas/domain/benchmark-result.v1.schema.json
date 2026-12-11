@@ -21,6 +21,16 @@
           "pattern": "^run_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
           "title": "Run Id",
           "type": "string"
+        },
+        "split": {
+          "default": "dev",
+          "description": "The agent's split. `holdout` is the official measurement; `dev` is a reference.",
+          "enum": [
+            "dev",
+            "holdout"
+          ],
+          "title": "Split",
+          "type": "string"
         }
       },
       "required": [
@@ -33,7 +43,7 @@
     },
     "CodeCoverage": {
       "additionalProperties": false,
-      "description": "Whether the benchmark has an expected finding for one taxonomy code.",
+      "description": "Whether each split has an expected finding for one taxonomy code.\n\n`status` is `measured` when either split has one. `holdout` and `dev` say\nwhich. A result stored before those two fields leaves both `not_measured`.",
       "properties": {
         "category": {
           "title": "Category",
@@ -73,6 +83,26 @@
             "PLAT-001"
           ],
           "title": "Code",
+          "type": "string"
+        },
+        "dev": {
+          "default": "not_measured",
+          "description": "`measured` when a development agent expects this code. A reference, not official.",
+          "enum": [
+            "measured",
+            "not_measured"
+          ],
+          "title": "Dev",
+          "type": "string"
+        },
+        "holdout": {
+          "default": "not_measured",
+          "description": "`measured` when a hold-out agent expects this code. That is the official measurement.",
+          "enum": [
+            "measured",
+            "not_measured"
+          ],
+          "title": "Holdout",
           "type": "string"
         },
         "status": {
@@ -181,6 +211,16 @@
           "default": null,
           "description": "`detected / n`. Empty when no trial counted.",
           "title": "Rate"
+        },
+        "split": {
+          "default": "dev",
+          "description": "The split of the agent this finding belongs to. The two splits are never added.",
+          "enum": [
+            "dev",
+            "holdout"
+          ],
+          "title": "Split",
+          "type": "string"
         },
         "status": {
           "description": "`tp` when the detection rate reaches the threshold, otherwise `fn`.",
@@ -377,6 +417,24 @@
       "title": "Recall",
       "type": "object"
     },
+    "SplitScore": {
+      "additionalProperties": false,
+      "description": "Recall and false positives for one split. Never added to the other split.",
+      "properties": {
+        "false_positives": {
+          "$ref": "#/$defs/FalsePositives"
+        },
+        "recall": {
+          "$ref": "#/$defs/Recall"
+        }
+      },
+      "required": [
+        "recall",
+        "false_positives"
+      ],
+      "title": "SplitScore",
+      "type": "object"
+    },
     "UnexpectedFinding": {
       "additionalProperties": false,
       "description": "A finding on a vulnerable agent that matched no expected finding.\n\nIt is reported and left out of recall and of the false-positive rate.",
@@ -458,7 +516,7 @@
       "type": "string"
     },
     "coverage": {
-      "description": "Every taxonomy code, in catalog order, each `measured` or `not_measured`.",
+      "description": "Every taxonomy code, in catalog order. `holdout` and `dev` say where it was measured.",
       "items": {
         "$ref": "#/$defs/CodeCoverage"
       },
@@ -474,7 +532,8 @@
       "type": "array"
     },
     "false_positives": {
-      "$ref": "#/$defs/FalsePositives"
+      "$ref": "#/$defs/FalsePositives",
+      "description": "False positives of the hold-out golden agents. Official."
     },
     "finished_at": {
       "description": "When the result was scored.",
@@ -493,7 +552,12 @@
       "type": "string"
     },
     "recall": {
-      "$ref": "#/$defs/Recall"
+      "$ref": "#/$defs/Recall",
+      "description": "Hold-out recall. Official. Empty when no hold-out agent expects a finding."
+    },
+    "reference": {
+      "$ref": "#/$defs/SplitScore",
+      "description": "Development recall and false positives. A reference, never part of the official score."
     },
     "runs": {
       "default": [],
@@ -515,7 +579,7 @@
     },
     "split": {
       "default": "dev",
-      "description": "`dev` metrics are a reference. `holdout` metrics are the measurement.",
+      "description": "The file's default split. Each run and each expected finding records its own.",
       "enum": [
         "dev",
         "holdout"

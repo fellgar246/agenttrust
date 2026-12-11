@@ -73,7 +73,7 @@ def test_an_unmeasured_code_cannot_be_stored_as_zero() -> None:
     result = _empty_result()
     data = result.model_dump(mode="json")
     data["recall"]["by_code"]["SEC-008"] = {"value": 0.0, "n": 1, "ci_low": 0.0, "ci_high": 0.0}
-    with pytest.raises(ValidationError, match="measured codes"):
+    with pytest.raises(ValidationError, match="codes of that split"):
         BenchmarkResult.model_validate(data)
 
 

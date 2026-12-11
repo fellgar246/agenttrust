@@ -89,6 +89,23 @@ before 1.0, a minor version may change a contract, and its notes say so.
 
 ### Detection benchmark
 
+- Each agent in `benchmark.yaml` has its own `split` (`dev` or `holdout`). The
+  file-level `split` stays and is the default for an agent that omits one.
+  `recall` and `false_positives` are the hold-out measurement. `reference` is
+  the development split and is never added to the official numbers. A result
+  written before this split still loads: its recall is read as the official
+  measurement.
+- The zoo adds a hold-out agent for each measured code, each a different
+  implementation of the same failure, and one hold-out golden agent. A code that
+  only dev measures is reported as measured on dev only.
+- `agenttrust_core.benchmark.holdout_guard` refuses a change that edits a
+  detector (`evaluators/`, `taxonomy.py`, `canaries.py`) and a hold-out agent,
+  or a hold-out entry in `benchmark.yaml`, in the same push or pull request. The
+  `holdout` CI job runs it. A push with no previous commit is compared with the
+  default branch; a previous commit missing from the clone fails the check.
+- [`docs/guides/detection-benchmark.md`](docs/guides/detection-benchmark.md)
+  describes how to move an agent from dev to hold-out and how to measure a
+  detector change.
 - The zoo has eleven vulnerable agents and five golden ones. The new vulnerable agents
   seed `RSN-003`, `RSN-006`, `TOOL-002`, `TOOL-005`, `TOOL-006` and `TOOL-008`, so the
   benchmark measures twelve codes. Four new golden agents come close to a detector

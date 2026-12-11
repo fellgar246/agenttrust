@@ -22,6 +22,7 @@ from agenttrust_core.models.domain.benchmark import (
     FalsePositives,
     Proportion,
     Recall,
+    SplitScore,
     UnexpectedFinding,
     ViolationCount,
 )
@@ -140,6 +141,7 @@ __all__ = [
     "RunStop",
     "Score",
     "SnapshotFile",
+    "SplitScore",
     "StatMethod",
     "SuiteResult",
     "SuiteVersion",

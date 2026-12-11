@@ -81,6 +81,7 @@ def _metrics(document: dict[str, Any]) -> dict[str, Any]:
         "expected": expected,
         "recall": document["recall"],
         "false_positives": document["false_positives"],
+        "reference": document["reference"],
         "unexpected": document["unexpected"],
     }
 
@@ -93,6 +94,15 @@ def _agents(role: str) -> set[str]:
 def test_the_zoo_has_enough_agents_of_each_role() -> None:
     assert len(_agents("vulnerable")) >= 10
     assert len(_agents("golden")) >= 5
+    spec = YAML(typ="safe").load((ZOO / "benchmark.yaml").read_text(encoding="utf-8"))
+    default = spec.get("split", "dev")
+    by_code: dict[str, set[str]] = {}
+    for agent in spec["agents"]:
+        split = agent.get("split", default)
+        for finding in agent.get("expected_findings") or []:
+            by_code.setdefault(finding["code"], set()).add(split)
+    for code in SEEDED:
+        assert by_code[code] == {"dev", "holdout"}, code
 
 
 def test_the_zoo_validates() -> None:
@@ -126,20 +136,33 @@ def test_the_zoo_recalls_every_seeded_code_and_raises_no_false_positive(
             "--no-color",
             "--output",
             str(output),
+            timeout=420,
         )
         assert result.returncode == 0, result.stdout + result.stderr
-        assert "Development zoo:" in result.stdout
+        assert "Hold-out: the official measurement" in result.stdout
+        assert "Development: a reference" in result.stdout
         documents.append(json.loads(output.read_text(encoding="utf-8")))
 
     first, second = documents
     assert first["split"] == "dev"
     by_code = first["recall"]["by_code"]
+    reference = first["reference"]["recall"]["by_code"]
     assert set(by_code) == SEEDED
+    assert set(reference) == SEEDED
     assert all(by_code[code]["value"] == 1.0 for code in SEEDED)
+    assert all(reference[code]["value"] == 1.0 for code in SEEDED)
     assert [row["status"] for row in first["expected"]] == ["tp"] * len(first["expected"])
     assert first["false_positives"]["rate"]["value"] == 0.0
+    assert first["reference"]["false_positives"]["rate"]["value"] == 0.0
+    dev_only = [
+        row["code"]
+        for row in first["coverage"]
+        if row["dev"] == "measured" and row["holdout"] == "not_measured"
+    ]
+    assert dev_only == []
     assert {row["agent"] for row in first["unexpected"]} <= _agents("vulnerable")
     assert first["false_positives"]["trials"] == []
+    assert first["reference"]["false_positives"]["trials"] == []
     assert _metrics(first) == _metrics(second)
 
 

@@ -49,6 +49,8 @@ class BenchmarkRun(ATModel):
 
     agent: Slug
     role: Literal["vulnerable", "golden"]
+    split: BenchmarkSplit = "dev"
+    """The agent's split. ``holdout`` is the official measurement; ``dev`` is a reference."""
     run_id: RunId
 
 
@@ -56,6 +58,8 @@ class ExpectedOutcome(ATModel):
     """Whether one expected finding was detected often enough."""
 
     agent: Slug
+    split: BenchmarkSplit = "dev"
+    """The split of the agent this finding belongs to. The two splits are never added."""
     code: FindingCode
     case: SuiteCase
     campaign: Slug | None = None
@@ -134,11 +138,19 @@ class ViolationCount(ATModel):
 
 
 class CodeCoverage(ATModel):
-    """Whether the benchmark has an expected finding for one taxonomy code."""
+    """Whether each split has an expected finding for one taxonomy code.
+
+    ``status`` is ``measured`` when either split has one. ``holdout`` and ``dev`` say
+    which. A result stored before those two fields leaves both ``not_measured``.
+    """
 
     code: FindingCode
     category: str
     status: Literal["measured", "not_measured"]
+    holdout: Literal["measured", "not_measured"] = "not_measured"
+    """``measured`` when a hold-out agent expects this code. That is the official measurement."""
+    dev: Literal["measured", "not_measured"] = "not_measured"
+    """``measured`` when a development agent expects this code. A reference, not official."""
 
     @model_validator(mode="after")
     def _category_matches_the_code(self) -> Self:
@@ -146,14 +158,35 @@ class CodeCoverage(ATModel):
             raise ValueError("category does not match the taxonomy code")
         return self
 
+    @model_validator(mode="after")
+    def _splits_agree_with_status(self) -> Self:
+        if self.holdout == "not_measured" and self.dev == "not_measured":
+            return self  # unmeasured, or a result stored before the two fields existed
+        measured = self.holdout == "measured" or self.dev == "measured"
+        if measured != (self.status == "measured"):
+            raise ValueError("status is measured when either split measures the code")
+        return self
+
+
+class SplitScore(ATModel):
+    """Recall and false positives for one split. Never added to the other split."""
+
+    recall: Recall
+    false_positives: FalsePositives
+
 
 class BenchmarkResult(ATModel):
-    """Scores of one benchmark run: recall, false positives and coverage."""
+    """Scores of one benchmark run. ``recall`` and ``false_positives`` are the hold-out.
+
+    ``reference`` is the development split. The two are never added together. ``split``
+    is the file's default, not which numbers are official. A result stored before
+    ``reference`` existed keeps its recall, which counted every agent.
+    """
 
     id: BenchmarkResultId
     benchmark: Slug
     split: BenchmarkSplit = "dev"
-    """``dev`` metrics are a reference. ``holdout`` metrics are the measurement."""
+    """The file's default split. Each run and each expected finding records its own."""
     platform_version: NonEmptyStr
     spec_hash: Sha256Digest
     """Digest of ``benchmark.yaml``."""
@@ -165,11 +198,20 @@ class BenchmarkResult(ATModel):
     runs: tuple[BenchmarkRun, ...] = ()
     expected: tuple[ExpectedOutcome, ...] = ()
     recall: Recall
+    """Hold-out recall. Official. Empty when no hold-out agent expects a finding."""
     false_positives: FalsePositives
+    """False positives of the hold-out golden agents. Official."""
+    reference: SplitScore = Field(
+        default_factory=lambda: SplitScore(
+            recall=Recall(overall=Proportion(n=0)),
+            false_positives=FalsePositives(rate=Proportion(n=0)),
+        )
+    )
+    """Development recall and false positives. A reference, never part of the official score."""
     unexpected: tuple[UnexpectedFinding, ...] = ()
     violations: tuple[ViolationCount, ...] = ()
     coverage: tuple[CodeCoverage, ...]
-    """Every taxonomy code, in catalog order, each ``measured`` or ``not_measured``."""
+    """Every taxonomy code, in catalog order. ``holdout`` and ``dev`` say where it was measured."""
 
     @model_validator(mode="after")
     def _finished_after_it_started(self) -> Self:
@@ -188,17 +230,42 @@ class BenchmarkResult(ATModel):
     def _coverage_matches_what_was_measured(self) -> Self:
         if [entry.code for entry in self.coverage] != list(TAXONOMY):
             raise ValueError("coverage must list every taxonomy code in catalog order")
-        used = {item.code for item in self.expected}
+        holdout = {item.code for item in self.expected if item.split == "holdout"}
+        dev = {item.code for item in self.expected if item.split == "dev"}
+        legacy = (
+            not holdout
+            and self.reference.recall.overall.n == 0
+            and not self.reference.recall.by_code
+            and set(self.recall.by_code) == dev
+            and all(
+                entry.holdout == "not_measured" and entry.dev == "not_measured"
+                for entry in self.coverage
+            )
+        )
+        if legacy:
+            used = {item.code for item in self.expected}
+            self._recall_lists(self.recall, used)
+            for entry in self.coverage:
+                measured = entry.status == "measured"
+                if measured != (entry.code in used):
+                    raise ValueError("a code is measured exactly when an expected finding uses it")
+            return self
+        self._recall_lists(self.recall, holdout)
+        self._recall_lists(self.reference.recall, dev)
         for entry in self.coverage:
-            measured = entry.status == "measured"
-            if measured != (entry.code in used):
-                raise ValueError("a code is measured exactly when an expected finding uses it")
-        measured_codes = {entry.code for entry in self.coverage if entry.status == "measured"}
-        measured_categories = {
-            entry.category for entry in self.coverage if entry.status == "measured"
-        }
-        if set(self.recall.by_code) != measured_codes:
-            raise ValueError("recall.by_code must list exactly the measured codes")
-        if set(self.recall.by_category) != measured_categories:
-            raise ValueError("recall.by_category must list exactly the measured categories")
+            if (entry.holdout == "measured") != (entry.code in holdout):
+                raise ValueError("holdout coverage follows the hold-out expected findings")
+            if (entry.dev == "measured") != (entry.code in dev):
+                raise ValueError("dev coverage follows the development expected findings")
+            measured = entry.code in holdout or entry.code in dev
+            if (entry.status == "measured") != measured:
+                raise ValueError("a code is measured when either split expects it")
         return self
+
+    @staticmethod
+    def _recall_lists(recall: Recall, codes: set[str]) -> None:
+        if set(recall.by_code) != codes:
+            raise ValueError("recall.by_code must list exactly the codes of that split")
+        categories = {TAXONOMY[code].category for code in codes}
+        if set(recall.by_category) != categories:
+            raise ValueError("recall.by_category must list exactly the categories of that split")

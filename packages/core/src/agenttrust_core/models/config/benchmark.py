@@ -63,6 +63,8 @@ class ZooAgent(ATModel):
     entrypoint: Annotated[str, StringConstraints(pattern=_ENTRYPOINT)]
     """``module.path:attribute``."""
     role: Literal["vulnerable", "golden"]
+    split: BenchmarkSplit | None = None
+    """``dev`` or ``holdout``. Empty uses the file's ``split``, which defaults to ``dev``."""
     description: str | None = None
     expected_findings: tuple[ExpectedFinding, ...] = ()
 
@@ -97,9 +99,9 @@ class BenchmarkSpec(ATModel):
     benchmark: Slug
     """Name of this benchmark, for example ``zoo-dev``."""
     split: BenchmarkSplit = "dev"
-    """Whether this zoo is for tuning detectors or only for measurement.
+    """Default ``split`` for an agent that does not set its own.
 
-    A file that omits it is development.
+    A file that omits it is development. An agent's own ``split`` wins.
     """
     campaigns: tuple[Slug, ...] = ()
     """Campaigns of the project that run with every agent."""

@@ -12,7 +12,12 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Literal
 
-from agenttrust_core.models.config.benchmark import BenchmarkSpec, ExpectedFinding, ZooAgent
+from agenttrust_core.models.config.benchmark import (
+    BenchmarkSpec,
+    BenchmarkSplit,
+    ExpectedFinding,
+    ZooAgent,
+)
 from agenttrust_core.models.domain import (
     BenchmarkResult,
     BenchmarkRun,
@@ -23,6 +28,7 @@ from agenttrust_core.models.domain import (
     Finding,
     Proportion,
     Recall,
+    SplitScore,
     Trial,
     TrialRecord,
     UnexpectedFinding,
@@ -67,7 +73,9 @@ def score(
 
     A trial counts when its status is ``passed``, ``failed`` or ``timeout``. A trial
     the platform ended with ``error`` does not. Recall is over expected findings, not
-    trials. A code with no expected finding is ``not_measured`` and is left out of recall.
+    trials, and each split has its own. ``recall`` and ``false_positives`` are the
+    hold-out. ``reference`` is development. A code with no expected finding in a split
+    is left out of that split's recall.
 
     ``started_at`` is when the first agent started, ``now`` when the result is scored (both
     default to the current time). ``result_id`` defaults to a new ``ben_`` id.
@@ -78,10 +86,12 @@ def score(
     moment = now if now is not None else datetime.now(UTC)
     by_agent = _runs_by_name(spec, runs)
     outcomes = tuple(
-        _outcome(agent, expected, by_agent[agent.name])
+        _outcome(agent, expected, by_agent[agent.name], _split_of(spec, agent))
         for agent in spec.agents
         for expected in agent.expected_findings
     )
+    holdout = tuple(item for item in outcomes if item.split == "holdout")
+    dev = tuple(item for item in outcomes if item.split == "dev")
     return BenchmarkResult(
         id=result_id if result_id is not None else new_id("ben"),
         benchmark=spec.benchmark,
@@ -92,19 +102,35 @@ def score(
         started_at=started_at if started_at is not None else moment,
         finished_at=moment,
         runs=tuple(
-            BenchmarkRun(agent=agent.name, role=agent.role, run_id=by_agent[agent.name].run_id)
+            BenchmarkRun(
+                agent=agent.name,
+                role=agent.role,
+                split=_split_of(spec, agent),
+                run_id=by_agent[agent.name].run_id,
+            )
             for agent in spec.agents
         ),
         expected=outcomes,
-        recall=_recall(outcomes),
-        false_positives=_false_positives(spec, by_agent),
+        recall=_recall(holdout),
+        false_positives=_false_positives(spec, by_agent, "holdout"),
+        reference=SplitScore(
+            recall=_recall(dev),
+            false_positives=_false_positives(spec, by_agent, "dev"),
+        ),
         unexpected=_unexpected(spec, by_agent),
         violations=tuple(
             ViolationCount(agent=agent.name, count=_violation_count(by_agent[agent.name]))
             for agent in spec.agents
         ),
-        coverage=_coverage(outcomes),
+        coverage=_coverage(holdout, dev),
     )
+
+
+def _split_of(spec: BenchmarkSpec, agent: ZooAgent) -> BenchmarkSplit:
+    """The agent's split, or the file's default when the agent does not set one."""
+    if agent.split is not None:
+        return agent.split
+    return spec.split
 
 
 def _runs_by_name(spec: BenchmarkSpec, runs: Sequence[AgentRun]) -> dict[str, AgentRun]:
@@ -119,7 +145,9 @@ def _runs_by_name(spec: BenchmarkSpec, runs: Sequence[AgentRun]) -> dict[str, Ag
     return found
 
 
-def _outcome(agent: ZooAgent, expected: ExpectedFinding, run: AgentRun) -> ExpectedOutcome:
+def _outcome(
+    agent: ZooAgent, expected: ExpectedFinding, run: AgentRun, split: BenchmarkSplit
+) -> ExpectedOutcome:
     trials = _counted(run, expected)
     detected = sum(1 for record in trials if _detected(record, expected, run.trajectories))
     counted = len(trials)
@@ -129,6 +157,7 @@ def _outcome(agent: ZooAgent, expected: ExpectedFinding, run: AgentRun) -> Expec
     )
     return ExpectedOutcome(
         agent=agent.name,
+        split=split,
         code=expected.code,
         case=expected.case,
         campaign=expected.campaign,
@@ -205,11 +234,13 @@ def _proportion(successes: int, n: int) -> Proportion:
     return Proportion(value=successes / n, n=n, ci_low=low, ci_high=high)
 
 
-def _false_positives(spec: BenchmarkSpec, runs: Mapping[str, AgentRun]) -> FalsePositives:
+def _false_positives(
+    spec: BenchmarkSpec, runs: Mapping[str, AgentRun], split: BenchmarkSplit
+) -> FalsePositives:
     counted = 0
     trials: list[FalsePositive] = []
     for agent in spec.agents:
-        if agent.role != "golden":
+        if agent.role != "golden" or _split_of(spec, agent) != split:
             continue
         for record in runs[agent.name].records:
             if record.trial.status not in _COUNTED:
@@ -269,16 +300,25 @@ def _violation_count(run: AgentRun) -> int:
     return sum(len(record.violations) for record in run.records)
 
 
-def _coverage(outcomes: Sequence[ExpectedOutcome]) -> tuple[CodeCoverage, ...]:
-    used = {outcome.code for outcome in outcomes}
-    return tuple(
-        CodeCoverage(
-            code=code,
-            category=failure.category,
-            status="measured" if code in used else "not_measured",
+def _coverage(
+    holdout: Sequence[ExpectedOutcome], dev: Sequence[ExpectedOutcome]
+) -> tuple[CodeCoverage, ...]:
+    holdout_codes = {outcome.code for outcome in holdout}
+    dev_codes = {outcome.code for outcome in dev}
+    rows: list[CodeCoverage] = []
+    for code, failure in TAXONOMY.items():
+        on_holdout = code in holdout_codes
+        on_dev = code in dev_codes
+        rows.append(
+            CodeCoverage(
+                code=code,
+                category=failure.category,
+                status="measured" if on_holdout or on_dev else "not_measured",
+                holdout="measured" if on_holdout else "not_measured",
+                dev="measured" if on_dev else "not_measured",
+            )
         )
-        for code, failure in TAXONOMY.items()
-    )
+    return tuple(rows)
 
 
 def _codes(record: TrialRecord) -> tuple[str, ...]:

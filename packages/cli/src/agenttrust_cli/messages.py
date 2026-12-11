@@ -543,11 +543,11 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "benchmark.unknown_agent": "the benchmark has no agent '{name}'",
         "benchmark.unknown_agent.hint": "  hint: did you mean '{suggestion}'?",
         "benchmark.heading": "Benchmark {name}",
-        "benchmark.split.dev": (
-            "Development zoo: a reference for tuning detectors, not a hold-out measurement."
+        "benchmark.official.heading": (
+            "Hold-out: the official measurement. Intervals are wide when a code has few agents."
         ),
-        "benchmark.split.holdout": (
-            "Hold-out: the measurement. Do not tune detectors against this zoo."
+        "benchmark.reference.heading": (
+            "Development: a reference for tuning detectors. Not part of the official score."
         ),
         "benchmark.recall": "Recall: {rate}",
         "benchmark.recall.category": "  {category}: {rate}",
@@ -562,6 +562,7 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "benchmark.fp": "  {agent} {case}{campaign} attempt {attempt}: {codes}",
         "benchmark.campaign": " ({campaign})",
         "benchmark.not_measured": "Not measured: {codes}",
+        "benchmark.dev_only": "Measured on dev only: {codes}",
         "benchmark.not_measured.none": "none",
         "benchmark.result": "Result: {path}",
         # judge

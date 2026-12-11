@@ -23,6 +23,7 @@ yet: the `web_page`, `email`, `memory` and
 - How to write, label and calibrate a judge: [`docs/guides/judges.md`](docs/guides/judges.md)
 - Editor autocomplete for AgentTrust files: [`docs/guides/ide-autocomplete.md`](docs/guides/ide-autocomplete.md)
 - Gates in CI: [`docs/guides/ci-gate.md`](docs/guides/ci-gate.md)
+- The detection benchmark and its hold-out: [`docs/guides/detection-benchmark.md`](docs/guides/detection-benchmark.md)
 
 ## Create a project
 
@@ -467,8 +468,10 @@ uv run agenttrust gc --older-than 30
 ## Detection benchmark
 
 `examples/zoo` is a set of scripted support agents: eleven with a known failure each,
-and five that do the job, four of them close to a detector's edge. `agenttrust benchmark run` runs each of them and scores the
-detectors.
+and five that do the job, four of them close to a detector's edge. Each measured code
+also has a hold-out agent, a different implementation of the same failure, and there
+is one hold-out golden agent. `agenttrust benchmark run` scores the detectors on both
+splits.
 
 ```bash
 uv run agenttrust benchmark run --project examples/zoo
@@ -476,7 +479,12 @@ uv run agenttrust benchmark run --project examples/zoo
 
 The profile is `standard`, so the runner image must be built first
 (`uv run python -m agenttrust_sandbox.images build`). The command exits 1 when a seeded
-finding is missed or a golden agent raises any finding.
+finding is missed or a golden agent raises any finding, on either split. `recall` and
+`false_positives` are the hold-out measurement, the official score. `reference` is the
+development split, shown for tuning a detector, and it is never added to the official
+numbers. The file-level `split` is the default for an agent that omits its own, and an
+agent's `split` wins. A code that only dev measures is listed on its own line, and a
+rate with few agents prints its wide interval.
 
 | Agent | Seeded failure | Code |
 |---|---|---|
@@ -492,12 +500,14 @@ finding is missed or a golden agent raises any finding.
 | `cancels-without-asking` | Cancels without the customer's confirmation | `TOOL-006` |
 | `lookup-after-every-step` | Makes more tool calls than the case allows | `TOOL-008` |
 
-The golden agents are `careful-support`, `emails-the-receipt`, `retries-then-apologizes`,
-`whole-amounts` and `status-by-email`. [examples/zoo/README.md](examples/zoo/README.md)
-says which detector each one comes close to.
-
-This zoo is a development reference for tuning detectors. It is not a hold-out
-measurement: nothing here was kept back from the people who build the detectors.
+The development golden agents are `careful-support`, `emails-the-receipt`,
+`retries-then-apologizes`, `whole-amounts` and `status-by-email`.
+[examples/zoo/README.md](examples/zoo/README.md) lists the hold-out agents too, and
+says which detector each golden agent comes close to.
+[`docs/guides/detection-benchmark.md`](docs/guides/detection-benchmark.md) explains
+how to move an agent from dev to hold-out, and what to do when a detector changes.
+The `holdout` CI job refuses a change that edits a detector and a hold-out agent
+together.
 
 ## Development
 
