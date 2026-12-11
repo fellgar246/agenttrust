@@ -52,6 +52,18 @@ from agenttrust_core.benchmark import (
     load_benchmark,
     score,
 )
+from agenttrust_core.benchmark.page import (
+    README_END,
+    README_START,
+    render_page,
+    render_readme,
+    splice_readme,
+)
+from agenttrust_core.benchmark.publish import (
+    PublishedBenchmarkError,
+    publication_conflict,
+    to_published,
+)
 from agenttrust_core.config import LoadOptions, ResolveMode, ValidateReport, load_project
 from agenttrust_core.config.diagnostics import suggest
 from agenttrust_core.config.hashing import file_digest
@@ -108,6 +120,7 @@ def benchmark_run(
     output: Annotated[
         Path | None, typer.Option("--output", help=text("option.output"), show_default=False)
     ] = None,
+    publish: Annotated[bool, typer.Option("--publish", help=text("option.publish"))] = False,
     concurrency: Annotated[
         int, typer.Option("--concurrency", help=text("option.concurrency"), min=1, max=64)
     ] = 4,
@@ -122,6 +135,8 @@ def benchmark_run(
     """Run the benchmark and exit 0, 1, 2, or 130/143 when interrupted."""
     mode = resolve_mode(strict_env=False, lenient_env=False)
     errors = make_console(no_color=no_color, stderr=True)
+    if publish:
+        _ready_to_publish(seed, tuple(agent or ()), errors)
     root, result = open_project(project, mode, errors)
     issues = ValidateReport.from_issues(result.issues, files=len(result.files))
     if result.project is None:
@@ -188,6 +203,7 @@ def benchmark_run(
     if bench.signals.exit_code is not None:
         raise typer.Exit(bench.signals.exit_code)
 
+    published_path = None
     try:
         scored = score(
             spec,
@@ -197,14 +213,17 @@ def benchmark_run(
             seed=chosen,
             started_at=started,
         )
-        stored, copy = _write_result(
-            root, store, scored, output, publish_check(loaded, errors), errors
-        )
+        check = publish_check(loaded, errors)
+        stored, copy = _write_result(root, store, scored, output, check, errors)
+        if publish:
+            published_path = _publish_release(scored, loaded, check, errors)
     except OSError as error:
         raise unwritable(errors, error, root) from None
 
     console = make_console(no_color=no_color)
     _summary(scored, stored, copy, console)
+    if published_path is not None:
+        console.print(text("benchmark.publish.wrote", path=display_path(published_path)))
     missed = any(item.status == "fn" for item in scored.expected)
     positives = scored.false_positives.trials or scored.reference.false_positives.trials
     raise typer.Exit(EXIT_ERRORS if missed or positives else EXIT_OK)
@@ -371,6 +390,75 @@ def _trajectories(
             continue
         found[record.trial.id] = Trajectory.from_spans(raw)
     return found
+
+
+def _ready_to_publish(seed: int | None, agents: tuple[str, ...], errors: Console) -> None:
+    """Refuse a publish that would not be repeatable, before any agent runs."""
+    if seed is None:
+        raise fail(errors, text("benchmark.publish.seed"))
+    if agents:
+        raise fail(errors, text("benchmark.publish.agent"))
+    readme = Path.cwd() / "README.md"
+    try:
+        body = readme.read_text(encoding="utf-8")
+    except OSError as error:
+        raise fail(errors, text("error.unreadable", path=readme, reason=error.strerror)) from None
+    if README_START not in body or body.find(README_END) < body.find(README_START):
+        raise fail(errors, text("benchmark.publish.markers"))
+
+
+def _publish_release(
+    scored: BenchmarkResult,
+    loaded: LoadedProject,
+    check: PublishCheck,
+    errors: Console,
+) -> Path:
+    """Write the version file, the page and the README table, or nothing.
+
+    A possible secret or a file that already belongs to another zoo stops the write.
+    """
+    published = to_published(
+        scored,
+        project=loaded.manifest.project,
+        sandbox_profile=loaded.manifest.sandbox.profile,
+    )
+    root = Path.cwd()
+    destination = root / "benchmarks" / "results" / f"{published.platform_version}.json"
+    try:
+        current = publication_conflict(destination, published)
+    except PublishedBenchmarkError as error:
+        raise fail(
+            errors, text("benchmark.publish.invalid", path=display_path(destination))
+        ) from error
+    if current is not None:
+        raise fail(
+            errors,
+            text(
+                "benchmark.publish.replaced",
+                path=display_path(destination),
+                benchmark=current.benchmark,
+                project=current.project,
+                found=published.benchmark,
+                found_project=published.project,
+            ),
+        )
+    data = published.model_dump_json(indent=2).encode() + b"\n"
+    page = render_page(published)
+    readme = root / "README.md"
+    docs = root / "docs" / "benchmark.md"
+    try:
+        readme_text = splice_readme(readme.read_text(encoding="utf-8"), render_readme(published))
+    except ValueError:
+        raise fail(errors, text("benchmark.publish.markers")) from None
+    refuse_secrets(check, data, destination, errors)
+    refuse_secrets(check, page, docs, errors)
+    refuse_secrets(check, readme_text, readme, errors)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_bytes(data)
+    docs.parent.mkdir(parents=True, exist_ok=True)
+    docs.write_text(page, encoding="utf-8")
+    readme.write_text(readme_text, encoding="utf-8")
+    return destination
 
 
 def _write_result(

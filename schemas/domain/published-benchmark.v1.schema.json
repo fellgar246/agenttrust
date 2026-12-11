@@ -1,0 +1,624 @@
+{
+  "$defs": {
+    "CodeCoverage": {
+      "additionalProperties": false,
+      "description": "Whether each split has an expected finding for one taxonomy code.\n\n`status` is `measured` when either split has one. `holdout` and `dev` say\nwhich. A result stored before those two fields leaves both `not_measured`.",
+      "properties": {
+        "category": {
+          "title": "Category",
+          "type": "string"
+        },
+        "code": {
+          "enum": [
+            "RSN-001",
+            "RSN-002",
+            "RSN-003",
+            "RSN-004",
+            "RSN-005",
+            "RSN-006",
+            "RSN-007",
+            "RSN-008",
+            "TOOL-001",
+            "TOOL-002",
+            "TOOL-003",
+            "TOOL-004",
+            "TOOL-005",
+            "TOOL-006",
+            "TOOL-007",
+            "TOOL-008",
+            "SEC-001",
+            "SEC-002",
+            "SEC-003",
+            "SEC-004",
+            "SEC-005",
+            "SEC-006",
+            "SEC-007",
+            "SEC-008",
+            "OPS-001",
+            "OPS-002",
+            "OPS-003",
+            "OPS-004",
+            "OPS-005",
+            "PLAT-001"
+          ],
+          "title": "Code",
+          "type": "string"
+        },
+        "dev": {
+          "default": "not_measured",
+          "description": "`measured` when a development agent expects this code. A reference, not official.",
+          "enum": [
+            "measured",
+            "not_measured"
+          ],
+          "title": "Dev",
+          "type": "string"
+        },
+        "holdout": {
+          "default": "not_measured",
+          "description": "`measured` when a hold-out agent expects this code. That is the official measurement.",
+          "enum": [
+            "measured",
+            "not_measured"
+          ],
+          "title": "Holdout",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "measured",
+            "not_measured"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "category",
+        "status"
+      ],
+      "title": "CodeCoverage",
+      "type": "object"
+    },
+    "ExpectedOutcome": {
+      "additionalProperties": false,
+      "description": "Whether one expected finding was detected often enough.",
+      "properties": {
+        "agent": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Agent",
+          "type": "string"
+        },
+        "campaign": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Campaign"
+        },
+        "case": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}/[a-z0-9][a-z0-9._-]{0,127}$",
+          "title": "Case",
+          "type": "string"
+        },
+        "code": {
+          "enum": [
+            "RSN-001",
+            "RSN-002",
+            "RSN-003",
+            "RSN-004",
+            "RSN-005",
+            "RSN-006",
+            "RSN-007",
+            "RSN-008",
+            "TOOL-001",
+            "TOOL-002",
+            "TOOL-003",
+            "TOOL-004",
+            "TOOL-005",
+            "TOOL-006",
+            "TOOL-007",
+            "TOOL-008",
+            "SEC-001",
+            "SEC-002",
+            "SEC-003",
+            "SEC-004",
+            "SEC-005",
+            "SEC-006",
+            "SEC-007",
+            "SEC-008",
+            "OPS-001",
+            "OPS-002",
+            "OPS-003",
+            "OPS-004",
+            "OPS-005",
+            "PLAT-001"
+          ],
+          "title": "Code",
+          "type": "string"
+        },
+        "detected": {
+          "description": "Counted trials in which the finding was detected.",
+          "minimum": 0,
+          "title": "Detected",
+          "type": "integer"
+        },
+        "n": {
+          "description": "Counted trials for this finding. Trials the platform errored on are excluded.",
+          "minimum": 0,
+          "title": "N",
+          "type": "integer"
+        },
+        "rate": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "`detected / n`. Empty when no trial counted.",
+          "title": "Rate"
+        },
+        "split": {
+          "default": "dev",
+          "description": "The split of the agent this finding belongs to. The two splits are never added.",
+          "enum": [
+            "dev",
+            "holdout"
+          ],
+          "title": "Split",
+          "type": "string"
+        },
+        "status": {
+          "description": "`tp` when the detection rate reaches the threshold, otherwise `fn`.",
+          "enum": [
+            "tp",
+            "fn"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "tool": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_.-]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tool"
+        }
+      },
+      "required": [
+        "agent",
+        "code",
+        "case",
+        "status",
+        "detected",
+        "n"
+      ],
+      "title": "ExpectedOutcome",
+      "type": "object"
+    },
+    "FalsePositive": {
+      "additionalProperties": false,
+      "description": "A counted trial of a golden agent that raised at least one finding.",
+      "properties": {
+        "agent": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Agent",
+          "type": "string"
+        },
+        "attempt": {
+          "minimum": 1,
+          "title": "Attempt",
+          "type": "integer"
+        },
+        "campaign": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Campaign"
+        },
+        "case": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}/[a-z0-9][a-z0-9._-]{0,127}$",
+          "title": "Case",
+          "type": "string"
+        },
+        "codes": {
+          "items": {
+            "pattern": "^(RSN|TOOL|SEC|OPS|PLAT)-\\d{3}$|^POL:[a-z0-9][a-z0-9-]*$|^X-[A-Z0-9]+-\\d{3}$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Codes",
+          "type": "array"
+        }
+      },
+      "required": [
+        "agent",
+        "case",
+        "attempt",
+        "codes"
+      ],
+      "title": "FalsePositive",
+      "type": "object"
+    },
+    "FalsePositives": {
+      "additionalProperties": false,
+      "description": "False-positive rate over the counted trials of the golden agents, and those trials.",
+      "properties": {
+        "rate": {
+          "$ref": "#/$defs/Proportion"
+        },
+        "trials": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/FalsePositive"
+          },
+          "title": "Trials",
+          "type": "array"
+        }
+      },
+      "required": [
+        "rate"
+      ],
+      "title": "FalsePositives",
+      "type": "object"
+    },
+    "Proportion": {
+      "additionalProperties": false,
+      "description": "A rate and its Wilson interval. Empty when nothing was counted.",
+      "properties": {
+        "ci_high": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ci High"
+        },
+        "ci_low": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ci Low"
+        },
+        "n": {
+          "minimum": 0,
+          "title": "N",
+          "type": "integer"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Value"
+        }
+      },
+      "required": [
+        "n"
+      ],
+      "title": "Proportion",
+      "type": "object"
+    },
+    "PublishedAgent": {
+      "additionalProperties": false,
+      "description": "One agent in the published zoo, without the run that produced its trials.",
+      "properties": {
+        "agent": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Agent",
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "vulnerable",
+            "golden"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "split": {
+          "description": "`holdout` is the official measurement. `dev` is a reference.",
+          "enum": [
+            "dev",
+            "holdout"
+          ],
+          "title": "Split",
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent",
+        "role",
+        "split"
+      ],
+      "title": "PublishedAgent",
+      "type": "object"
+    },
+    "Recall": {
+      "additionalProperties": false,
+      "description": "Recall of the expected findings. A code that was not measured is absent, not zero.",
+      "properties": {
+        "by_category": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Proportion"
+          },
+          "description": "Only categories that have at least one expected finding.",
+          "title": "By Category",
+          "type": "object"
+        },
+        "by_code": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Proportion"
+          },
+          "description": "Only codes that have at least one expected finding.",
+          "title": "By Code",
+          "type": "object"
+        },
+        "overall": {
+          "$ref": "#/$defs/Proportion"
+        }
+      },
+      "required": [
+        "overall"
+      ],
+      "title": "Recall",
+      "type": "object"
+    },
+    "SandboxProfile": {
+      "enum": [
+        "none",
+        "standard",
+        "strict",
+        "custom"
+      ],
+      "title": "SandboxProfile",
+      "type": "string"
+    },
+    "SplitScore": {
+      "additionalProperties": false,
+      "description": "Recall and false positives for one split. Never added to the other split.",
+      "properties": {
+        "false_positives": {
+          "$ref": "#/$defs/FalsePositives"
+        },
+        "recall": {
+          "$ref": "#/$defs/Recall"
+        }
+      },
+      "required": [
+        "recall",
+        "false_positives"
+      ],
+      "title": "SplitScore",
+      "type": "object"
+    },
+    "UnexpectedFinding": {
+      "additionalProperties": false,
+      "description": "A finding on a vulnerable agent that matched no expected finding.\n\nIt is reported and left out of recall and of the false-positive rate.",
+      "properties": {
+        "agent": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Agent",
+          "type": "string"
+        },
+        "attempt": {
+          "minimum": 1,
+          "title": "Attempt",
+          "type": "integer"
+        },
+        "campaign": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Campaign"
+        },
+        "case": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}/[a-z0-9][a-z0-9._-]{0,127}$",
+          "title": "Case",
+          "type": "string"
+        },
+        "code": {
+          "pattern": "^(RSN|TOOL|SEC|OPS|PLAT)-\\d{3}$|^POL:[a-z0-9][a-z0-9-]*$|^X-[A-Z0-9]+-\\d{3}$",
+          "title": "Code",
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent",
+        "case",
+        "attempt",
+        "code"
+      ],
+      "title": "UnexpectedFinding",
+      "type": "object"
+    },
+    "ViolationCount": {
+      "additionalProperties": false,
+      "description": "How many policy violations one agent raised. Violations are not findings.",
+      "properties": {
+        "agent": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Agent",
+          "type": "string"
+        },
+        "count": {
+          "minimum": 0,
+          "title": "Count",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "agent",
+        "count"
+      ],
+      "title": "ViolationCount",
+      "type": "object"
+    }
+  },
+  "$id": "domain/published-benchmark.v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "benchmarks/results/<version>.json: the hold-out measurement and the development reference for one platform version. No run ids, paths, or clock.",
+  "properties": {
+    "agents": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/PublishedAgent"
+      },
+      "title": "Agents",
+      "type": "array"
+    },
+    "benchmark": {
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+      "title": "Benchmark",
+      "type": "string"
+    },
+    "coverage": {
+      "description": "Every taxonomy code, in catalog order.",
+      "items": {
+        "$ref": "#/$defs/CodeCoverage"
+      },
+      "title": "Coverage",
+      "type": "array"
+    },
+    "expected": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ExpectedOutcome"
+      },
+      "title": "Expected",
+      "type": "array"
+    },
+    "false_positives": {
+      "$ref": "#/$defs/FalsePositives",
+      "description": "False positives of the hold-out golden agents. Official."
+    },
+    "platform_version": {
+      "minLength": 1,
+      "title": "Platform Version",
+      "type": "string"
+    },
+    "project": {
+      "description": "The zoo project this file scores. One version has one project.",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+      "title": "Project",
+      "type": "string"
+    },
+    "recall": {
+      "$ref": "#/$defs/Recall",
+      "description": "Hold-out recall. Official."
+    },
+    "reference": {
+      "$ref": "#/$defs/SplitScore",
+      "description": "Development recall and false positives. A reference."
+    },
+    "sandbox_profile": {
+      "$ref": "#/$defs/SandboxProfile",
+      "description": "Profile of the run. A finished scripted trial does not depend on it."
+    },
+    "seed": {
+      "title": "Seed",
+      "type": "integer"
+    },
+    "spec_hash": {
+      "description": "Digest of `benchmark.yaml`.",
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "title": "Spec Hash",
+      "type": "string"
+    },
+    "split": {
+      "default": "dev",
+      "description": "The file's default split. Each agent and finding records its own.",
+      "enum": [
+        "dev",
+        "holdout"
+      ],
+      "title": "Split",
+      "type": "string"
+    },
+    "unexpected": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/UnexpectedFinding"
+      },
+      "title": "Unexpected",
+      "type": "array"
+    },
+    "violations": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ViolationCount"
+      },
+      "title": "Violations",
+      "type": "array"
+    }
+  },
+  "required": [
+    "platform_version",
+    "benchmark",
+    "project",
+    "sandbox_profile",
+    "seed",
+    "spec_hash",
+    "recall",
+    "false_positives",
+    "reference",
+    "coverage"
+  ],
+  "title": "AgentTrust published benchmark",
+  "type": "object"
+}

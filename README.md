@@ -517,6 +517,14 @@ The `holdout` CI job refuses a change that edits a detector and a hold-out agent
 together. The full recall run is the `benchmark` CI job. The end-to-end job checks
 that the zoo validates and that a missed expectation exits 1.
 
+<!-- detection-benchmark-start -->
+No result has been published. A release writes `benchmarks/results/<version>.json`
+with `agenttrust benchmark run --project examples/zoo --publish --seed <seed>` and
+regenerates this table. The file is the scripted zoo. Hold-out is the official score.
+Development is a reference and is not added to it.
+See [docs/benchmark.md](docs/benchmark.md).
+<!-- detection-benchmark-end -->
+
 ## Development
 
 Requirements: [uv](https://docs.astral.sh/uv/) and Python 3.12 or 3.13.

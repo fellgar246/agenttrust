@@ -55,6 +55,7 @@ from agenttrust_core.models.domain.persistence import (
     TrialRecord,
     VariableUse,
 )
+from agenttrust_core.models.domain.published import PublishedAgent, PublishedBenchmark
 from agenttrust_core.models.domain.report import (
     AttackBreakdown,
     AttackRateRow,
@@ -132,6 +133,8 @@ __all__ = [
     "MetricValue",
     "ModelRef",
     "Proportion",
+    "PublishedAgent",
+    "PublishedBenchmark",
     "Recall",
     "ReportLimits",
     "Run",

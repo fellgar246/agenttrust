@@ -532,8 +532,27 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
             "BenchmarkResult. Exit code 0 when every expected finding is a true positive and "
             "there are no false positives, 1 when there is a false negative or a false "
             "positive, 2 when the project or benchmark.yaml is invalid or a run cannot start, "
-            "130 or 143 when interrupted (Ctrl-C or SIGTERM)."
+            "130 or 143 when interrupted (Ctrl-C or SIGTERM). "
+            "--publish also writes benchmarks/results/<version>.json from the repository root "
+            "and regenerates the detection-benchmark page and the README table."
         ),
+        "option.publish": (
+            "Write benchmarks/results/<version>.json and regenerate docs/benchmark.md and the "
+            "README table. Requires --seed. Refuses --agent. A possible secret writes nothing."
+        ),
+        "benchmark.publish.seed": "--publish needs --seed, so a repeated release matches.",
+        "benchmark.publish.agent": (
+            "--publish scores every agent. --agent would publish a partial zoo."
+        ),
+        "benchmark.publish.markers": (
+            "README.md has no detection-benchmark markers, so nothing was written."
+        ),
+        "benchmark.publish.invalid": "{path} is not a published benchmark, so nothing was written.",
+        "benchmark.publish.replaced": (
+            "{path} is benchmark '{benchmark}' of project '{project}'. "
+            "This run is benchmark '{found}' of project '{found_project}', so nothing was written."
+        ),
+        "benchmark.publish.wrote": "Published: {path}",
         "option.agent": (
             "Run only this agent of the benchmark, and score only its expected findings "
             "(repeatable)."

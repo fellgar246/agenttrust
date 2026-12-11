@@ -26,6 +26,7 @@ from cli_runs import (
 )
 from jsonschema import Draft202012Validator
 
+import agenttrust_core
 from agenttrust_cli.commands import benchmark as command
 from agenttrust_cli.commands.run import RUN_LOG
 from agenttrust_cli.components import Component, ComponentUnavailableError
@@ -626,3 +627,205 @@ def test_trajectories_skip_trials_without_a_stored_trace() -> None:
     store = cast("ResultStore", _Traces(kept.trial.id))
     found = command._trajectories(store, run_id, (kept, lost, untraced))
     assert list(found) == [kept.trial.id]
+
+
+_MARKERS = (
+    "intro\n<!-- detection-benchmark-start -->\n"
+    "PLACEHOLDER-SECTION\n<!-- detection-benchmark-end -->\nend\n"
+)
+
+
+def _publication_repo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, readme: str = _MARKERS
+) -> Path:
+    (tmp_path / "README.md").write_text(readme, encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+def test_publish_writes_the_version_file_and_regenerates_the_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _publication_repo(tmp_path, monkeypatch)
+    project = _zoo(
+        tmp_path,
+        BENCH.replace("benchmark: zoo-dev\n", "benchmark: zoo-dev\nsplit: holdout\n"),
+    )
+    result = invoke(
+        "benchmark",
+        "run",
+        "--project",
+        str(project),
+        "--publish",
+        "--seed",
+        "7",
+        "--no-color",
+    )
+    assert result.exit_code == 0, result.output
+    destination = repo / "benchmarks" / "results" / f"{agenttrust_core.__version__}.json"
+    assert f"Published: {destination.relative_to(repo).as_posix()}" in result.stdout
+    document = json.loads(destination.read_text(encoding="utf-8"))
+    assert document["platform_version"] == agenttrust_core.__version__
+    assert document["benchmark"] == "zoo-dev"
+    assert document["project"] == "quickstart"
+    assert document["sandbox_profile"] in {"none", "standard", "strict", "custom"}
+    assert document["seed"] == 7
+    assert "started_at" not in document
+    assert "run_id" not in destination.read_text(encoding="utf-8")
+    page = (repo / "docs" / "benchmark.md").read_text(encoding="utf-8")
+    assert "platform `" + agenttrust_core.__version__ + "`" in page
+    assert f"sandbox profile `{document['sandbox_profile']}`" in page
+    readme = (repo / "README.md").read_text(encoding="utf-8")
+    assert readme.startswith("intro\n")
+    assert readme.endswith("end\n")
+    assert "PLACEHOLDER-SECTION" not in readme
+    first = destination.read_bytes()
+
+    again = invoke(
+        "benchmark", "run", "--project", str(project), "--publish", "--seed", "7", "--no-color"
+    )
+    assert again.exit_code == 0, again.output
+    assert destination.read_bytes() == first
+    assert (repo / "docs" / "benchmark.md").read_text(encoding="utf-8") == page
+
+
+def test_publish_needs_a_seed_and_the_whole_zoo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _publication_repo(tmp_path, monkeypatch)
+    project = _zoo(tmp_path, BENCH)
+    missing_seed = invoke("benchmark", "run", "--project", str(project), "--publish", "--no-color")
+    assert missing_seed.exit_code == 2, missing_seed.output
+    assert "--publish needs --seed" in missing_seed.stderr
+    partial = invoke(
+        "benchmark",
+        "run",
+        "--project",
+        str(project),
+        "--publish",
+        "--seed",
+        "7",
+        "--agent",
+        "misses-lookup",
+        "--no-color",
+    )
+    assert partial.exit_code == 2, partial.output
+    assert "partial zoo" in partial.stderr
+    assert not (repo / "benchmarks").exists()
+    assert not (project / ".agenttrust").exists()
+
+
+def test_publish_refuses_markers_that_are_out_of_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    readme = "<!-- detection-benchmark-end -->\n<!-- detection-benchmark-start -->\n"
+    _publication_repo(tmp_path, monkeypatch, readme)
+    project = _zoo(tmp_path, BENCH)
+    result = invoke(
+        "benchmark", "run", "--project", str(project), "--publish", "--seed", "7", "--no-color"
+    )
+    assert result.exit_code == 2, result.output
+    assert "detection-benchmark markers" in result.stderr
+    assert not (project / ".agenttrust").exists()
+
+
+def test_publish_refuses_a_readme_without_markers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _publication_repo(tmp_path, monkeypatch, "no markers\n")
+    project = _zoo(tmp_path, BENCH)
+    result = invoke(
+        "benchmark", "run", "--project", str(project), "--publish", "--seed", "7", "--no-color"
+    )
+    assert result.exit_code == 2, result.output
+    assert "detection-benchmark markers" in result.stderr
+    assert not (repo / "benchmarks").exists()
+    assert not (project / ".agenttrust").exists()
+
+
+def test_publish_refuses_when_the_readme_cannot_be_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    project = _zoo(tmp_path, BENCH)
+    result = invoke(
+        "benchmark", "run", "--project", str(project), "--publish", "--seed", "7", "--no-color"
+    )
+    assert result.exit_code == 2, result.output
+    assert "cannot read" in result.stderr
+    assert not (project / ".agenttrust").exists()
+
+
+def test_publish_writes_nothing_when_the_result_holds_a_secret(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _publication_repo(tmp_path, monkeypatch)
+    planted = "misses-lookup"
+    monkeypatch.setattr(
+        command, "publish_check", lambda _project, _errors: PublishCheck(known=Redactor([planted]))
+    )
+    project = _zoo(tmp_path, BENCH)
+    result = invoke(
+        "benchmark", "run", "--project", str(project), "--publish", "--seed", "7", "--no-color"
+    )
+    assert result.exit_code == 2, result.output
+    assert "possible secret" in result.stderr
+    assert not (repo / "benchmarks").exists()
+    assert not (repo / "docs").exists()
+    assert (repo / "README.md").read_text(encoding="utf-8") == _MARKERS
+    assert _benchmark_file(project).is_file()
+
+
+def test_publish_refuses_to_replace_a_different_zoo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _publication_repo(tmp_path, monkeypatch)
+    project = _zoo(tmp_path, BENCH)
+    first = invoke(
+        "benchmark", "run", "--project", str(project), "--publish", "--seed", "7", "--no-color"
+    )
+    assert first.exit_code == 0, first.output
+    destination = repo / "benchmarks" / "results" / f"{agenttrust_core.__version__}.json"
+    original = destination.read_bytes()
+    edit(project / "benchmark.yaml", "benchmark: zoo-dev", "benchmark: other-zoo")
+    second = invoke(
+        "benchmark", "run", "--project", str(project), "--publish", "--seed", "7", "--no-color"
+    )
+    assert second.exit_code == 2, second.output
+    assert "other-zoo" in second.stderr
+    assert destination.read_bytes() == original
+
+
+def test_publish_refuses_a_corrupt_version_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _publication_repo(tmp_path, monkeypatch)
+    destination = repo / "benchmarks" / "results" / f"{agenttrust_core.__version__}.json"
+    destination.parent.mkdir(parents=True)
+    destination.write_text("{", encoding="utf-8")
+    project = _zoo(tmp_path, BENCH)
+    result = invoke(
+        "benchmark", "run", "--project", str(project), "--publish", "--seed", "7", "--no-color"
+    )
+    assert result.exit_code == 2, result.output
+    assert "not a published benchmark" in result.stderr
+    assert destination.read_text(encoding="utf-8") == "{"
+
+
+def test_publish_stops_when_the_readme_loses_its_markers_during_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _publication_repo(tmp_path, monkeypatch)
+    project = _zoo(tmp_path, BENCH)
+
+    def lose_the_markers(readme: str, section: str) -> str:
+        del readme, section
+        raise ValueError("markers")
+
+    monkeypatch.setattr(command, "splice_readme", lose_the_markers)
+    result = invoke(
+        "benchmark", "run", "--project", str(project), "--publish", "--seed", "7", "--no-color"
+    )
+    assert result.exit_code == 2, result.output
+    assert "detection-benchmark markers" in result.stderr
+    assert not (repo / "benchmarks").exists()

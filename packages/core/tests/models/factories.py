@@ -799,6 +799,78 @@ def benchmark_results(draw: st.DrawFn) -> d.BenchmarkResult:
     )
 
 
+def _split_recall(draw: st.DrawFn, measured: list[str]) -> d.Recall:
+    if not measured:
+        empty = d.Proportion(n=0)
+        return d.Recall(overall=empty, by_category={}, by_code={})
+    categories = list(dict.fromkeys(TAXONOMY[code].category for code in measured))
+    return d.Recall(
+        overall=_proportion(draw),
+        by_category={category: _proportion(draw) for category in categories},
+        by_code={code: _proportion(draw) for code in measured},
+    )
+
+
+@st.composite
+def published_benchmarks(draw: st.DrawFn) -> d.PublishedBenchmark:
+    """A published file whose rows, recall and coverage name the same codes."""
+    codes = list(TAXONOMY)
+    holdout = draw(st.lists(st.sampled_from(codes), max_size=2, unique=True))
+    development = draw(st.lists(st.sampled_from(codes), max_size=2, unique=True))
+    case_ref = st.tuples(slugs, case_ids).map(lambda pair: f"{pair[0]}/{pair[1]}")
+
+    def outcome(code: str, split: str) -> d.ExpectedOutcome:
+        return d.ExpectedOutcome(
+            agent=draw(slugs),
+            split=split,  # type: ignore[arg-type]
+            code=code,
+            case=draw(case_ref),
+            campaign=draw(st.none() | slugs),
+            tool=draw(st.none() | tool_names),
+            status="tp",
+            detected=1,
+            n=1,
+            rate=1.0,
+        )
+
+    names = draw(st.lists(slugs, max_size=3, unique=True))
+    counted = d.FalsePositives(rate=d.Proportion(n=0))
+    return d.PublishedBenchmark(
+        platform_version=draw(st.text(min_size=1, max_size=12)),
+        benchmark=draw(slugs),
+        project=draw(slugs),
+        sandbox_profile=draw(st.sampled_from(tuple(SandboxProfile))),
+        seed=draw(seeds),
+        spec_hash=draw(digests),
+        split=draw(st.sampled_from(("dev", "holdout"))),
+        agents=tuple(
+            d.PublishedAgent(
+                agent=name,
+                role=draw(st.sampled_from(("vulnerable", "golden"))),
+                split=draw(st.sampled_from(("dev", "holdout"))),
+            )
+            for name in names
+        ),
+        expected=tuple(
+            [outcome(code, "holdout") for code in holdout]
+            + [outcome(code, "dev") for code in development]
+        ),
+        recall=_split_recall(draw, holdout),
+        false_positives=counted,
+        reference=d.SplitScore(recall=_split_recall(draw, development), false_positives=counted),
+        coverage=tuple(
+            d.CodeCoverage(
+                code=code,
+                category=TAXONOMY[code].category,
+                status="measured" if code in holdout or code in development else "not_measured",
+                holdout="measured" if code in holdout else "not_measured",
+                dev="measured" if code in development else "not_measured",
+            )
+            for code in codes
+        ),
+    )
+
+
 ALL_ENTITIES: dict[str, st.SearchStrategy[Any]] = {
     "ToolSpec": tool_specs,
     "ModelRef": model_refs,
@@ -827,4 +899,5 @@ ALL_ENTITIES: dict[str, st.SearchStrategy[Any]] = {
     "TrialRecord": trial_records(),
     "RunReport": run_reports(),
     "BenchmarkResult": benchmark_results(),
+    "PublishedBenchmark": published_benchmarks(),
 }

@@ -89,3 +89,51 @@ in the runner image (profile `standard`), so CI can replay them. The `benchmark`
 CI job skips this project until a cassette lock is committed. Until then the
 scripted result still lists `SEC-005` as not measured, and `benchmark run` on
 `examples/zoo-llm` exits 2 because the lock is missing.
+
+## Publishing
+
+A release publishes one file per platform version. From the repository root:
+
+```bash
+uv run agenttrust benchmark run --project examples/zoo --publish --seed <seed>
+```
+
+That writes `benchmarks/results/<version>.json`, regenerates `docs/benchmark.md`,
+and replaces the README block between the `detection-benchmark` markers. The
+version in the file name is the installed platform version. `--publish` needs
+`--seed`, so a repeated release of the same zoo matches, and it refuses
+`--agent`, because a partial zoo must not become the published file.
+
+The file is the project you pass. The official file is the scripted zoo,
+`examples/zoo`. `examples/zoo-llm` is a different project and is not merged into
+it. Publishing a different benchmark or project over the same version is
+refused, and the file already there is left as it is. The same project and
+benchmark can be written again.
+
+0.3.0 is not published. That release did not include this measurement. The
+first file is written when the platform version changes and the release runs
+`--publish`.
+
+The file records the sandbox profile of the run. A finished scripted trial's
+findings do not depend on `none` versus `standard`. A trial that errors is left
+out of `n`, so a run that fails to start does change the numbers. The release
+run uses the zoo's `standard` profile.
+
+Two runs with the same seed write the same bytes. The file keeps the platform
+version, the benchmark and project, the profile, the seed, the digest of
+`benchmark.yaml`, the default split, the agents (name, role, split), and the
+expected-finding rows. It keeps hold-out recall and false positives, the
+development reference, unexpected findings, false-positive trials, violation
+counts, and coverage. It leaves out the result id, the start and finish times,
+and every run id. A later comparison pairs rows on `(agent, code, case,
+campaign)` and reads `detected` and `n`. Trial ids change on every run, so they
+are not the pair.
+
+Check the exit code before committing. A false negative or a false positive
+still writes the file and exits 1. A possible secret exits 2 and writes
+nothing: not the version file, not the page, and not the README. There is no
+flag to skip that check. `agenttrust cassettes` is a different command and does
+not publish this file.
+
+The pre-commit hook runs `agenttrust scan benchmarks/results` when that
+directory changes.

@@ -52,3 +52,9 @@ repos:
         language: system
         files: ^(packages/core/src/agenttrust_core/(models|schemas)/|schemas/)
         pass_filenames: false
+      - id: scan-benchmark-results
+        name: scan published benchmark results
+        entry: uv run --frozen agenttrust scan benchmarks/results
+        language: system
+        files: ^benchmarks/results/
+        pass_filenames: false

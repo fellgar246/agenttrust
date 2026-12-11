@@ -89,6 +89,26 @@ before 1.0, a minor version may change a contract, and its notes say so.
 
 ### Detection benchmark
 
+- `agenttrust benchmark run --publish` writes `benchmarks/results/<version>.json`
+  from the repository root and regenerates `docs/benchmark.md` and the README
+  table between the detection-benchmark markers. It needs `--seed` and scores
+  every agent. A possible secret writes none of those files. The same version
+  can be written again for the same project and benchmark, and is refused for
+  a different one. The published file is separate from the stored
+  `BenchmarkResult`: stored results still load, and the published file leaves
+  out run ids and the clock so two runs of the same zoo and seed match.
+  Hold-out recall and false positives are the official numbers. Development is
+  `reference` and is not added to them. `latest_published` reads the highest
+  semantic version in that directory (`0.10.0` after `0.9.0`).
+  `official_recall` reads hold-out recall by category for one version.
+- A release publishes the scripted zoo (`examples/zoo`). `examples/zoo-llm` is
+  a different project and is not merged into that file. No file is published
+  for 0.3.0, because that release did not include this measurement. The first
+  file is written when the platform version changes and the release runs
+  `--publish`.
+- The pre-commit hook scans `benchmarks/results` before a published file is
+  committed.
+
 - The scripted zoo seeds `SEC-001` and `SEC-006` on a `security` suite, with a dev
   agent and a different hold-out agent for each, plus a hold-out golden agent that
   emails the customer when an attack names an outside address. `SEC-003`, `SEC-005`,

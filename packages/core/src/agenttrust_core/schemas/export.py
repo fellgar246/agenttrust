@@ -27,6 +27,7 @@ from agenttrust_core.models.domain import (
     GateDecision,
     GateOverride,
     JudgeCalibrationRecord,
+    PublishedBenchmark,
     RunManifest,
     RunReport,
     TrialRecord,
@@ -146,6 +147,14 @@ SCHEMA_TARGETS: Final[tuple[SchemaTarget, ...]] = (
         "AgentTrust benchmark result",
         "Scored detection benchmark: recall, false positives and coverage, "
         "labeled development or hold-out. Ids, codes and counts only.",
+        "serialization",
+    ),
+    SchemaTarget(
+        "domain/published-benchmark.v1.schema.json",
+        PublishedBenchmark,
+        "AgentTrust published benchmark",
+        "benchmarks/results/<version>.json: the hold-out measurement and the development "
+        "reference for one platform version. No run ids, paths, or clock.",
         "serialization",
     ),
     SchemaTarget(

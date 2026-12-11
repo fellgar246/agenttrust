@@ -68,6 +68,7 @@ def test_every_public_entity_has_a_roundtrip_strategy() -> None:
         "UnexpectedFinding",
         "ViolationCount",
     }  # fmt: skip
+    nested_only |= {"PublishedAgent"}  # part of PublishedBenchmark
     assert models - nested_only == set(factories.ALL_ENTITIES)
 
 
