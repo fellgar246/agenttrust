@@ -7,7 +7,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from cli_runs import invoke
+from cli_runs import clean_environment, invoke
 
 from agenttrust_core.models.llm import ModelRequest
 from agenttrust_core.testing.fakes import FakeModelProvider
@@ -63,6 +63,7 @@ def _record(project: Path, name: str, entrypoint: str) -> None:
 def test_recorded_agents_replay_without_a_key(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    clean_environment(monkeypatch)
     fake = FakeModelProvider(_answer)
     monkeypatch.setattr(
         "agenttrust_cli.commands.run.default_providers", lambda secret: {"openai": fake}
@@ -105,6 +106,7 @@ def test_recorded_agents_replay_without_a_key(
 
 
 def test_replay_without_a_lock_exits_2(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    clean_environment(monkeypatch)
     monkeypatch.setattr(
         "agenttrust_cli.commands.run.default_providers",
         lambda secret: {"openai": FakeModelProvider(_answer)},
