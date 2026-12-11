@@ -561,6 +561,47 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "benchmark.not_measured": "Not measured: {codes}",
         "benchmark.not_measured.none": "none",
         "benchmark.result": "Result: {path}",
+        # judge
+        "judge.help": "Calibrate an LLM judge against human labels.",
+        "judge.calibrate.help": (
+            "Run a judge over a label dataset, measure Cohen's kappa and its 95% interval, "
+            "and store the calibration. Exit code 0 when the calibration is stored (whether "
+            "or not the judge is calibrated), 1 when the project or the labels are invalid, "
+            "2 when the project cannot be read or a cassette lock does not match."
+        ),
+        "judge.calibrate.rubric": "Rubric file, as an llm_judge expectation names it.",
+        "judge.calibrate.judge": "Judge to calibrate, a name under judges in agenttrust.yaml.",
+        "judge.calibrate.labels": (
+            "Label file. Default: calibrations/<rubric>/labels.yaml, with the rubric path's "
+            "suffix removed."
+        ),
+        "judge.calibrate.record": (
+            "Call the judge's model provider and record each answer in "
+            "<cassettes>/judges/calibration/<rubric>/<example>.jsonl, written when the "
+            "calibration ends."
+        ),
+        "judge.calibrate.model_mode": (
+            "Where the judge's answers come from: 'live' (the provider, with the answer "
+            "cache) or 'replay' (the calibration cassettes, without network or key). "
+            "Default: defaults.model_mode."
+        ),
+        "judge.calibrate.unknown_rubric": "rubric '{rubric}' is not in the project",
+        "judge.calibrate.unknown_judge": "judge '{judge}' is not in the project",
+        "judge.calibrate.labels_missing": "no labels at {path}",
+        "judge.calibrate.labels_missing.hint": ("  hint: write the file, or pass it with --labels"),
+        "judge.calibrate.labels_outside": "labels must be a file inside the project",
+        "judge.calibrate.wrong_rubric": ("labels in {path} are for '{found}', not '{rubric}'"),
+        "judge.calibrate.result": (
+            "kappa {kappa} (95% CI {low} to {high})\n"
+            "accuracy {accuracy}\n"
+            "examples {examples}\n"
+            "state {state}"
+        ),
+        "judge.calibrate.no_kappa": (
+            "kappa undefined\naccuracy {accuracy}\nexamples {examples}\nstate {state}"
+        ),
+        "judge.calibrate.unanswered": "not scored: {example}: {reason}",
+        "judge.calibrate.wrote": "calibration {id}",
         # environment errors (exit code 2)
         "error.prefix": "error: ",
         "error.project_not_found": "no agenttrust.yaml found in {path} or any parent directory",

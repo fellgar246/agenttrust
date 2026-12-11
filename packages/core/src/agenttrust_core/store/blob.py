@@ -451,6 +451,8 @@ class BlobResultStore:
     # ------------------------------------------------------------------ judge calibration
 
     def write_judge_calibration(self, record: JudgeCalibrationRecord) -> None:
+        if record.state == "stale":
+            raise ValueError("'stale' is derived when reading and is never stored")
         key = layout.calibration_key(record.id)
         try:
             self._objects.put(key, _encode(record), content_type=_JSON, if_absent=True)

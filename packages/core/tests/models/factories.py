@@ -367,15 +367,22 @@ def condition_results(draw: st.DrawFn) -> d.ConditionResult:
     )
 
 
-unit_floats = st.floats(min_value=0, max_value=1, allow_nan=False, allow_infinity=False)
+kappas = st.floats(min_value=-1, max_value=1, allow_nan=False, allow_infinity=False)
 calibration_states = st.sampled_from(("calibrated", "uncalibrated", "stale"))
 one_line = st.from_regex(r"[a-z0-9][a-z0-9 ._-]{0,30}[a-z0-9]", fullmatch=True)
 
 
 @st.composite
 def calibration_uses(draw: st.DrawFn) -> d.CalibrationUse:
-    kappa = draw(st.none() | unit_floats)
-    ci_low = None if kappa is None else draw(st.none() | st.floats(min_value=0, max_value=kappa))
+    kappa = draw(st.none() | kappas)
+    ci_low = (
+        None
+        if kappa is None
+        else draw(
+            st.none()
+            | st.floats(min_value=-1, max_value=kappa, allow_nan=False, allow_infinity=False)
+        )
+    )
     return d.CalibrationUse(
         rubric=draw(short_text),
         judge=draw(short_text),
@@ -388,14 +395,14 @@ def calibration_uses(draw: st.DrawFn) -> d.CalibrationUse:
 
 @st.composite
 def judge_calibration_records(draw: st.DrawFn) -> d.JudgeCalibrationRecord:
-    low, kappa, high = sorted(draw(st.lists(unit_floats, min_size=3, max_size=3)))
+    low, kappa, high = sorted(draw(st.lists(kappas, min_size=3, max_size=3)))
     bounded = draw(st.booleans())
     return d.JudgeCalibrationRecord(
         id=draw(ids("cal")),
         rubric=draw(one_line),
         judge=draw(one_line),
         state=draw(calibration_states),
-        kappa=kappa if bounded else draw(st.none() | unit_floats),
+        kappa=kappa if bounded else draw(st.none() | kappas),
         ci_low=low if bounded else None,
         ci_high=high if bounded else None,
         created_at=draw(utc_datetimes),

@@ -13,6 +13,7 @@ metric names in gates) and errors as you type, before running `agenttrust valida
 | `policies/*.yaml` | `policy.v1.schema.json` |
 | `gates/*.yaml` | `gate.v1.schema.json` |
 | `rubrics/*.yaml` | `rubric.v1.schema.json` |
+| `calibrations/**/labels.yaml` | `calibration-labels.v1.schema.json` |
 
 The editor schemas catch structure errors: unknown fields, wrong types, missing fields and
 invalid values. Rules that span several files, such as a suite referencing a tool that is
@@ -47,7 +48,8 @@ then add the mappings to `.vscode/settings.json`:
     "./.agenttrust-schemas/campaign.v1.schema.json": "**/campaigns/*.yaml",
     "./.agenttrust-schemas/policy.v1.schema.json": "**/policies/*.yaml",
     "./.agenttrust-schemas/gate.v1.schema.json": "**/gates/*.yaml",
-    "./.agenttrust-schemas/rubric.v1.schema.json": "**/rubrics/*.yaml"
+    "./.agenttrust-schemas/rubric.v1.schema.json": "**/rubrics/*.yaml",
+    "./.agenttrust-schemas/calibration-labels.v1.schema.json": "**/calibrations/**/labels.yaml"
   }
 }
 ```

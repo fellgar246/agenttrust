@@ -573,6 +573,11 @@ def test_write_and_get_judge_calibration(store: BlobResultStore) -> None:
         store.write_judge_calibration(record)
 
 
+def test_a_stale_calibration_is_not_stored(store: BlobResultStore) -> None:
+    with pytest.raises(ValueError, match="never stored"):
+        store.write_judge_calibration(_calibration().model_copy(update={"state": "stale"}))
+
+
 def test_missing_judge_calibration(store: BlobResultStore) -> None:
     with pytest.raises(JudgeCalibrationNotFoundError, match="no judge calibration"):
         store.get_judge_calibration(new_id("cal"))

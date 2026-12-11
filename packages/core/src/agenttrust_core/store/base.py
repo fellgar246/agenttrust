@@ -271,7 +271,10 @@ class ResultStore(Protocol):
     # ------------------------------------------------------------------ judge calibration
 
     def write_judge_calibration(self, record: JudgeCalibrationRecord) -> None:
-        """Store a calibration once; ``JudgeCalibrationAlreadyExistsError`` if the id is taken."""
+        """Store a calibration once; ``JudgeCalibrationAlreadyExistsError`` if the id is taken.
+
+        ``state`` ``stale`` is derived when reading and must not be stored.
+        """
         ...
 
     def get_judge_calibration(self, calibration_id: str) -> JudgeCalibrationRecord:

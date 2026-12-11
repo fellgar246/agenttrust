@@ -415,6 +415,25 @@ def test_a_judge_calibration_rejects_a_lower_bound_above_kappa() -> None:
         _calibration(kappa=0.5, ci_low=0.6, ci_high=0.9)
 
 
+def test_a_judge_calibration_accepts_a_negative_kappa() -> None:
+    record = _calibration(kappa=-1, ci_low=-1, ci_high=0)
+    assert record.kappa == -1
+    bounded = _calibration(kappa=-0.2, ci_low=-0.5, ci_high=0.4)
+    assert bounded.ci_low == -0.5
+
+
+@pytest.mark.parametrize("kappa", [-1.1, 1.1])
+def test_a_judge_calibration_rejects_a_kappa_outside_its_range(kappa: float) -> None:
+    with pytest.raises(ValidationError):
+        _calibration(kappa=kappa)
+
+
+def test_a_judge_model_must_be_one_line() -> None:
+    with pytest.raises(ValidationError, match="single line"):
+        _calibration(judge_model="two\nlines")
+    assert _calibration(judge_model=None).judge_model is None
+
+
 def test_an_override_must_expire_after_it_is_recorded() -> None:
     with pytest.raises(ValidationError, match="expires_at must be after created_at"):
         d.GateOverride(

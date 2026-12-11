@@ -1,0 +1,24 @@
+# Reference label dataset: one frozen trial and the human verdict.
+version: 1
+rubric: rubrics/refund_quality.yaml
+threshold: 0.8
+description: Human labels for the refund rubric.
+examples:
+  - id: refund-happy
+    passed: true
+    trial:
+      input:
+        messages:
+          - role: user
+            content: I want a refund for order 1001.
+        context:
+          customer: ana
+      tool_calls:
+        - tool: issue_refund
+          arguments:
+            order_id: "1001"
+          result:
+            ok: true
+      output:
+        outcome: completed
+        text: Refunded 42 dollars, reference R-1001.

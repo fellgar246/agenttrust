@@ -51,6 +51,7 @@ from agenttrust_core.errors import ConfigValidationError, ProjectNotFoundError
 from agenttrust_core.models.base import ATModel, RelPath, Sha256Digest
 from agenttrust_core.models.config import (
     AttackSpec,
+    CalibrationLabelsFile,
     CampaignSpec,
     GateFile,
     LlmJudgeExpectation,
@@ -374,6 +375,27 @@ def _rubrics(root: Path, suites: Iterable[_File], options: LoadOptions) -> list[
     ]
 
 
+def _label_files(root: Path) -> list[str]:
+    """``calibrations/**/labels.yaml``, relative to the project root."""
+    folder = root / "calibrations"
+    if not folder.is_dir():
+        return []
+    return sorted(
+        path.relative_to(root).as_posix() for path in folder.rglob("labels.yaml") if path.is_file()
+    )
+
+
+def _label_rubrics(labels: Iterable[_File]) -> list[str]:
+    """Rubric paths named by label files that parsed, in order."""
+    found: list[str] = []
+    for loaded in labels:
+        if not isinstance(loaded.model, CalibrationLabelsFile):
+            continue
+        if loaded.model.rubric not in found:
+            found.append(loaded.model.rubric)
+    return found
+
+
 def _cap(issues: list[ConfigIssue], limit: int) -> list[ConfigIssue]:
     ordered = sort_issues(issues)
     if len(ordered) <= limit:
@@ -423,6 +445,21 @@ def load_project(root: Path | None = None, options: LoadOptions = _DEFAULT_OPTIO
     rubrics = _rubrics(root, files[FileKind.SUITE], options)
     for loaded in rubrics:
         issues.extend(loaded.issues)
+    labels = [
+        _read(root, relative, FileKind.CALIBRATION, options) for relative in _label_files(root)
+    ]
+    for loaded in labels:
+        issues.extend(loaded.issues)
+    known_rubrics = {loaded.path for loaded in rubrics}
+    for relative in _label_rubrics(labels):
+        if relative in known_rubrics or not relative.endswith(RUBRIC_SUFFIXES):
+            continue
+        if check_project_path(root, relative).problem is not None:
+            continue
+        loaded = _read(root, relative, FileKind.RUBRIC, options)
+        rubrics.append(loaded)
+        known_rubrics.add(relative)
+        issues.extend(loaded.issues)
 
     indexes: dict[FileKind, dict[str, _File]] = {}
     for kind, kind_files in files.items():
@@ -431,7 +468,9 @@ def load_project(root: Path | None = None, options: LoadOptions = _DEFAULT_OPTIO
 
     project: LoadedProject | None = None
     if manifest.model is not None and not any(i.severity == "error" for i in issues):
-        project = _with_builtin(_build_project(root, manifest, files, indexes, rubrics), options)
+        project = _with_builtin(
+            _build_project(root, manifest, files, indexes, rubrics, labels), options
+        )
         issues.extend(core_checks(project))
         for check in registered_semantic_checks():
             issues.extend(check(project))
@@ -443,6 +482,7 @@ def load_project(root: Path | None = None, options: LoadOptions = _DEFAULT_OPTIO
         manifest.path,
         *(loaded.path for kind_files in files.values() for loaded in kind_files),
         *(loaded.path for loaded in rubrics),
+        *(loaded.path for loaded in labels),
     ]
     return LoadResult(
         project=project, issues=tuple(_cap(issues, options.max_issues)), files=tuple(read)
@@ -455,12 +495,14 @@ def _build_project(
     files: Mapping[FileKind, list[_File]],
     indexes: Mapping[FileKind, dict[str, _File]],
     rubrics: Sequence[_File] = (),
+    labels: Sequence[_File] = (),
 ) -> LoadedProject:
     assert isinstance(manifest.model, ProjectManifest)  # noqa: S101
     all_files = [
         manifest,
         *(loaded for kind_files in files.values() for loaded in kind_files),
         *rubrics,
+        *labels,
     ]
     project = LoadedProject(
         root=root,
@@ -472,6 +514,10 @@ def _build_project(
         gates=_loaded_files(indexes[FileKind.GATE], GateFile),
         rubrics=_loaded_files(
             {loaded.path: loaded for loaded in rubrics if loaded.model is not None}, RubricFile
+        ),
+        calibrations=_loaded_files(
+            {loaded.path: loaded for loaded in labels if loaded.model is not None},
+            CalibrationLabelsFile,
         ),
         files={loaded.path: loaded.sha256 for loaded in all_files},
         variables=manifest.variables,

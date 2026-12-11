@@ -13,6 +13,7 @@ from agenttrust_core.config.diagnostics import ValidateReport
 from agenttrust_core.models.config import (
     AttackSpec,
     BenchmarkSpec,
+    CalibrationLabelsFile,
     CampaignSpec,
     GateFile,
     PolicySetFile,
@@ -116,6 +117,13 @@ SCHEMA_TARGETS: Final[tuple[SchemaTarget, ...]] = (
         RubricFile,
         "AgentTrust rubric",
         "rubrics/<name>.yaml: the yes-or-no criteria an LLM judge scores a trial against.",
+        "validation",
+    ),
+    SchemaTarget(
+        "calibration-labels.v1.schema.json",
+        CalibrationLabelsFile,
+        "AgentTrust calibration labels",
+        "calibrations/<rubric>/labels.yaml: frozen trials and the human verdict for one rubric.",
         "validation",
     ),
     SchemaTarget(

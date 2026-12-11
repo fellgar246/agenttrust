@@ -48,6 +48,21 @@ before 1.0, a minor version may change a contract, and its notes say so.
   agent's cost. A cost budget counts both.
 - Breaking: a rubric must be YAML. `rubrics/refund_quality.md` in the examples is now
   `rubrics/refund_quality.yaml`. This changes the suite and gate hashes of the examples.
+- `agenttrust judge calibrate` scores a label file with a judge and stores Cohen's kappa,
+  a 95% bootstrap interval, the accuracy and the number of scored examples.
+  `calibrations/<rubric>/labels.yaml` (`calibration-labels.v1`) holds the frozen trials
+  and the human verdicts; `agenttrust validate` checks it, and an example that still
+  contains a possible secret is rejected. A judge is `calibrated` with at least 100
+  scored examples and kappa at least 0.6. Fewer labels, low agreement, or an undefined
+  kappa (both always give the same verdict) is `uncalibrated`. `stale` is not stored:
+  it is derived when the rubric, the configured model or the dataset has changed, and a
+  gate that uses `judge_score` reads that derived state.
+  [docs/reference/judges.md](docs/reference/judges.md) describes the file, the command
+  and why kappa is not accuracy.
+- Breaking: a calibration's `judge` is the judge's name in the project (`default`), not
+  the model's name. The configured model name is stored as `judge_model`, and that is
+  what a later read compares. Kappa and its interval are in [-1, 1]. A record written
+  before these fields keeps the state it was stored with.
 
 ### Detection benchmark
 

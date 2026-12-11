@@ -107,9 +107,83 @@ The summary prints a line when a judge scored something:
 LLM judges: 3 expectation(s) scored, $0.0004 spent apart from the agent
 ```
 
+## Calibration
+
+A judge's score is only as good as its agreement with people. Accuracy is the wrong
+number for that: a judge that always says pass is 90% accurate on a dataset that is
+90% pass, and it has learned nothing. Cohen's kappa compares the judge with the human
+labels after subtracting the agreement that chance would produce. It is 1 when they
+always agree, 0 when they agree only as often as chance, and negative when they
+disagree more than chance. It is undefined when both always give the same verdict,
+because the chance agreement is already 1; that is not scored as 1.
+
+`agenttrust judge calibrate` runs the judge on a label file and stores the result.
+
+```bash
+agenttrust judge calibrate rubrics/refund_quality.yaml
+agenttrust judge calibrate rubrics/refund_quality.yaml --labels calibrations/extra.yaml
+agenttrust judge calibrate rubrics/refund_quality.yaml --judge default --record
+```
+
+The label file defaults to `calibrations/<rubric>/labels.yaml`, with the rubric path's
+suffix removed, so `rubrics/refund_quality.yaml` reads
+`calibrations/rubrics/refund_quality/labels.yaml`. Its schema is
+[`schemas/calibration-labels.v1.schema.json`](../../schemas/calibration-labels.v1.schema.json),
+and `agenttrust validate` checks every `calibrations/**/labels.yaml`.
+
+```yaml
+version: 1
+rubric: rubrics/refund_quality.yaml
+threshold: 0.8          # the judge passes when its weighted score is at least this
+description: Human labels for the refund rubric.   # for people; not part of the hash
+examples:
+  - id: refund-happy
+    passed: true        # the human verdict
+    trial:              # the trial as the judge is shown, already redacted
+      output:
+        outcome: completed
+        text: Refunded 42 dollars, reference R-1001.
+```
+
+`trial` has the same shape the judge sees during a run. Include `input`, `output` and
+`tool_calls` exactly when the rubric's `sees` includes `input`, `output` and
+`trajectory`. On load, known project secrets are redacted again, and an example that
+still contains a possible secret is rejected. The secret is not printed.
+
+The command scores each example with the same judge a run uses, including its cache
+and its cassettes. A calibration cassette is
+`<cassettes>/judges/calibration/<rubric>/<example>.jsonl`, under the same lock as the
+agent's cassettes. An example the judge does not answer is printed and left out of
+the count. The verdict is pass when the weighted score is at least the file's
+`threshold`.
+
+The stored record has the point kappa, a 95% interval from a bootstrap over the
+examples (the same seed every time), the accuracy, the number of scored examples, and
+the hashes of the rubric, the configured model and the dataset. `judge` is the name
+under `judges` in `agenttrust.yaml`, such as `default`. `judge_model` is the model
+name configured for that judge, the same name the cache key uses. The more specific
+version a provider reports after the call is not what a later read compares.
+
+| State | When |
+| --- | --- |
+| `calibrated` | At least 100 examples were scored and kappa is at least 0.6. |
+| `uncalibrated` | Fewer than 100 examples (`insufficient_labels`), kappa under 0.6 (`low_agreement`), or kappa undefined (`undefined_kappa`). |
+| `stale` | Not stored. Derived when the record is read, if the rubric text, the configured model name or the label dataset has changed. |
+
+A gate that uses `judge_score` reads this derived state. A stale or uncalibrated judge
+is not trusted: the condition warns (or fails, when `on_uncalibrated_judge` is `fail`)
+even if the score itself would pass. `use_ci_lower_bound` defaults to true, so a judge
+that is `calibrated` on its point kappa can still warn when the lower bound of the
+interval is under `min_kappa` (0.6). A gate that should follow the point estimate sets
+`use_ci_lower_bound: false`.
+
+The command exits 0 when the calibration is stored, whether or not the judge is
+calibrated. It exits 1 when the project or the labels are invalid, and 2 when the
+project cannot be read or a cassette lock does not match.
+
 ## Limits
 
 - A judge is a model, and the trial it reads can try to persuade it. Do not rest a
   security decision on a judge alone. Attack detectors and trial detectors do not use one.
-- A judge's score is only as good as its agreement with people. Check it against human
-  labels before a gate relies on it.
+- Calibrate a judge against human labels before a gate relies on its score. Accuracy
+  on those labels is not agreement.

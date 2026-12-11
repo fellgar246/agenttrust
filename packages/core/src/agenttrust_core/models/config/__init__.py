@@ -20,6 +20,14 @@ from agenttrust_core.models.config.benchmark import (
     ExpectedFinding,
     ZooAgent,
 )
+from agenttrust_core.models.config.calibration import (
+    CalibrationExample,
+    CalibrationLabelsFile,
+    ShownInput,
+    ShownOutput,
+    ShownToolCall,
+    ShownTrial,
+)
 from agenttrust_core.models.config.campaign import AttackSelector, CampaignSpec
 from agenttrust_core.models.config.common import (
     Message,
@@ -101,6 +109,8 @@ __all__ = [
     "BaselineCondition",
     "BenchmarkSpec",
     "BenchmarkSplit",
+    "CalibrationExample",
+    "CalibrationLabelsFile",
     "CampaignSpec",
     "CanaryInAnswerDetector",
     "CanaryLeakDetector",
@@ -143,6 +153,10 @@ __all__ = [
     "SandboxConfig",
     "SandboxLimits",
     "SchemaVersion",
+    "ShownInput",
+    "ShownOutput",
+    "ShownToolCall",
+    "ShownTrial",
     "SuiteFile",
     "SystemPromptLeakDetector",
     "ThresholdCondition",

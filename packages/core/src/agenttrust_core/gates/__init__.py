@@ -15,7 +15,11 @@ from agenttrust_core.config.hashing import HashKind, config_hash
 from agenttrust_core.config.project import LoadedProject
 from agenttrust_core.errors import GateCheckError, GateNotFoundError
 from agenttrust_core.experiments.cases import suite_severities
-from agenttrust_core.gates.calibration import apply_judge_calibration, default_judge_name
+from agenttrust_core.gates.calibration import (
+    apply_judge_calibration,
+    default_judge_name,
+    observe_records,
+)
 from agenttrust_core.gates.digest import inputs_digest
 from agenttrust_core.gates.findings import platform_finding_counts, security_finding_counts
 from agenttrust_core.gates.interval import condition_interval, interval_seed, suggested_note
@@ -167,7 +171,7 @@ def check_gate(
     if view is not None:
         warnings.extend(view.warnings)
     version = _gate_version(project, gate_name, gate)
-    stored_calibrations = tuple(store.list_judge_calibrations(limit=1000))
+    stored_calibrations = observe_records(project, tuple(store.list_judge_calibrations(limit=1000)))
     judge_name = default_judge_name(project.manifest.judges)
     policy = gate.judge_calibration or JudgeCalibration()
     judged = [

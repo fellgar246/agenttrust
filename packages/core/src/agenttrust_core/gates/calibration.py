@@ -10,23 +10,79 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
+from agenttrust_core.config.hashing import HashKind, config_hash
+from agenttrust_core.config.project import LoadedProject
 from agenttrust_core.models.config.common import ModelConfig
 from agenttrust_core.models.config.gate import GateCondition, JudgeCalibration
 from agenttrust_core.models.domain import CalibrationUse, ConditionResult, JudgeCalibrationRecord
 from agenttrust_core.models.enums import ConditionOutcome
 from agenttrust_core.models.metrics import StandardMetric
 
-__all__ = ["apply_judge_calibration", "default_judge_name"]
+__all__ = ["apply_judge_calibration", "default_judge_name", "observe_records"]
 
 _JUDGE_METRIC = StandardMetric.JUDGE_SCORE.value
 
 
 def default_judge_name(judges: Mapping[str, ModelConfig]) -> str | None:
-    """The name of the project's ``default`` judge, or ``None`` when it has none."""
-    model = judges.get("default")
+    """The project's ``default`` judge, or ``None`` when ``judges`` has no ``default``.
+
+    This is the name under ``judges`` in the manifest, not the model's name. A
+    calibration record stores that model name separately, as ``judge_model``.
+    """
+    if "default" not in judges:
+        return None
+    return "default"
+
+
+def observe_records(
+    project: LoadedProject, records: Sequence[JudgeCalibrationRecord]
+) -> tuple[JudgeCalibrationRecord, ...]:
+    """The calibrations a reader should trust.
+
+    ``stale`` is never stored. A record that remembers the rubric hash, the
+    configured model and the label dataset is ``stale`` when any of those differ
+    from the project now. The model compared is the name configured for the judge,
+    the same name the judge's cache key uses. A record stored before those fields
+    existed keeps the state it was written with.
+    """
+    return tuple(_observe(project, record) for record in records)
+
+
+def _observe(project: LoadedProject, record: JudgeCalibrationRecord) -> JudgeCalibrationRecord:
+    if record.rubric_hash is None:
+        return record
+    current = (
+        _rubric_hash(project, record.rubric),
+        _configured_model(project, record.judge),
+        _dataset_hash(project, record.rubric),
+    )
+    stored = (record.rubric_hash, record.judge_model, record.dataset_hash)
+    if current == stored:
+        return record
+    return record.model_copy(update={"state": "stale"})
+
+
+def _rubric_hash(project: LoadedProject, rubric: str) -> str | None:
+    loaded = project.rubrics.get(rubric)
+    if loaded is None:
+        return None
+    return config_hash(HashKind.RUBRIC, loaded.model)
+
+
+def _configured_model(project: LoadedProject, judge: str) -> str | None:
+    model = project.manifest.judges.get(judge)
     if model is None:
         return None
     return model.name
+
+
+def _dataset_hash(project: LoadedProject, rubric: str) -> str | None:
+    matches = [
+        loaded.model for loaded in project.calibrations.values() if loaded.model.rubric == rubric
+    ]
+    if len(matches) != 1:
+        return None
+    return config_hash(HashKind.CALIBRATION, matches[0])
 
 
 def apply_judge_calibration(

@@ -8,7 +8,7 @@
       "anyOf": [
         {
           "maximum": 1,
-          "minimum": 0,
+          "minimum": -1,
           "type": "number"
         },
         {
@@ -22,7 +22,7 @@
       "anyOf": [
         {
           "maximum": 1,
-          "minimum": 0,
+          "minimum": -1,
           "type": "number"
         },
         {
@@ -37,22 +37,66 @@
       "title": "Created At",
       "type": "string"
     },
+    "dataset_hash": {
+      "anyOf": [
+        {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Hash of the label dataset this calibration was run against.",
+      "title": "Dataset Hash"
+    },
+    "examples": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Labeled examples the judge answered. An example with no answer is not included.",
+      "title": "Examples"
+    },
     "id": {
       "pattern": "^cal_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
       "title": "Id",
       "type": "string"
     },
     "judge": {
+      "description": "The judge's name in the project, such as `default`.",
       "maxLength": 80,
       "minLength": 1,
       "title": "Judge",
       "type": "string"
     },
+    "judge_model": {
+      "anyOf": [
+        {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The model name configured for `judge` when this calibration was run.",
+      "title": "Judge Model"
+    },
     "kappa": {
       "anyOf": [
         {
           "maximum": 1,
-          "minimum": 0,
+          "minimum": -1,
           "type": "number"
         },
         {
@@ -62,13 +106,46 @@
       "default": null,
       "title": "Kappa"
     },
+    "reason": {
+      "anyOf": [
+        {
+          "enum": [
+            "insufficient_labels",
+            "low_agreement",
+            "undefined_kappa"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Why `state` is `uncalibrated`. Empty when the judge is calibrated.",
+      "title": "Reason"
+    },
     "rubric": {
       "maxLength": 200,
       "minLength": 1,
       "title": "Rubric",
       "type": "string"
     },
+    "rubric_hash": {
+      "anyOf": [
+        {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Hash of the rubric this calibration was run against.",
+      "title": "Rubric Hash"
+    },
     "state": {
+      "description": "`calibrated` or `uncalibrated` as stored. `stale` is filled in when reading.",
       "enum": [
         "calibrated",
         "uncalibrated",

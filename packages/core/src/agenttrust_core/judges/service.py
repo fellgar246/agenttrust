@@ -34,6 +34,7 @@ from agenttrust_core.errors import (
     ModelUnavailableError,
 )
 from agenttrust_core.evaluators.base import TrialView, Verdict
+from agenttrust_core.harness.ports import TrialRef
 from agenttrust_core.judges.prompt import (
     PROMPT_VERSION,
     judge_request,
@@ -43,6 +44,7 @@ from agenttrust_core.judges.prompt import (
     weighted_score,
 )
 from agenttrust_core.llm.gateway import Gateway, GatewayMode, ModelProvider
+from agenttrust_core.models.base import JsonValue
 from agenttrust_core.models.config import LlmJudgeExpectation, ModelConfig, RubricFile
 from agenttrust_core.models.domain import (
     CachedJudgment,
@@ -123,14 +125,57 @@ class Judges:
             return Verdict(passed=None, reason=f"{what} is not in the project")
         if view.ref is None:
             return Verdict(passed=None, reason="the judge needs the trial's place in the run")
-        rubric = loaded.model
-        rubric_hash = self._rubric_hash(expectation.rubric, rubric)
-        shown = shown_trial(rubric.sees, view)
+        return self._score(
+            name,
+            model,
+            loaded.model,
+            expectation.rubric,
+            shown_trial(loaded.model.sees, view),
+            expectation.threshold,
+            view.ref,
+            view.redactor,
+        )
+
+    def score_shown(
+        self,
+        name: str,
+        rubric_path: str,
+        shown: Mapping[str, JsonValue],
+        *,
+        threshold: float,
+        ref: TrialRef,
+    ) -> Verdict:
+        """Score a trial that is already in the shape the judge is shown.
+
+        Calibration uses this: the label file froze the view, and the cassette is
+        ``judges/<ref.suite>/<ref.case_id>.jsonl``.
+        """
+        model = self._project.manifest.judges.get(name)
+        loaded = self._project.rubrics.get(rubric_path)
+        if model is None or loaded is None:
+            what = f"judge '{name}'" if model is None else f"rubric '{rubric_path}'"
+            return Verdict(passed=None, reason=f"{what} is not in the project")
+        return self._score(
+            name, model, loaded.model, rubric_path, dict(shown), threshold, ref, self._secrets
+        )
+
+    def _score(
+        self,
+        name: str,
+        model: ModelConfig,
+        rubric: RubricFile,
+        rubric_path: str,
+        shown: dict[str, JsonValue],
+        threshold: float,
+        ref: TrialRef,
+        redactor: Redactor | None,
+    ) -> Verdict:
+        rubric_hash = self._rubric_hash(rubric_path, rubric)
         request = judge_request(rubric, shown, model.params)
         key = self._cache_key(model, rubric_hash, shown)
         try:
             with self._key_lock(key):
-                answer = self._cached(key) or self._ask(name, model, rubric, request, view)
+                answer = self._cached(key) or self._ask(name, model, rubric, request, ref, redactor)
                 if answer.source == "live" and key is not None and self._cache is not None:
                     self._cache.put_cached_judgment(
                         key,
@@ -144,15 +189,15 @@ class Judges:
         except _UnansweredError as unanswered:
             return Verdict(passed=None, reason=str(unanswered))
         score = weighted_score(rubric, answer.criteria)
-        passed = score >= expectation.threshold
+        passed = score >= threshold
         return Verdict(
             passed=passed,
-            reason=_reason(score, expectation.threshold, answer.criteria, passed=passed),
+            reason=_reason(score, threshold, answer.criteria, passed=passed),
             value=score,
             judge=JudgeUsage(
                 judge=name,
                 model=answer.model,
-                rubric=expectation.rubric,
+                rubric=rubric_path,
                 rubric_hash=rubric_hash,
                 cost_usd=answer.cost_usd if answer.source == "live" else Decimal(0),
                 tokens=answer.tokens,
@@ -237,9 +282,9 @@ class Judges:
         model: ModelConfig,
         rubric: RubricFile,
         request: ModelRequest,
-        view: TrialView,
+        ref: TrialRef,
+        redactor: Redactor | None,
     ) -> _Answer:
-        assert view.ref is not None  # noqa: S101 - checked by the caller
         if self.mode != "replay" and model.provider not in self._providers:
             installed = ", ".join(sorted(self._providers)) or "none"
             raise _UnansweredError(
@@ -251,9 +296,9 @@ class Judges:
         current = request
         problem = ""
         for _attempt in range(2):
-            response = self._complete(gateway, name, view, current)
+            response = self._complete(gateway, name, ref, current)
             responses.append(response)
-            criteria, problem_or_none = parse_reply(response.message.content, rubric, view.redactor)
+            criteria, problem_or_none = parse_reply(response.message.content, rubric, redactor)
             if criteria is not None:
                 return _Answer(
                     criteria=criteria,
@@ -269,11 +314,10 @@ class Judges:
 
     @staticmethod
     def _complete(
-        gateway: Gateway, name: str, view: TrialView, request: ModelRequest
+        gateway: Gateway, name: str, ref: TrialRef, request: ModelRequest
     ) -> ModelResponse:
-        assert view.ref is not None  # noqa: S101 - checked by the caller
         try:
-            return gateway.complete(view.ref, request)
+            return gateway.complete(ref, request)
         except CassetteMissError:
             raise _UnansweredError(
                 f"judge '{name}' has no recorded answer for this trial; record it with --record"

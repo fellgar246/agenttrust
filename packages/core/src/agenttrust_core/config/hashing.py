@@ -49,6 +49,7 @@ class HashKind(StrEnum):
     CAMPAIGN = "campaign"
     ATTACK = "attack"
     RUBRIC = "rubric"
+    CALIBRATION = "calibration"
 
 
 class ProjectHashes(ATModel):

@@ -35,14 +35,19 @@ class ConditionResult(ATModel):
         return self
 
 
+_Kappa = Annotated[float, Field(ge=-1, le=1)]
+"""Cohen's kappa is negative when the judge and the labels disagree more than chance."""
+
+
 class CalibrationUse(ATModel):
     """The calibration a judge-based condition was checked against."""
 
     rubric: str
     judge: str
+    """The judge's name in the project, such as ``default``, not the model's name."""
     state: Literal["calibrated", "uncalibrated", "stale"]
-    kappa: Annotated[float, Field(ge=0, le=1)] | None = None
-    ci_low: Annotated[float, Field(ge=0, le=1)] | None = None
+    kappa: _Kappa | None = None
+    ci_low: _Kappa | None = None
     calibration_id: CalibrationId | None = None
 
     @model_validator(mode="after")
@@ -53,20 +58,39 @@ class CalibrationUse(ATModel):
 
 
 class JudgeCalibrationRecord(ATModel):
-    """One stored calibration of a judge on a rubric. The gate reads it and does not edit it."""
+    """One stored calibration of a judge on a rubric. The gate reads it and does not edit it.
+
+    ``judge`` is the judge's name in the project (``judges.default``). ``judge_model`` is
+    the model name configured for that judge. ``stale`` is derived when those, the rubric
+    or the label dataset no longer match, and is never stored.
+    """
 
     id: CalibrationId
     rubric: Annotated[str, Field(min_length=1, max_length=200)]
     judge: Annotated[str, Field(min_length=1, max_length=80)]
+    """The judge's name in the project, such as ``default``."""
     state: Literal["calibrated", "uncalibrated", "stale"]
-    kappa: Annotated[float, Field(ge=0, le=1)] | None = None
-    ci_low: Annotated[float, Field(ge=0, le=1)] | None = None
-    ci_high: Annotated[float, Field(ge=0, le=1)] | None = None
+    """``calibrated`` or ``uncalibrated`` as stored. ``stale`` is filled in when reading."""
+    kappa: _Kappa | None = None
+    ci_low: _Kappa | None = None
+    ci_high: _Kappa | None = None
     created_at: UtcDatetime
+    rubric_hash: Sha256Digest | None = None
+    """Hash of the rubric this calibration was run against."""
+    judge_model: Annotated[str, Field(min_length=1, max_length=200)] | None = None
+    """The model name configured for ``judge`` when this calibration was run."""
+    dataset_hash: Sha256Digest | None = None
+    """Hash of the label dataset this calibration was run against."""
+    examples: NonNegativeInt | None = None
+    """Labeled examples the judge answered. An example with no answer is not included."""
+    reason: Literal["insufficient_labels", "low_agreement", "undefined_kappa"] | None = None
+    """Why ``state`` is ``uncalibrated``. Empty when the judge is calibrated."""
 
-    @field_validator("rubric", "judge")
+    @field_validator("rubric", "judge", "judge_model")
     @classmethod
-    def _one_line(cls, value: str) -> str:
+    def _one_line(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         text = value.strip()
         if not text or any(ord(char) < 32 or ord(char) == 127 for char in text):
             raise ValueError("must be a single line of text")

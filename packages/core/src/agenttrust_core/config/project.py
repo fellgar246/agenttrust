@@ -17,6 +17,7 @@ from agenttrust_core.config.yaml_io import YamlLimits
 from agenttrust_core.models.base import ATModel, Sha256Digest
 from agenttrust_core.models.config import (
     AttackSpec,
+    CalibrationLabelsFile,
     CampaignSpec,
     GateFile,
     PolicySetFile,
@@ -45,6 +46,7 @@ class FileKind(StrEnum):
     POLICY = "policy"
     GATE = "gate"
     RUBRIC = "rubric"
+    CALIBRATION = "calibration"
 
 
 FILE_MODELS: Final[Mapping[FileKind, type[ATModel]]] = {
@@ -55,6 +57,7 @@ FILE_MODELS: Final[Mapping[FileKind, type[ATModel]]] = {
     FileKind.POLICY: PolicySetFile,
     FileKind.GATE: GateFile,
     FileKind.RUBRIC: RubricFile,
+    FileKind.CALIBRATION: CalibrationLabelsFile,
 }
 
 
@@ -111,6 +114,8 @@ class LoadedProject(ATModel):
     gates: Mapping[str, LoadedFile[GateFile]]
     rubrics: Mapping[str, LoadedFile[RubricFile]] = Field(default_factory=dict)
     """By path relative to the root, as ``llm_judge`` expectations name them."""
+    calibrations: Mapping[str, LoadedFile[CalibrationLabelsFile]] = Field(default_factory=dict)
+    """Label datasets, by path relative to the root."""
     files: Mapping[str, Sha256Digest]
     """Every loaded YAML file (manifest included) and the digest of its raw bytes."""
     variables: tuple[VariableUse, ...] = ()

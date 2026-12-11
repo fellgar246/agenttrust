@@ -8,7 +8,8 @@ Docker sandbox, record and replay its model calls, enforce runtime policies, rea
 HTML, JSON and JUnit reports, decide a quality gate in CI, compare runs, and score the
 detectors on a zoo of scripted agents. Attacks reach the agent through tool results,
 user messages and documents. LLM judges score rubrics on the host, recorded and replayed
-like the agent's model. Not available yet: the `web_page`, `email`, `memory` and
+like the agent's model, and a judge can be calibrated against human labels. Not available
+yet: the `web_page`, `email`, `memory` and
 `tool_description` attack vectors, and packages on PyPI (install from a clone with
 `uv sync`).
 

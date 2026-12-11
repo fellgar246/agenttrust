@@ -1,0 +1,277 @@
+{
+  "$defs": {
+    "CalibrationExample": {
+      "additionalProperties": false,
+      "description": "One frozen trial and the human verdict for it.",
+      "properties": {
+        "id": {
+          "description": "Unique in the file. The judge's cassette for this example uses this id.",
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "passed": {
+          "description": "The human verdict: true when the trial passes.",
+          "title": "Passed",
+          "type": "boolean"
+        },
+        "trial": {
+          "$ref": "#/$defs/ShownTrial",
+          "description": "The trial as the judge sees it, already redacted."
+        }
+      },
+      "required": [
+        "id",
+        "trial",
+        "passed"
+      ],
+      "title": "CalibrationExample",
+      "type": "object"
+    },
+    "JsonValue": {},
+    "Message": {
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "title": "Content",
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "user",
+            "assistant",
+            "system",
+            "tool"
+          ],
+          "title": "Role",
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "content"
+      ],
+      "title": "Message",
+      "type": "object"
+    },
+    "ShownInput": {
+      "additionalProperties": false,
+      "description": "The case's messages and context, as the judge sees them.",
+      "properties": {
+        "context": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Context",
+          "type": "object"
+        },
+        "messages": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Message"
+          },
+          "title": "Messages",
+          "type": "array"
+        }
+      },
+      "title": "ShownInput",
+      "type": "object"
+    },
+    "ShownOutput": {
+      "additionalProperties": false,
+      "description": "The agent's answer, as the judge sees it.",
+      "properties": {
+        "data": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JsonValue"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "outcome": {
+          "description": "`completed`, `agent_error`, `timeout` or `infra_error`.",
+          "maxLength": 40,
+          "minLength": 1,
+          "title": "Outcome",
+          "type": "string"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Text"
+        }
+      },
+      "required": [
+        "outcome"
+      ],
+      "title": "ShownOutput",
+      "type": "object"
+    },
+    "ShownToolCall": {
+      "additionalProperties": false,
+      "description": "One tool call, with its arguments and its result, error or stop.",
+      "properties": {
+        "arguments": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Arguments",
+          "type": "object"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error"
+        },
+        "result": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JsonValue"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "stopped": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Stopped"
+        },
+        "tool": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Tool",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tool"
+      ],
+      "title": "ShownToolCall",
+      "type": "object"
+    },
+    "ShownTrial": {
+      "additionalProperties": false,
+      "description": "The parts of a trial a rubric shows the judge.\n\n`input` is the case, `output` is the agent's answer and `tool_calls` is the\ntrajectory. A part the rubric does not show is left out.",
+      "properties": {
+        "input": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ShownInput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "output": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ShownOutput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tool_calls": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ShownToolCall"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tool Calls"
+        }
+      },
+      "title": "ShownTrial",
+      "type": "object"
+    }
+  },
+  "$id": "calibration-labels.v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "calibrations/<rubric>/labels.yaml: frozen trials and the human verdict for one rubric.",
+  "properties": {
+    "description": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Description"
+    },
+    "examples": {
+      "items": {
+        "$ref": "#/$defs/CalibrationExample"
+      },
+      "minItems": 1,
+      "title": "Examples",
+      "type": "array"
+    },
+    "rubric": {
+      "description": "The rubric file these labels belong to, such as `rubrics/refund_quality.yaml`.",
+      "title": "Rubric",
+      "type": "string"
+    },
+    "threshold": {
+      "description": "The trial passes when the judge's weighted score is at least this.",
+      "maximum": 1,
+      "minimum": 0,
+      "title": "Threshold",
+      "type": "number"
+    },
+    "version": {
+      "const": 1,
+      "title": "Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "version",
+    "rubric",
+    "threshold",
+    "examples"
+  ],
+  "title": "AgentTrust calibration labels",
+  "type": "object"
+}

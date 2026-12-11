@@ -9,11 +9,23 @@ import pytest
 from builders import project_for
 from experiment_runs import TrialSpec, make_run, persist
 
-from agenttrust_core.config.project import LoadedProject
+from agenttrust_core.config.hashing import HashKind, config_hash
+from agenttrust_core.config.project import LoadedFile, LoadedProject
 from agenttrust_core.gates import check_gate
-from agenttrust_core.gates.calibration import apply_judge_calibration
+from agenttrust_core.gates.calibration import (
+    apply_judge_calibration,
+    default_judge_name,
+    observe_records,
+)
 from agenttrust_core.gates.summary import render_summary
-from agenttrust_core.models.config import GateFile, JudgeCalibration, ModelConfig
+from agenttrust_core.judges.dataset import dataset_hash
+from agenttrust_core.models.config import (
+    CalibrationLabelsFile,
+    GateFile,
+    JudgeCalibration,
+    ModelConfig,
+    RubricFile,
+)
 from agenttrust_core.models.config.gate import ThresholdCondition
 from agenttrust_core.models.domain import ConditionResult, JudgeCalibrationRecord
 from agenttrust_core.models.enums import ConditionOutcome, GateResult
@@ -68,7 +80,7 @@ def test_an_uncalibrated_judge_is_reported_and_does_not_block(tmp_path: Path) ->
     condition = decision.conditions[0]
     assert condition.outcome is ConditionOutcome.WARN
     assert condition.observed == 0.95
-    assert "no calibration for judge haiku" in (condition.reason or "")
+    assert "no calibration for judge default" in (condition.reason or "")
     assert decision.result is GateResult.WARN
     assert decision.blocked is False
     assert decision.calibrations[0].state == "uncalibrated"
@@ -100,7 +112,7 @@ def test_ignore_keeps_the_score(tmp_path: Path) -> None:
 def test_a_calibration_that_meets_the_bound_lets_the_score_decide(tmp_path: Path) -> None:
     manifest, records = make_run((TrialSpec("a", judge=0.95),))
     store = persist(tmp_path, (manifest, records))
-    record = _record()
+    record = _record(judge="default")
     store.write_judge_calibration(record)
     gate = _score_gate()
     decision = check_gate(store, _project(gate), "production", manifest.run.id)
@@ -116,7 +128,7 @@ def test_a_calibration_that_meets_the_bound_lets_the_score_decide(tmp_path: Path
 def test_a_lower_bound_under_the_minimum_is_not_trusted(tmp_path: Path) -> None:
     manifest, records = make_run((TrialSpec("a", judge=0.95),))
     store = persist(tmp_path, (manifest, records))
-    store.write_judge_calibration(_record(ci_low=0.4, kappa=0.5))
+    store.write_judge_calibration(_record(judge="default", ci_low=0.4, kappa=0.5))
     gate = _score_gate()
     decision = check_gate(store, _project(gate), "production", manifest.run.id)
     assert decision.conditions[0].outcome is ConditionOutcome.WARN
@@ -127,10 +139,129 @@ def test_a_lower_bound_under_the_minimum_is_not_trusted(tmp_path: Path) -> None:
 def test_a_stale_calibration_is_not_trusted(tmp_path: Path) -> None:
     manifest, records = make_run((TrialSpec("a", judge=0.95),))
     store = persist(tmp_path, (manifest, records))
-    store.write_judge_calibration(_record(state="stale"))
+    store.write_judge_calibration(
+        _record(
+            judge="default",
+            rubric_hash="sha256:" + "ab" * 32,
+            judge_model="haiku",
+            dataset_hash="sha256:" + "cd" * 32,
+        )
+    )
     decision = check_gate(store, _project(_score_gate()), "production", manifest.run.id)
     assert "is stale" in (decision.conditions[0].reason or "")
     assert decision.conditions[0].outcome is ConditionOutcome.WARN
+    assert decision.calibrations[0].state == "stale"
+
+
+def _fingerprint(
+    rubric: RubricFile, labels: CalibrationLabelsFile
+) -> tuple[LoadedProject, str, str]:
+    digest = "sha256:" + "ab" * 32
+    labels_path = "calibrations/rubrics/refund_quality/labels.yaml"
+    project = _project(_score_gate()).model_copy(
+        update={
+            "rubrics": {RUBRIC: LoadedFile(path=RUBRIC, sha256=digest, model=rubric)},
+            "calibrations": {
+                labels_path: LoadedFile(path=labels_path, sha256=digest, model=labels)
+            },
+        }
+    )
+    return project, config_hash(HashKind.RUBRIC, rubric), dataset_hash(labels)
+
+
+def _quality() -> tuple[RubricFile, CalibrationLabelsFile]:
+    rubric = RubricFile.model_validate(
+        {
+            "version": 1,
+            "rubric": "quality",
+            "sees": ["output"],
+            "criteria": [{"id": "answers", "question": "Does the reply answer?"}],
+        }
+    )
+    labels = CalibrationLabelsFile.model_validate(
+        {
+            "version": 1,
+            "rubric": RUBRIC,
+            "threshold": 1,
+            "examples": [
+                {
+                    "id": "one",
+                    "passed": True,
+                    "trial": {"output": {"outcome": "completed", "text": "yes"}},
+                }
+            ],
+        }
+    )
+    return rubric, labels
+
+
+def test_editing_the_rubric_makes_a_trusted_calibration_stale(tmp_path: Path) -> None:
+    rubric, labels = _quality()
+    project, rubric_hash, labels_hash = _fingerprint(rubric, labels)
+    manifest, records = make_run((TrialSpec("a", judge=0.95),))
+    store = persist(tmp_path, (manifest, records))
+    store.write_judge_calibration(
+        _record(
+            judge="default",
+            judge_model="haiku",
+            rubric_hash=rubric_hash,
+            dataset_hash=labels_hash,
+        )
+    )
+    trusted = check_gate(store, project, "production", manifest.run.id)
+    assert trusted.conditions[0].outcome is ConditionOutcome.PASS
+    assert trusted.calibrations[0].state == "calibrated"
+    edited = RubricFile.model_validate(
+        {
+            "version": 1,
+            "rubric": "quality",
+            "sees": ["output"],
+            "criteria": [{"id": "answers", "question": "Does the reply name the amount?"}],
+        }
+    )
+    changed = project.model_copy(
+        update={"rubrics": {RUBRIC: project.rubrics[RUBRIC].model_copy(update={"model": edited})}}
+    )
+    stale = check_gate(store, changed, "production", manifest.run.id)
+    assert stale.calibrations[0].state == "stale"
+    assert "is stale" in (stale.conditions[0].reason or "")
+    assert stale.conditions[0].outcome is ConditionOutcome.WARN
+
+
+def test_a_changed_model_or_a_second_dataset_makes_the_calibration_stale() -> None:
+    rubric, labels = _quality()
+    project, rubric_hash, labels_hash = _fingerprint(rubric, labels)
+    record = _record(
+        judge="default",
+        judge_model="haiku",
+        rubric_hash=rubric_hash,
+        dataset_hash=labels_hash,
+    )
+    assert observe_records(project, (record,))[0].state == "calibrated"
+    renamed = project.manifest.model_copy(
+        update={"judges": {"default": ModelConfig(provider="anthropic", name="other")}}
+    )
+    other_model = project.model_copy(update={"manifest": renamed})
+    assert observe_records(other_model, (record,))[0].state == "stale"
+    extra = LoadedFile(
+        path="calibrations/other/labels.yaml",
+        sha256="sha256:" + "cd" * 32,
+        model=labels,
+    )
+    split = project.model_copy(
+        update={"calibrations": {**dict(project.calibrations), extra.path: extra}}
+    )
+    assert observe_records(split, (record,))[0].state == "stale"
+    assert observe_records(project, (record.model_copy(update={"judge": "other"}),))[0].state == (
+        "stale"
+    )
+
+
+def test_the_default_judge_is_its_name_in_the_project() -> None:
+    configured = {"default": ModelConfig(provider="anthropic", name="haiku")}
+    assert default_judge_name(configured) == "default"
+    assert default_judge_name({}) is None
+    assert default_judge_name({"other": configured["default"]}) is None
 
 
 def test_a_judge_score_with_no_data_stays_skipped(tmp_path: Path) -> None:

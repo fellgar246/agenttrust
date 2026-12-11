@@ -969,6 +969,30 @@ def _expression_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
     yield from expression_issues(project)
 
 
+def _calibration_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
+    """One label file per rubric, and no possible secret in an example.
+
+    Imported here so loading a project does not import the judge package, which
+    imports this module while it is still starting.
+    """
+    from agenttrust_core.judges.dataset import label_issues
+
+    seen: dict[str, str] = {}
+    for path, loaded in project.calibrations.items():
+        rubric = loaded.model.rubric
+        if rubric in seen:
+            yield project.issue(
+                IssueCode.DUPLICATE_ID,
+                path,
+                ("rubric",),
+                f"rubric '{rubric}' already has labels in {seen[rubric]}",
+                suggestion="keep one label file per rubric",
+            )
+        else:
+            seen[rubric] = path
+        yield from label_issues(project, path, loaded.model)
+
+
 def core_checks(project: LoadedProject) -> list[ConfigIssue]:
     """The built-in cross-file rules."""
     rules = (
@@ -979,5 +1003,6 @@ def core_checks(project: LoadedProject) -> list[ConfigIssue]:
         _attack_rules,
         _campaign_rules,
         _expression_rules,
+        _calibration_rules,
     )
     return [issue for rule in rules for issue in rule(project)]

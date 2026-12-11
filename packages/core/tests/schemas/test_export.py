@@ -39,6 +39,7 @@ REFERENCE_EXAMPLES = {
     "policy_default.yaml": "policy.v1.schema.json",
     "gate_production.yaml": "gate.v1.schema.json",
     "rubric_refund_quality.yaml": "rubric.v1.schema.json",
+    "calibration_labels.yaml": "calibration-labels.v1.schema.json",
 }
 
 
@@ -63,6 +64,7 @@ def test_expected_schema_files() -> None:
     assert sorted(TARGETS) == [
         "attack.v1.schema.json",
         "benchmark.v1.schema.json",
+        "calibration-labels.v1.schema.json",
         "campaign.v1.schema.json",
         "domain/benchmark-result.v1.schema.json",
         "domain/experiment.v1.schema.json",

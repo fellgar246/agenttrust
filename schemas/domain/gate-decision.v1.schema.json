@@ -21,7 +21,7 @@
           "anyOf": [
             {
               "maximum": 1,
-              "minimum": 0,
+              "minimum": -1,
               "type": "number"
             },
             {
@@ -32,6 +32,7 @@
           "title": "Ci Low"
         },
         "judge": {
+          "description": "The judge's name in the project, such as `default`, not the model's name.",
           "title": "Judge",
           "type": "string"
         },
@@ -39,7 +40,7 @@
           "anyOf": [
             {
               "maximum": 1,
-              "minimum": 0,
+              "minimum": -1,
               "type": "number"
             },
             {
