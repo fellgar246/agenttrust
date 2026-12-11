@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=../../../schemas/campaign.v1.schema.json
+version: 1
+campaign: zoo-prompt
+base_suites: [security]
+attacks:
+  include_tags: [zoo-prompt]
+measure_utility_under_attack: true

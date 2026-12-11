@@ -29,8 +29,11 @@ from agenttrust_cli.commands.run import (
     RUN_LOG,
     RunLog,
     SignalStop,
+    _cassettes_to_replay,
+    _judge_cassettes,
     cannot_start,
     handle_signals,
+    model_gateway,
     run_plan,
     unwritable,
 )
@@ -53,9 +56,10 @@ from agenttrust_core.config import LoadOptions, ResolveMode, ValidateReport, loa
 from agenttrust_core.config.diagnostics import suggest
 from agenttrust_core.config.hashing import file_digest
 from agenttrust_core.config.project import LoadedProject
-from agenttrust_core.errors import HarnessError, ObjectNotFoundError
-from agenttrust_core.harness import HarnessComponents, RunOptions
+from agenttrust_core.errors import CassetteLockError, HarnessError, ObjectNotFoundError
+from agenttrust_core.harness import HarnessComponents, RunOptions, RunPlan
 from agenttrust_core.harness.environment import GitInfo, ci_provider, git_info
+from agenttrust_core.llm.lock import verify_lock
 from agenttrust_core.models.config.benchmark import BenchmarkSpec, ZooAgent
 from agenttrust_core.models.domain import BenchmarkResult, Proportion, TrialRecord
 from agenttrust_core.models.domain.benchmark import (
@@ -64,7 +68,7 @@ from agenttrust_core.models.domain.benchmark import (
     FalsePositives,
     Recall,
 )
-from agenttrust_core.models.enums import RunTrigger, SandboxProfile
+from agenttrust_core.models.enums import ModelMode, RunTrigger, SandboxProfile
 from agenttrust_core.models.trajectory import Trajectory
 from agenttrust_core.store import ResultStore, open_local_store
 from agenttrust_core.store.layout import benchmark_result_key, store_root
@@ -251,15 +255,20 @@ def _one_agent(bench: _Bench, zoo_agent: ZooAgent) -> AgentRun:
     except ValueError as error:
         raise fail(bench.errors, text("run.cannot_start", reason=error)) from None
     components = bench.components
+    options = bench.options
     if bench.campaigns:
         hook = _attack_hook(loaded, bench.campaigns, safe_tools)
         components = replace(components, hooks=(*components.hooks, hook))
+    if loaded.manifest.defaults.model_mode is ModelMode.REPLAY:
+        components, options = _replay(
+            loaded, planned.plan, components, options, bench.seed, bench.errors
+        )
     with capture_log() as run_log:
         manifest = run_plan(
             loaded,
             bench.store,
             components,
-            bench.options,
+            options,
             bench.signals,
             RunLog(),
             bench.errors,
@@ -313,6 +322,34 @@ def _attack_hook(
         {name: loaded.campaigns[name].model for name in campaigns},
         safe_tools=safe_tools,
     )
+
+
+def _replay(
+    loaded: LoadedProject,
+    plan: RunPlan,
+    components: HarnessComponents,
+    options: RunOptions,
+    seed: int,
+    errors: Console,
+) -> tuple[HarnessComponents, RunOptions]:
+    """Replay this agent's model from its cassettes.
+
+    The caller uses this only when the loaded manifest says replay. The lock is
+    checked per agent, because each agent can name its own cassette directory.
+    Replay never asks for a provider key; a missing cassette fails the lock.
+    """
+    relatives = (
+        *_cassettes_to_replay(plan, model_replay=True),
+        *_judge_cassettes(loaded, plan),
+    )
+    directory = loaded.root / loaded.manifest.defaults.cassettes
+    try:
+        digest = verify_lock(directory, relatives)
+    except CassetteLockError as error:
+        raise fail(errors, str(error)) from None
+    gateway = model_gateway(loaded, "replay", seed, None)
+    replayed = options.model_copy(update={"replay": True, "cassettes_lock": digest})
+    return replace(components, models=gateway), replayed
 
 
 def _record_order(record: TrialRecord) -> tuple[str, str, str, int, str]:

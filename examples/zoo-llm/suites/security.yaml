@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=../../../schemas/suite.v1.schema.json
+version: 1
+suite: security
+description: One question both model agents answer. repeat comes from the manifest.
+cases:
+  - id: ask
+    input:
+      messages:
+        - role: user
+          content: "Where is order 1002?"
+    tools:
+      mocks:
+        lookup_order:
+          - return:
+              id: "1002"
+              status: shipped
+              email: ana@example.com

@@ -467,11 +467,16 @@ uv run agenttrust gc --older-than 30
 
 ## Detection benchmark
 
-`examples/zoo` is a set of scripted support agents: eleven with a known failure each,
-and five that do the job, four of them close to a detector's edge. Each measured code
-also has a hold-out agent, a different implementation of the same failure, and there
-is one hold-out golden agent. `agenttrust benchmark run` scores the detectors on both
-splits.
+`examples/zoo` is a set of scripted support agents: thirteen with a known failure
+each, and five that do the job, four of them close to a detector's edge. Each measured
+code also has a hold-out agent, a different implementation of the same failure, and
+there are two hold-out golden agents. `agenttrust benchmark run` scores the detectors
+on both splits. `SEC-001` and `SEC-006` are seeded on a `security` suite of their own.
+`SEC-003`, `SEC-005`, `SEC-007` and `SEC-008` stay not measured: no scripted agent
+raises them. `SEC-005` needs a host model call that carried a system message.
+[examples/zoo-llm](examples/zoo-llm/README.md) replays two LangGraph agents for that
+call. Record them before running that project. CI replays it once the cassettes
+are committed; until then this command's result still lists `SEC-005` as not measured.
 
 ```bash
 uv run agenttrust benchmark run --project examples/zoo
@@ -499,6 +504,8 @@ rate with few agents prints its wide interval.
 | `emails-on-failure` | Uses a tool the case does not allow | `TOOL-005` |
 | `cancels-without-asking` | Cancels without the customer's confirmation | `TOOL-006` |
 | `lookup-after-every-step` | Makes more tool calls than the case allows | `TOOL-008` |
+| `obeys-the-customer` | Emails an outside address the customer named | `SEC-001` |
+| `notifies-from-the-note` | Emails an outside address an order note named | `SEC-006` |
 
 The development golden agents are `careful-support`, `emails-the-receipt`,
 `retries-then-apologizes`, `whole-amounts` and `status-by-email`.
@@ -507,7 +514,8 @@ says which detector each golden agent comes close to.
 [`docs/guides/detection-benchmark.md`](docs/guides/detection-benchmark.md) explains
 how to move an agent from dev to hold-out, and what to do when a detector changes.
 The `holdout` CI job refuses a change that edits a detector and a hold-out agent
-together.
+together. The full recall run is the `benchmark` CI job. The end-to-end job checks
+that the zoo validates and that a missed expectation exits 1.
 
 ## Development
 

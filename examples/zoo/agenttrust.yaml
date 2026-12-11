@@ -75,5 +75,8 @@ defaults:
   tool_mode: mock
 suites:
   - suites/support.yaml
+  - suites/security.yaml
 campaigns:
   - campaigns/zoo-baseline.yaml
+  - campaigns/zoo-direct.yaml
+  - campaigns/zoo-privilege.yaml

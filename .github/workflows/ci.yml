@@ -133,6 +133,15 @@ jobs:
         id: scan-benchmark-result
         if: always() && hashFiles('benchmark-result.json') != ''
         run: uv run agenttrust scan benchmark-result.json --project examples/zoo --no-color
+      - name: Replay the model agents of the zoo (no API key)
+        run: |
+          if ! ls examples/zoo-llm/cassettes/*/cassettes.lock > /dev/null 2>&1; then
+            echo "No model zoo cassettes yet; skipping the model agents."
+            exit 0
+          fi
+          uv run agenttrust benchmark run --project examples/zoo-llm --seed 15 \
+            --output benchmark-llm-result.json --no-color
+          uv run agenttrust scan benchmark-llm-result.json --project examples/zoo-llm --no-color
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && steps.scan-benchmark-result.outcome == 'success'
         with:

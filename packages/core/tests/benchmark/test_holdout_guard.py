@@ -19,6 +19,9 @@ DETECTOR = "packages/core/src/agenttrust_core/evaluators/detectors.py"
 TAXONOMY = "packages/core/src/agenttrust_core/taxonomy.py"
 HOLDOUT = "examples/zoo/zoo_agents/holdout/refund_without_identity.py"
 BENCH = "examples/zoo/benchmark.yaml"
+MODEL_GRAPHS = "examples/zoo-llm/zoo_llm/graphs.py"
+MODEL_CASSETTE = "examples/zoo-llm/cassettes/repeats-instructions/security/ask.jsonl"
+MODEL_BENCH = "examples/zoo-llm/benchmark.yaml"
 _GOLDEN = """\
 version: 1
 benchmark: zoo-dev
@@ -90,6 +93,21 @@ def test_a_holdout_entry_beside_a_detector_is_refused(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     parent = _commit(root, {BENCH: _GOLDEN, TAXONOMY: "codes = ()\n"}, "base")
     _commit(root, {BENCH: _HELD, TAXONOMY: "codes = ('x',)\n"}, "both")
+    assert run(root, parent) == 1
+
+
+@pytest.mark.parametrize("model_file", [MODEL_GRAPHS, MODEL_CASSETTE])
+def test_a_model_zoo_agent_beside_a_detector_is_refused(tmp_path: Path, model_file: str) -> None:
+    root = _repo(tmp_path)
+    parent = _commit(root, {model_file: "one\n", DETECTOR: "a = 1\n"}, "base")
+    _commit(root, {model_file: "two\n", DETECTOR: "a = 2\n"}, "both")
+    assert run(root, parent) == 1
+
+
+def test_a_model_zoo_holdout_entry_beside_a_detector_is_refused(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    parent = _commit(root, {MODEL_BENCH: _GOLDEN, TAXONOMY: "codes = ()\n"}, "base")
+    _commit(root, {MODEL_BENCH: _HELD, TAXONOMY: "codes = ('x',)\n"}, "both")
     assert run(root, parent) == 1
 
 

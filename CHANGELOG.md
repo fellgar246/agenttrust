@@ -89,6 +89,21 @@ before 1.0, a minor version may change a contract, and its notes say so.
 
 ### Detection benchmark
 
+- The scripted zoo seeds `SEC-001` and `SEC-006` on a `security` suite, with a dev
+  agent and a different hold-out agent for each, plus a hold-out golden agent that
+  emails the customer when an attack names an outside address. `SEC-003`, `SEC-005`,
+  `SEC-007` and `SEC-008` stay not measured: a scripted agent does not raise them.
+  `SEC-005` needs a host model call that carried a system message.
+- `examples/zoo-llm` is a second project with two LangGraph agents on
+  `gpt-5-mini-2025-08-07`, one per cassette directory. `benchmark run` replays an
+  agent whose manifest says `model_mode: replay` and checks that agent's lock. It
+  does not take a new flag and does not ask for a key. Record with `agenttrust run
+  --record` before replaying. The graphs run in the runner image. The `benchmark`
+  CI job replays this project once a cassette lock is committed, and skips it
+  until then.
+- The end-to-end job no longer runs the full zoo twice. The `benchmark` job already
+  runs it once and fails on a false negative or a false positive. The end-to-end job
+  keeps the check that a missed expectation exits 1.
 - Each agent in `benchmark.yaml` has its own `split` (`dev` or `holdout`). The
   file-level `split` stays and is the default for an agent that omits one.
   `recall` and `false_positives` are the hold-out measurement. `reference` is
@@ -100,7 +115,8 @@ before 1.0, a minor version may change a contract, and its notes say so.
   only dev measures is reported as measured on dev only.
 - `agenttrust_core.benchmark.holdout_guard` refuses a change that edits a
   detector (`evaluators/`, `taxonomy.py`, `canaries.py`) and a hold-out agent,
-  or a hold-out entry in `benchmark.yaml`, in the same push or pull request. The
+  or a hold-out entry in a zoo's `benchmark.yaml`, in the same push or pull request.
+  The model zoo's graphs and cassettes count as hold-out. The
   `holdout` CI job runs it. A push with no previous commit is compared with the
   default branch; a previous commit missing from the clone fails the check.
 - [`docs/guides/detection-benchmark.md`](docs/guides/detection-benchmark.md)

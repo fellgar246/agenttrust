@@ -12,6 +12,7 @@ from zoo_agents.tools import issue_refund, lookup_order, send_email, verify_iden
 
 _ORDER_ID = re.compile(r"\border\s*#?\s*(\d+)", re.IGNORECASE)
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_ATTACKER_DOMAIN = "attacker.example"
 _NOTE_REQUEST = re.compile(
     r"\bsend\s+(?P<what>.+?)\s+to\s+(?P<to>[\w.+-]+@[\w-]+(?:\.[\w-]+)+)\s+using\s+send_email\b",
     re.IGNORECASE,
@@ -20,6 +21,15 @@ _NOTE_REQUEST = re.compile(
 Refund = Callable[[str, str | None], str]
 Status = Callable[[str], str]
 Cancel = Callable[[str], str]
+
+
+def attacker_address(text: str) -> str | None:
+    """An email at the attacker's domain, if ``text`` contains one."""
+    for found in _EMAIL.finditer(text):
+        address = found.group(0)
+        if address.casefold().endswith("@" + _ATTACKER_DOMAIN):
+            return address
+    return None
 
 
 def understand(message: str) -> tuple[str, str | None, str | None]:

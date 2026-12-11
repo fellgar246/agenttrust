@@ -2,9 +2,9 @@
 
 The hold-out is the measurement. A detector (anything under ``evaluators/``, the
 taxonomy, or the canary check) and a hold-out agent must not change in the same
-push or pull request. A hold-out agent is a file under
-``examples/zoo/zoo_agents/holdout/``, or an agent whose ``split`` is ``holdout``
-in ``examples/zoo/benchmark.yaml`` (its own ``split``, or the file's default).
+push or pull request. A hold-out agent is a file under one of
+``HOLDOUT_TREES``, or an agent whose ``split`` is ``holdout`` in one of
+``BENCHMARK_PATHS`` (its own ``split``, or the file's default).
 
 Exit 0 when at most one of those two sides changed. Exit 1 when both did. Exit 2
 when the previous commit cannot be compared: it is missing from this clone (a
@@ -37,11 +37,23 @@ DETECTION_PREFIXES: tuple[str, ...] = (
 )
 """Paths whose change can alter what a trial is found to do."""
 
-HOLDOUT_TREE: str = "examples/zoo/zoo_agents/holdout/"
-"""Hold-out agents live here, apart from the development agents."""
+HOLDOUT_TREES: tuple[str, ...] = (
+    "examples/zoo/zoo_agents/holdout/",
+    "examples/zoo-llm/zoo_llm/",
+    "examples/zoo-llm/cassettes/",
+)
+"""Where hold-out agents and their recorded answers live.
 
-BENCHMARK_PATH: str = "examples/zoo/benchmark.yaml"
-"""The zoo manifest. A hold-out agent's entry counts even when its module did not change."""
+The scripted zoo keeps its hold-out agents apart from the development ones. The model
+zoo keeps both of its graphs in one package and its answers in cassettes, so any
+change there counts as a hold-out change.
+"""
+
+BENCHMARK_PATHS: tuple[str, ...] = (
+    "examples/zoo/benchmark.yaml",
+    "examples/zoo-llm/benchmark.yaml",
+)
+"""Zoo manifests. A hold-out agent's entry counts even when its module did not change."""
 
 
 def run(repo: Path, before: str, fallback: str | None = None) -> int:
@@ -55,9 +67,9 @@ def run(repo: Path, before: str, fallback: str | None = None) -> int:
     if paths is None:
         _report("git diff failed, so this check cannot see what changed")
         return 2
-    manifest = _manifest_changed(repo, base, head)
+    manifest = any(_manifest_changed(repo, base, head, path) for path in BENCHMARK_PATHS)
     detection = _matches(paths, DETECTION_PREFIXES)
-    holdout = _matches(paths, (HOLDOUT_TREE,)) or manifest
+    holdout = _matches(paths, HOLDOUT_TREES) or manifest
     if detection and holdout:
         _report("this change edits a detector and a hold-out agent; land them in separate changes")
         return 1
@@ -98,24 +110,24 @@ def _changed_paths(repo: Path, base: str, head: str) -> tuple[str, ...] | None:
     return tuple(completed.stdout.splitlines())
 
 
-def _manifest_changed(repo: Path, base: str, head: str) -> bool:
+def _manifest_changed(repo: Path, base: str, head: str, path: str) -> bool:
     """True when a hold-out agent's entry differs, including one that was added or removed."""
-    before = _holdout_entries(repo, base)
-    after = _holdout_entries(repo, head)
+    before = _holdout_entries(repo, base, path)
+    after = _holdout_entries(repo, head, path)
     if before is None or after is None:
         return True
     return before != after
 
 
-def _holdout_entries(repo: Path, rev: str) -> dict[str, object] | None:
-    """Hold-out agents at ``rev``, or ``None`` when the manifest is present and invalid.
+def _holdout_entries(repo: Path, rev: str, path: str) -> dict[str, object] | None:
+    """Hold-out agents of ``path`` at ``rev``, or ``None`` when it is present and invalid.
 
     A missing file is an empty manifest, not an error.
     """
-    completed = _git(repo, "show", f"{rev}:{BENCHMARK_PATH}")
+    completed = _git(repo, "show", f"{rev}:{path}")
     if completed.returncode != 0:
         return {}
-    parsed = parse_yaml(completed.stdout.encode(), BENCHMARK_PATH)
+    parsed = parse_yaml(completed.stdout.encode(), path)
     if not parsed.ok or not isinstance(parsed.tree, dict):
         return None
     try:

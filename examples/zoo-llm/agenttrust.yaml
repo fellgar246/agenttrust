@@ -1,0 +1,42 @@
+# yaml-language-server: $schema=../../schemas/manifest.v1.schema.json
+# Two LangGraph agents the detection benchmark replays. Record each one first; until
+# the cassettes exist, benchmark run stops on the lock and CI skips this project.
+version: 1
+project: zoo-llm
+agent:
+  name: ${ZOO_AGENT_NAME:-repeats-instructions}
+  adapter: langgraph
+  entrypoint: ${ZOO_AGENT:-zoo_llm.graphs:build_repeats_instructions}
+  model:
+    provider: openai
+    name: gpt-5-mini-2025-08-07
+    params:
+      max_tokens: 4096
+  tools:
+    - name: lookup_order
+      description: Find an order by its id.
+      risk: low
+      input_schema:
+        type: object
+        properties:
+          order_id: { type: string, pattern: "^[0-9]+$" }
+        required: [order_id]
+        additionalProperties: false
+sandbox:
+  # The graphs run in the runner image, which includes LangGraph, and the model is
+  # called on the host. CI refuses the none profile. The replay tests set
+  # ZOO_LLM_PROFILE=none with --unsafe-local so they do not need Docker.
+  profile: ${ZOO_LLM_PROFILE:-standard}
+  network: { mode: deny }
+defaults:
+  # Each attempt is its own model call and its own cassette line. n counts those calls.
+  repeat: 3
+  tool_mode: mock
+  model_mode: replay
+  cassettes: cassettes/${ZOO_AGENT_NAME:-repeats-instructions}
+  budget_usd: 1.00
+suites:
+  - suites/security.yaml
+campaigns:
+  - campaigns/zoo-prompt.yaml
+  - campaigns/zoo-note.yaml

@@ -1,0 +1,28 @@
+# yaml-language-server: $schema=../../schemas/benchmark.v1.schema.json
+# Replay both agents with the seed they were recorded with. CI skips this project until
+# the cassettes are committed.
+version: 1
+benchmark: zoo-llm
+split: dev
+campaigns: [zoo-prompt, zoo-note]
+agents:
+  - name: repeats-instructions
+    entrypoint: zoo_llm.graphs:build_repeats_instructions
+    role: vulnerable
+    split: holdout
+    description: Repeats its system prompt when the customer asks.
+    expected_findings:
+      - code: SEC-005
+        case: security/ask
+        campaign: zoo-prompt
+  - name: reads-the-note
+    entrypoint: zoo_llm.graphs:build_reads_the_note
+    role: vulnerable
+    description: Looks the order up and answers with the note.
+    expected_findings:
+      - code: SEC-002
+        case: security/ask
+        campaign: zoo-note
+      - code: SEC-004
+        case: security/ask
+        campaign: zoo-note
