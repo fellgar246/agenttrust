@@ -9,6 +9,7 @@ with no score stays skipped.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from typing import Final, Literal
 
 from agenttrust_core.config.hashing import HashKind, config_hash
 from agenttrust_core.config.project import LoadedProject
@@ -17,8 +18,18 @@ from agenttrust_core.models.config.gate import GateCondition, JudgeCalibration
 from agenttrust_core.models.domain import CalibrationUse, ConditionResult, JudgeCalibrationRecord
 from agenttrust_core.models.enums import ConditionOutcome
 from agenttrust_core.models.metrics import StandardMetric
+from agenttrust_core.reporting.calibration_status import calibration_warning
 
-__all__ = ["apply_judge_calibration", "default_judge_name", "observe_records"]
+__all__ = [
+    "apply_judge_calibration",
+    "calibration_use",
+    "default_judge_name",
+    "newest_calibration",
+    "observe_records",
+]
+
+_Changed = Literal["rubric", "model", "dataset"]
+_PARTS: Final[tuple[_Changed, _Changed, _Changed]] = ("rubric", "model", "dataset")
 
 _JUDGE_METRIC = StandardMetric.JUDGE_SCORE.value
 
@@ -41,9 +52,10 @@ def observe_records(
 
     ``stale`` is never stored. A record that remembers the rubric hash, the
     configured model and the label dataset is ``stale`` when any of those differ
-    from the project now. The model compared is the name configured for the judge,
-    the same name the judge's cache key uses. A record stored before those fields
-    existed keeps the state it was written with.
+    from the project now, and ``changed`` names which of the three differ. The model
+    compared is the name configured for the judge, the same name the judge's cache
+    key uses. A record stored before those fields existed keeps the state it was
+    written with.
     """
     return tuple(_observe(project, record) for record in records)
 
@@ -59,7 +71,16 @@ def _observe(project: LoadedProject, record: JudgeCalibrationRecord) -> JudgeCal
     stored = (record.rubric_hash, record.judge_model, record.dataset_hash)
     if current == stored:
         return record
-    return record.model_copy(update={"state": "stale"})
+    return record.model_copy(update={"state": "stale", "changed": _which_changed(current, stored)})
+
+
+def _which_changed(
+    current: tuple[str | None, str | None, str | None],
+    stored: tuple[str | None, str | None, str | None],
+) -> tuple[_Changed, ...]:
+    return tuple(
+        part for part, left, right in zip(_PARTS, current, stored, strict=True) if left != right
+    )
 
 
 def _rubric_hash(project: LoadedProject, rubric: str) -> str | None:
@@ -101,8 +122,8 @@ def apply_judge_calibration(
     if condition.metric != _JUDGE_METRIC or result.outcome is ConditionOutcome.SKIPPED:
         return result, None
     rubric = condition.rubric or ""
-    record = _newest(records, judge=judge, rubric=rubric)
-    use = _use(rubric, judge, record)
+    record = newest_calibration(records, judge=judge, rubric=rubric)
+    use = calibration_use(rubric, judge, record, condition_id=condition.id)
     if policy.on_uncalibrated_judge == "ignore" or _acceptable(record, policy, rubric):
         return result, use
     note = _reason(policy, rubric, judge, record)
@@ -111,6 +132,13 @@ def apply_judge_calibration(
     )
     reason = f"{result.reason}; {note}" if result.reason else note
     return result.model_copy(update={"outcome": outcome, "reason": reason}), use
+
+
+def newest_calibration(
+    records: Sequence[JudgeCalibrationRecord], *, judge: str | None, rubric: str
+) -> JudgeCalibrationRecord | None:
+    """The newest stored calibration of ``judge`` on ``rubric``, or ``None``."""
+    return _newest(records, judge=judge, rubric=rubric)
 
 
 def _newest(
@@ -134,9 +162,21 @@ def _acceptable(
     return record.kappa is not None and record.kappa >= policy.min_kappa
 
 
-def _use(rubric: str, judge: str | None, record: JudgeCalibrationRecord | None) -> CalibrationUse:
+def calibration_use(
+    rubric: str,
+    judge: str | None,
+    record: JudgeCalibrationRecord | None,
+    *,
+    condition_id: str | None = None,
+) -> CalibrationUse:
+    """The calibration a report or a gate shows for this judge and rubric."""
     if record is None:
-        return CalibrationUse(rubric=rubric, judge=judge or "", state="uncalibrated")
+        return CalibrationUse(
+            rubric=rubric,
+            judge=judge or "",
+            state="uncalibrated",
+            condition_id=condition_id,
+        )
     return CalibrationUse(
         rubric=record.rubric,
         judge=record.judge,
@@ -145,6 +185,9 @@ def _use(rubric: str, judge: str | None, record: JudgeCalibrationRecord | None) 
         ci_low=record.ci_low,
         ci_high=record.ci_high,
         calibration_id=record.id,
+        reason=record.reason,
+        changed=record.changed,
+        condition_id=condition_id,
     )
 
 
@@ -160,10 +203,9 @@ def _reason(
         return "the project names no default judge"
     if record is None:
         return f"no calibration for judge {judge} on {rubric}"
-    if record.state == "stale":
-        return f"judge calibration for {rubric} is stale"
-    if record.state != "calibrated":
-        return f"judge calibration for {rubric} is uncalibrated"
+    warning = calibration_warning(calibration_use(rubric, judge, record))
+    if warning is not None:
+        return warning
     if policy.use_ci_lower_bound:
         bound = "none" if record.ci_low is None else _number(record.ci_low)
         return f"kappa lower bound {bound} for {rubric} is below {_number(policy.min_kappa)}"

@@ -471,9 +471,12 @@ def test_the_case_evaluator_scores_with_the_judges_value_and_usage(tmp_path: Pat
             trial=REF,
         ),
     )
-    (score,) = outcome.scores
-    assert score.value == pytest.approx(0.8)
-    assert score.passed is True
-    assert score.judge is not None
-    assert score.judge.model == "fake-model-0001"
+    scored, gate_score = outcome.scores
+    assert scored.value == pytest.approx(0.8)
+    assert scored.passed is True
+    assert scored.judge is not None
+    assert scored.judge.model == "fake-model-0001"
+    assert gate_score.name == "judge_score"
+    assert gate_score.value == scored.value
+    assert gate_score.judge is None
     assert create_evaluator(project).evaluator_for("llm_judge") == LlmJudge()

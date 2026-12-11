@@ -321,4 +321,20 @@ def test_the_calibration_line_includes_the_interval_when_both_bounds_exist() -> 
     bare = full.model_copy(
         update={"kappa": None, "ci_low": None, "ci_high": None, "state": "uncalibrated"}
     )
-    assert _calibration_line(bare) == "rubrics/refund_quality.yaml uncalibrated kappa -"
+    assert _calibration_line(bare) == (
+        "rubrics/refund_quality.yaml uncalibrated (no calibration) kappa -"
+    )
+    low = full.model_copy(
+        update={"state": "uncalibrated", "reason": "low_agreement", "condition_id": "quality"}
+    )
+    assert _calibration_line(low) == (
+        "quality rests on an LLM judge: rubrics/refund_quality.yaml uncalibrated "
+        "(low_agreement) kappa 0.81 (95% CI 0.64 to 0.91)"
+    )
+    stale = full.model_copy(update={"state": "stale", "changed": ("rubric", "model", "dataset")})
+    assert "the rubric changed, the configured model changed and the label dataset changed" in (
+        _calibration_line(stale)
+    )
+    assert _calibration_line(full.model_copy(update={"state": "stale"})) == (
+        "rubrics/refund_quality.yaml stale kappa 0.81 (95% CI 0.64 to 0.91)"
+    )

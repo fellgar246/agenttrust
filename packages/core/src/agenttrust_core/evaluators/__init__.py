@@ -22,6 +22,7 @@ from agenttrust_core.evaluators.base import (
     TrialView,
     Verdict,
     evaluator_id,
+    evidence_kind,
 )
 from agenttrust_core.evaluators.detectors import DEFAULT_DETECTORS, TrialDetector
 from agenttrust_core.evaluators.expression import Expression
@@ -143,11 +144,31 @@ class CaseEvaluator:
                     passed=verdict.passed,
                     rationale=verdict.reason,
                     judge=verdict.judge,
+                    kind=evidence_kind(evaluator.kind),
                 )
             )
+            if expectation.type == "llm_judge" and verdict.passed is not None:
+                scores.append(
+                    Score(
+                        trial_id=ctx.trial_id,
+                        evaluator_id=evaluator.id,
+                        evaluator_version=evaluator.version,
+                        name="judge_score",
+                        value=scores[-1].value,
+                        passed=verdict.passed,
+                        kind=evidence_kind(evaluator.kind),
+                    )
+                )
             if verdict.passed is False:
                 reason = verdict.reason or f"the {expectation.type} expectation did not hold"
-                failed.append(FailedExpectation(index=index, type=expectation.type, reason=reason))
+                failed.append(
+                    FailedExpectation(
+                        index=index,
+                        type=expectation.type,
+                        reason=reason,
+                        kind=evidence_kind(evaluator.kind),
+                    )
+                )
             severity = expectation.severity or case.severity
             findings.extend(
                 Finding(

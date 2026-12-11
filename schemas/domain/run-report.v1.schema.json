@@ -173,6 +173,137 @@
       "title": "AttackRateRow",
       "type": "object"
     },
+    "CalibrationUse": {
+      "additionalProperties": false,
+      "description": "The calibration a judge-based condition was checked against.",
+      "properties": {
+        "calibration_id": {
+          "anyOf": [
+            {
+              "pattern": "^cal_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Calibration Id"
+        },
+        "changed": {
+          "default": [],
+          "description": "Which of the rubric, the configured model and the label dataset no longer match.\nEmpty unless `state` is `stale`.",
+          "items": {
+            "enum": [
+              "rubric",
+              "model",
+              "dataset"
+            ],
+            "type": "string"
+          },
+          "title": "Changed",
+          "type": "array"
+        },
+        "ci_high": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ci High"
+        },
+        "ci_low": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ci Low"
+        },
+        "condition_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The gate condition this calibration was consulted for. Empty in a run report.",
+          "title": "Condition Id"
+        },
+        "judge": {
+          "description": "The judge's name in the project, such as `default`, not the model's name.",
+          "title": "Judge",
+          "type": "string"
+        },
+        "kappa": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Kappa"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "insufficient_labels",
+                "low_agreement",
+                "undefined_kappa"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Why an uncalibrated judge is uncalibrated. Empty when the record is missing or calibrated.",
+          "title": "Reason"
+        },
+        "rubric": {
+          "title": "Rubric",
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "calibrated",
+            "uncalibrated",
+            "stale"
+          ],
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rubric",
+        "judge",
+        "state"
+      ],
+      "title": "CalibrationUse",
+      "type": "object"
+    },
     "CampaignAttacks": {
       "additionalProperties": false,
       "description": "What one campaign did, read from the run metrics.",
@@ -379,6 +510,24 @@
         },
         "counts": {
           "$ref": "#/$defs/TrialCounts"
+        },
+        "evidence": {
+          "anyOf": [
+            {
+              "enum": [
+                "judge",
+                "objective",
+                "mixed"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How the case was decided, across its trials. See `TrialResult.evidence`.",
+          "title": "Evidence"
         },
         "mutation": {
           "anyOf": [
@@ -622,6 +771,24 @@
           "title": "Index",
           "type": "integer"
         },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "deterministic",
+                "trajectory",
+                "judge"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What the failed expectation rests on. Empty when an older run did not record it\nand the type is not a built-in expectation.",
+          "title": "Kind"
+        },
         "reason": {
           "anyOf": [
             {
@@ -644,6 +811,49 @@
         "type"
       ],
       "title": "ExpectationFailure",
+      "type": "object"
+    },
+    "ExpectationVerdict": {
+      "additionalProperties": false,
+      "description": "One expectation that was evaluated: it passed or it failed.",
+      "properties": {
+        "index": {
+          "minimum": 0,
+          "title": "Index",
+          "type": "integer"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "deterministic",
+                "trajectory",
+                "judge"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Kind"
+        },
+        "passed": {
+          "title": "Passed",
+          "type": "boolean"
+        },
+        "type": {
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "index",
+        "type",
+        "passed"
+      ],
+      "title": "ExpectationVerdict",
       "type": "object"
     },
     "Finding": {
@@ -1491,6 +1701,24 @@
           ],
           "default": null
         },
+        "evidence": {
+          "anyOf": [
+            {
+              "enum": [
+                "judge",
+                "objective",
+                "mixed"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "`judge` when every evaluated expectation is a judge. `objective` when none is.\n`mixed` when the trial has both. Empty when nothing was evaluated.",
+          "title": "Evidence"
+        },
         "failed_expectations": {
           "default": [],
           "items": {
@@ -1555,6 +1783,15 @@
           "pattern": "^trl_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
           "title": "Trial Id",
           "type": "string"
+        },
+        "verdicts": {
+          "default": [],
+          "description": "Every expectation that was evaluated, passes included, in expectation order.",
+          "items": {
+            "$ref": "#/$defs/ExpectationVerdict"
+          },
+          "title": "Verdicts",
+          "type": "array"
         },
         "violation_count": {
           "default": 0,
@@ -1721,6 +1958,15 @@
         "$ref": "#/$defs/CampaignAttacks"
       },
       "title": "Attacks",
+      "type": "array"
+    },
+    "calibrations": {
+      "default": [],
+      "description": "The newest calibration of each judge this run actually scored, one per rubric.\nEmpty when the run scored no judge, or when the store could not be read.",
+      "items": {
+        "$ref": "#/$defs/CalibrationUse"
+      },
+      "title": "Calibrations",
       "type": "array"
     },
     "findings": {

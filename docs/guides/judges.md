@@ -145,3 +145,31 @@ A gate that should follow the point estimate sets `use_ci_lower_bound: false` on
 
 The LangGraph example walks this workflow on `rubrics/refund_quality.yaml`. Its
 README has the commands, including which cassette directory the calibration uses.
+
+## What the report shows
+
+Each evaluated expectation is labeled with what it rests on: `objective check` for the
+agent's output or a limit, `trajectory` for its steps and tool calls, or `LLM judge`.
+The label is text, in the HTML, the JSON (`kind`), the JUnit properties, the terminal
+summary and the gate summary. A case whose only evaluated expectation is a judge reads
+"rests only on an LLM judge". A case that also has an objective check reads as both.
+
+An evaluated `llm_judge` expectation stores a `judge_score`. A `judge_score` gate
+condition reads that score. A judge that was not evaluated, for example because its
+cassette is missing, does not produce a score and the condition stays skipped.
+
+When a run did score a judge, the report and the gate read the newest calibration of
+that judge on that rubric. A calibrated judge is shown with its kappa and, when both
+bounds were stored, the 95% interval. Otherwise both say the same thing:
+
+- `no calibration for judge <name> on <rubric>`
+- `judge calibration for <rubric> is uncalibrated (<reason>)`, where the reason is
+  `insufficient_labels`, `low_agreement` or `undefined_kappa`
+- `judge calibration for <rubric> is stale: the rubric changed`, and the same sentence
+  names the configured model or the label dataset when those changed instead, or
+  together
+
+`agenttrust report` on a run whose project configuration is not the one loaded does
+not derive staleness. It shows the stored state and says staleness was not checked.
+If the calibration store cannot be read, the report still builds and says so. A run
+that scored no judge says that, and does not warn about a missing calibration.

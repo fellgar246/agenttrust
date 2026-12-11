@@ -94,6 +94,7 @@ def test_verdicts_become_scores_failures_and_findings() -> None:
             index=1,
             type="requires_before",
             reason="issue_refund was called before verify_identity",
+            kind="trajectory",
         ),
     )
     assert not outcome.passed

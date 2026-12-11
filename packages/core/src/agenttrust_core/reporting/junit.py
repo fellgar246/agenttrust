@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 
 from agenttrust_core.models.domain import RunReport, SuiteResult, TrialCounts, TrialResult
 from agenttrust_core.models.enums import TrialStatus
+from agenttrust_core.reporting.calibration_status import calibration_limit
 
 __all__ = ["render_junit", "xml_safe"]
 
@@ -39,6 +40,22 @@ def _set_counts(element: ET.Element, counts: TrialCounts, milliseconds: int) -> 
     element.set("time", _seconds(milliseconds))
 
 
+def _evidence(element: ET.Element, trial: TrialResult) -> None:
+    """A property per evaluated expectation, and one for the trial when it has a class."""
+    if trial.evidence is None and not trial.verdicts:
+        return
+    properties = ET.SubElement(element, "properties")
+    if trial.evidence is not None:
+        ET.SubElement(properties, "property", name="evidence", value=trial.evidence)
+    for verdict in trial.verdicts:
+        ET.SubElement(
+            properties,
+            "property",
+            name=f"expectation.{verdict.index}.evidence",
+            value=verdict.kind or "unknown",
+        )
+
+
 def _failure_text(trial: TrialResult) -> str:
     lines = [f"the agent raised {trial.error.type}"] if trial.error is not None else []
     lines += [
@@ -58,6 +75,7 @@ def _testcase(suite: str, case: str, repeat: int, trial: TrialResult) -> ET.Elem
         classname=xml_safe(suite),
         time=_seconds(trial.latency_ms),
     )
+    _evidence(element, trial)
     if trial.status is TrialStatus.FAILED:
         failed = len(trial.failed_expectations)
         if trial.error is not None:  # the root cause, before the expectations it broke
@@ -88,6 +106,13 @@ def _testsuite(report: RunReport, suite: SuiteResult) -> ET.Element:
         ("agenttrust.seed", str(report.run.seed)),
     ):
         ET.SubElement(properties, "property", name=name, value=value)
+    for index, item in enumerate(report.calibrations):
+        ET.SubElement(
+            properties,
+            "property",
+            name=f"agenttrust.calibration.{index}",
+            value=xml_safe(calibration_limit(item)),
+        )
     for case in suite.cases:
         repeat = max((trial.attempt for trial in case.trials), default=1)
         for trial in case.trials:

@@ -48,7 +48,9 @@ def test_suites_cases_and_counts(junit: bytes, stored_run: StoredRun) -> None:
     ]  # fmt: skip
     assert {case.get("classname") for case in smoke.findall("testcase")} == {"smoke"}
     assert smoke.findall("testcase")[0].get("time") == "0.025"
-    properties = {p.get("name"): p.get("value") for p in smoke.iter("property")}
+    suite_properties = smoke.find("properties")
+    assert suite_properties is not None
+    properties = {p.get("name"): p.get("value") for p in suite_properties}
     assert properties == {
         "agenttrust.run_id": stored_run.manifest.run.id,
         "agenttrust.agent_version": stored_run.manifest.agent_version.id,

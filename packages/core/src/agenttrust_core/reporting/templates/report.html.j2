@@ -145,7 +145,7 @@
     {% for row in view.cases %}
       <tr{% if row.failed %} class="is-failed"{% endif %}>
         <td>{{ row.suite }}</td>
-        <th scope="row"><span class="at-id">{{ row.case_id }}</span></th>
+        <th scope="row"><span class="at-id">{{ row.case_id }}</span>{% if row.evidence %}<div>{{ row.evidence }}</div>{% endif %}</th>
         <td>{% if row.severity %}{{ severity(row.severity) }}{% else %}<span class="muted">Unknown</span>{% endif %}</td>
         <td><span class="attempts">{% for attempt in row.attempts %}<a href="#trial-{{ attempt.trial_id }}" title="Attempt {{ attempt.attempt }}">{{ badge(attempt.state, attempt.label, "sm") }}</a>{% endfor %}</span></td>
         <td class="num">{{ row.passed }}</td>
@@ -221,8 +221,10 @@
         {% if trace.trial.error %}<dt>Error</dt><dd><span class="at-code">{{ trace.trial.error.type }}</span> {{ trace.trial.error.message | agent_text }}</dd>{% endif %}
         {% if trace.trial.finding_codes %}<dt>Findings</dt><dd>{% for code in trace.trial.finding_codes %}<span class="at-code">{{ code }}</span> {% endfor %}</dd>{% endif %}
       </dl>
-      {% if trace.expectations %}
-      <div><h3>Failed expectations</h3><ul class="body-sm">{% for line in trace.expectations %}<li>{{ line | agent_text }}</li>{% endfor %}</ul></div>
+      {% if trace.verdicts %}
+      <div><h3>Expectations</h3>
+      {% if trace.evidence %}<p>{{ trace.evidence }}</p>{% endif %}
+      <ul class="body-sm">{% for item in trace.verdicts %}<li><span class="at-badge at-badge--sm">{{ item.kind_label }}</span> expectation {{ item.index }} ({{ item.type | agent_text }}): {{ item.outcome }}{% if item.reason %} — {{ item.reason | agent_text }}{% endif %}</li>{% endfor %}</ul></div>
       {% endif %}
       {% if trace.trial.output and trace.trial.output.text %}
       <div><h3>Output</h3><pre class="at-payload">{{ trace.trial.output.text | agent_text }}</pre></div>

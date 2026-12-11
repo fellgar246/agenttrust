@@ -11,7 +11,7 @@ from typing import Final, Literal
 from agenttrust_core.config.project import LoadedProject
 from agenttrust_core.evaluators.base import EVALUATOR_ID_PREFIX
 from agenttrust_core.harness.metrics import metric_key, trial_counts
-from agenttrust_core.harness.pipeline import EXPECTATION_SCORE_PREFIX, HARNESS_EVALUATOR_ID
+from agenttrust_core.harness.pipeline import EXPECTATION_SCORE_PREFIX
 from agenttrust_core.models.domain import (
     AttackBreakdown,
     AttackRateRow,
@@ -39,6 +39,14 @@ from agenttrust_core.models.enums import (
 )
 from agenttrust_core.models.metrics import StandardMetric
 from agenttrust_core.policy.load import EVALUATED_SCOPES
+from agenttrust_core.reporting.evidence import (
+    evaluated_verdicts,
+    evidence_rollup,
+)
+from agenttrust_core.reporting.evidence import (
+    expectation_failures as stored_expectation_failures,
+)
+from agenttrust_core.reporting.judge_notes import judge_calibration_notes
 from agenttrust_core.stats import pass_at_k, pass_pow_k, wilson_interval
 from agenttrust_core.store.base import ResultStore
 
@@ -155,16 +163,7 @@ def case_stats(counts: TrialCounts) -> CaseStats:
 
 def expectation_failures(record: TrialRecord) -> tuple[ExpectationFailure, ...]:
     """The failed expectations the harness stored as scores, in expectation order."""
-    failures: list[ExpectationFailure] = []
-    for score in record.scores:
-        if score.evaluator_id != HARNESS_EVALUATOR_ID:
-            continue
-        if not score.name.startswith(EXPECTATION_SCORE_PREFIX):
-            continue
-        index, _, kind = score.name.removeprefix(EXPECTATION_SCORE_PREFIX).partition(".")
-        if index.isdigit() and kind:
-            failures.append(ExpectationFailure(index=int(index), type=kind, reason=score.rationale))
-    return tuple(sorted(failures, key=lambda failure: failure.index))
+    return stored_expectation_failures(record)
 
 
 def _finding_entry(record: TrialRecord, finding: Finding) -> FindingEntry:
@@ -180,6 +179,7 @@ def _finding_entry(record: TrialRecord, finding: Finding) -> FindingEntry:
 
 def _trial_result(record: TrialRecord) -> TrialResult:
     trial = record.trial
+    verdicts = evaluated_verdicts(record)
     return TrialResult(
         trial_id=trial.id,
         attempt=trial.attempt,
@@ -191,6 +191,8 @@ def _trial_result(record: TrialRecord) -> TrialResult:
         output=trial.output,
         error=trial.error,
         failed_expectations=expectation_failures(record),
+        verdicts=verdicts,
+        evidence=evidence_rollup(item.kind for item in verdicts),
         finding_codes=tuple(
             finding.code
             for finding in record.findings
@@ -449,6 +451,9 @@ def build_report(
                     "it passes whenever the agent finishes without an error"
                 )
             counts = trial_counts(in_case)
+            trials = tuple(
+                _trial_result(record) for record in sorted(in_case, key=lambda r: r.trial.attempt)
+            )
             cases.append(
                 CaseResult(
                     case_id=case_id,
@@ -458,9 +463,9 @@ def build_report(
                     tags=tags,
                     counts=counts,
                     stats=case_stats(counts),
-                    trials=tuple(
-                        _trial_result(record)
-                        for record in sorted(in_case, key=lambda r: r.trial.attempt)
+                    trials=trials,
+                    evidence=evidence_rollup(
+                        verdict.kind for trial in trials for verdict in trial.verdicts
                     ),
                 )
             )
@@ -476,6 +481,8 @@ def build_report(
 
     notes.extend(not_evaluated_notes(records))
     notes.extend(unevaluated_scope_notes(project))
+    calibrations, calibration_notes = judge_calibration_notes(store, project, records)
+    notes.extend(calibration_notes)
     errors = manifest.run.counts.error
     if errors:
         notes.append(
@@ -513,5 +520,6 @@ def build_report(
             for violation in record.violations
         ),
         warnings=tuple(notes),
+        calibrations=calibrations,
         attacks=_attack_sections(manifest.run.metrics, notes),
     )

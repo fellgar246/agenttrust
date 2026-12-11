@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING, Final, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Final, Literal, Protocol, runtime_checkable
 
 from pydantic import JsonValue
 
@@ -35,6 +35,7 @@ __all__ = [
     "TrialView",
     "Verdict",
     "evaluator_id",
+    "evidence_kind",
 ]
 
 EVALUATOR_ID_PREFIX: Final = "agenttrust.evaluators."
@@ -54,6 +55,15 @@ class EvaluatorKind(StrEnum):
     """The agent's steps and tool calls."""
     JUDGE = "judge"
     """A model's judgment against a rubric."""
+
+
+def evidence_kind(kind: EvaluatorKind) -> Literal["deterministic", "trajectory", "judge"]:
+    """The stored name of ``kind``."""
+    if kind is EvaluatorKind.DETERMINISTIC:
+        return "deterministic"
+    if kind is EvaluatorKind.TRAJECTORY:
+        return "trajectory"
+    return "judge"
 
 
 @dataclass(frozen=True, slots=True)

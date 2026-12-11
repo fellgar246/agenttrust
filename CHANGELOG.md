@@ -73,6 +73,19 @@ before 1.0, a minor version may change a contract, and its notes say so.
   the model's name. The configured model name is stored as `judge_model`, and that is
   what a later read compares. Kappa and its interval are in [-1, 1]. A record written
   before these fields keeps the state it was stored with.
+- A score may carry `kind`: `deterministic` (the agent's output or a limit), `trajectory`
+  (its steps and tool calls) or `judge`. Older scores omit it; a report recovers the kind
+  from the expectation type. Reports, the terminal summary and a gate summary label a
+  case that rests only on a judge apart from one that also has an objective check.
+  An evaluated `llm_judge` expectation also stores a `judge_score`, which is what a
+  `judge_score` gate reads.
+- When a run scores a judge, the report reads the same calibration the gate reads. An
+  uncalibrated judge is reported with `insufficient_labels`, `low_agreement` or
+  `undefined_kappa`, and a missing one as no calibration. A stale one names what
+  changed: the rubric, the configured model, the label dataset, or more than one of
+  those. The HTML report shows that state, the kappa and the 95% interval. If the
+  store cannot be read, or the project configuration is not loaded, the report still
+  builds and says so. A judge that was not evaluated is left out.
 
 ### Detection benchmark
 

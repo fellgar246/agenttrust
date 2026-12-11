@@ -163,6 +163,20 @@ def test_one_tag_is_not_listed(report: RunReport) -> None:
     assert not any(line.startswith("  tag ") for line in lines)
 
 
+def test_the_summary_names_what_a_case_rests_on(report: RunReport) -> None:
+    suite = report.suites[0]
+    evidences = ("judge", "objective", "mixed")
+    cases = tuple(
+        case.model_copy(update={"evidence": evidences[index]}) if index < len(evidences) else case
+        for index, case in enumerate(suite.cases)
+    )
+    shown = report.model_copy(update={"suites": (suite.model_copy(update={"cases": cases}),)})
+    lines = _render(shown).splitlines()
+    assert any(line.endswith("- rests only on an LLM judge") for line in lines)
+    assert any(line.endswith("- rests on objective checks") for line in lines)
+    assert any(line.endswith("- rests on objective checks and an LLM judge") for line in lines)
+
+
 def test_a_case_without_stats_is_not_measured(report: RunReport) -> None:
     suite = report.suites[0]
     case = suite.cases[0].model_copy(update={"stats": None})

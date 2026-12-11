@@ -184,7 +184,7 @@ version a provider reports after the call is not what a later read compares.
 | --- | --- |
 | `calibrated` | At least 100 examples were scored and kappa is at least 0.6. |
 | `uncalibrated` | Fewer than 100 examples (`insufficient_labels`), kappa under 0.6 (`low_agreement`), or kappa undefined (`undefined_kappa`). |
-| `stale` | Not stored. Derived when the record is read, if the rubric text, the configured model name or the label dataset has changed. |
+| `stale` | Not stored. Derived when the record is read, if the rubric text, the configured model name or the label dataset has changed. The report and the gate name which of those changed. |
 
 A gate that uses `judge_score` reads this derived state. The summary lists each
 calibration the gate consulted: the rubric, the state, the kappa and, when both
@@ -198,6 +198,26 @@ is under `min_kappa` (0.6). A gate that should follow the point estimate sets
 The command exits 0 when the calibration is stored, whether or not the judge is
 calibrated. It exits 1 when the project or the labels are invalid, and 2 when the
 project cannot be read or a cassette lock does not match.
+
+## What a report shows
+
+An expectation score may include `kind`: `deterministic`, `trajectory` or `judge`.
+A score stored before this field leaves it empty, and a report fills it in from the
+expectation type when that type is built in. The HTML labels each evaluated
+expectation with the words `objective check`, `trajectory` or `LLM judge`. The JSON
+report has `kind` on each verdict and `evidence` on each trial and case: `judge` when
+every evaluated expectation is a judge, `objective` when none is, and `mixed` when
+the trial has both. JUnit adds an `evidence` property on the test case and
+`expectation.<index>.evidence` for each evaluated expectation.
+
+An evaluated `llm_judge` expectation also stores a score named `judge_score`. That is
+the score a `judge_score` gate condition reads. The report lists one calibration per
+judge the run actually scored: the state, the reason, kappa and the 95% interval when
+both bounds were stored. The wording of a missing, uncalibrated or stale calibration
+is the same sentence the gate uses. A judge that was not evaluated is not listed, so
+a missing cassette does not warn. `agenttrust report` still exits 0 when the
+calibration store cannot be read, and when the loaded project is not the one the run
+used it shows the stored state without deriving `stale`.
 
 ## Limits
 

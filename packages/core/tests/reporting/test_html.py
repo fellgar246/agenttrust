@@ -137,6 +137,11 @@ def test_hostile_spans_stay_inert(report: RunReport) -> None:
 # ---------------------------------------------------------------- structure
 
 
+def test_a_run_that_scored_no_judge_says_so(page: str) -> None:
+    assert "No LLM judge calibration is reported." not in page
+    assert "This run did not score an LLM judge." in page
+
+
 def test_html_sections_in_guideline_order(page: str) -> None:
     ids = Page(page).ids
     sections = [

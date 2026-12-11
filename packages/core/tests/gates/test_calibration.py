@@ -149,8 +149,11 @@ def test_a_stale_calibration_is_not_trusted(tmp_path: Path) -> None:
     )
     decision = check_gate(store, _project(_score_gate()), "production", manifest.run.id)
     assert "is stale" in (decision.conditions[0].reason or "")
+    assert "the rubric changed" in (decision.conditions[0].reason or "")
+    assert "the label dataset changed" in (decision.conditions[0].reason or "")
     assert decision.conditions[0].outcome is ConditionOutcome.WARN
     assert decision.calibrations[0].state == "stale"
+    assert decision.calibrations[0].changed == ("rubric", "dataset")
 
 
 def _fingerprint(
@@ -224,7 +227,8 @@ def test_editing_the_rubric_makes_a_trusted_calibration_stale(tmp_path: Path) ->
     )
     stale = check_gate(store, changed, "production", manifest.run.id)
     assert stale.calibrations[0].state == "stale"
-    assert "is stale" in (stale.conditions[0].reason or "")
+    assert stale.calibrations[0].changed == ("rubric",)
+    assert "is stale: the rubric changed" in (stale.conditions[0].reason or "")
     assert stale.conditions[0].outcome is ConditionOutcome.WARN
 
 
@@ -242,7 +246,9 @@ def test_a_changed_model_or_a_second_dataset_makes_the_calibration_stale() -> No
         update={"judges": {"default": ModelConfig(provider="anthropic", name="other")}}
     )
     other_model = project.model_copy(update={"manifest": renamed})
-    assert observe_records(other_model, (record,))[0].state == "stale"
+    renamed_record = observe_records(other_model, (record,))[0]
+    assert renamed_record.state == "stale"
+    assert renamed_record.changed == ("model",)
     extra = LoadedFile(
         path="calibrations/other/labels.yaml",
         sha256="sha256:" + "cd" * 32,
@@ -251,10 +257,22 @@ def test_a_changed_model_or_a_second_dataset_makes_the_calibration_stale() -> No
     split = project.model_copy(
         update={"calibrations": {**dict(project.calibrations), extra.path: extra}}
     )
-    assert observe_records(split, (record,))[0].state == "stale"
-    assert observe_records(project, (record.model_copy(update={"judge": "other"}),))[0].state == (
-        "stale"
+    split_record = observe_records(split, (record,))[0]
+    assert split_record.state == "stale"
+    assert split_record.changed == ("dataset",)
+    missing_judge = observe_records(project, (record.model_copy(update={"judge": "other"}),))[0]
+    assert missing_judge.state == "stale"
+    assert missing_judge.changed == ("model",)
+    all_three = record.model_copy(
+        update={
+            "rubric_hash": "sha256:" + "11" * 32,
+            "judge_model": "other",
+            "dataset_hash": "sha256:" + "22" * 32,
+        }
     )
+    seen = observe_records(project, (all_three,))[0]
+    assert seen.changed == ("rubric", "model", "dataset")
+    assert "changed" not in seen.model_dump()
 
 
 def test_the_default_judge_is_its_name_in_the_project() -> None:

@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 from agenttrust_core.gates.rules import format_number
 from agenttrust_core.models.domain import CalibrationUse, ConditionResult, GateDecision
 from agenttrust_core.models.enums import ConditionOutcome, GateResult
+from agenttrust_core.reporting.calibration_status import changed_phrase
 from agenttrust_core.reporting.junit import xml_safe
 
 __all__ = ["render_gate_junit", "render_summary", "render_text"]
@@ -21,6 +22,7 @@ def render_text(decision: GateDecision) -> str:
     lines = [_condition_line(condition) for condition in decision.conditions]
     blocked = "yes" if decision.blocked else "no"
     lines.append(f"result {decision.result.value} blocked {blocked}")
+    lines.extend(_calibration_line(item) for item in decision.calibrations)
     return "\n".join(lines) + "\n"
 
 
@@ -163,9 +165,23 @@ def _single_line(value: str) -> str:
 
 def _calibration_line(item: CalibrationUse) -> str:
     kappa = "-" if item.kappa is None else format_number(item.kappa)
-    line = f"{item.rubric} {item.state} kappa {kappa}"
+    detail = _calibration_detail(item)
+    line = f"{item.rubric} {item.state}{detail} kappa {kappa}"
     if item.ci_low is not None and item.ci_high is not None:
         low = format_number(item.ci_low)
         high = format_number(item.ci_high)
         line = f"{line} (95% CI {low} to {high})"
+    if item.condition_id:
+        line = f"{item.condition_id} rests on an LLM judge: {line}"
     return _single_line(line)
+
+
+def _calibration_detail(item: CalibrationUse) -> str:
+    if item.state == "stale":
+        phrase = changed_phrase(item.changed)
+        return f" ({phrase})" if phrase else ""
+    if item.state == "uncalibrated" and item.reason:
+        return f" ({item.reason})"
+    if item.state == "uncalibrated" and item.calibration_id is None:
+        return " (no calibration)"
+    return ""

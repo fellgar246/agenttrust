@@ -810,6 +810,7 @@ class TrialRunner:
                 value=0.0,
                 passed=False,
                 rationale=self._layered.redact(failure.reason, payload=True, keep=keep),
+                kind=failure.kind,
             )
             for failure in failures
         )

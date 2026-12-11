@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from decimal import Decimal
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import Field, FiniteFloat, StringConstraints, model_validator
 
@@ -136,6 +136,10 @@ class CachedJudgment(ATModel):
     """What the judgment cost when it was made."""
 
 
+EvidenceKind = Literal["deterministic", "trajectory", "judge"]
+"""What a verdict rests on: the agent's output, its steps, or an LLM judge."""
+
+
 class Score(ATModel):
     trial_id: TrialId
     evaluator_id: NonEmptyStr
@@ -147,6 +151,9 @@ class Score(ATModel):
     confidence: Annotated[float, Field(ge=0, le=1)] | None = None
     judge: JudgeUsage | None = None
     """Set on the scores of an ``llm_judge`` expectation that a judge answered."""
+    kind: EvidenceKind | None = None
+    """What this score rests on. Empty on operational counts and on scores stored
+    before this field existed. A report recovers it from the expectation type then."""
 
 
 FINDING_CODE_PATTERN = (

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Annotated, Literal, Self
 
 from pydantic import Field, FiniteFloat, field_validator, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from agenttrust_core.models.base import ATModel, Sha256Digest, Slug, UtcDatetime
 from agenttrust_core.models.domain._common import NonEmptyStr, NonNegativeInt, check_interval
@@ -50,6 +51,13 @@ class CalibrationUse(ATModel):
     ci_low: _Kappa | None = None
     ci_high: _Kappa | None = None
     calibration_id: CalibrationId | None = None
+    reason: Literal["insufficient_labels", "low_agreement", "undefined_kappa"] | None = None
+    """Why an uncalibrated judge is uncalibrated. Empty when the record is missing or calibrated."""
+    changed: tuple[Literal["rubric", "model", "dataset"], ...] = ()
+    """Which of the rubric, the configured model and the label dataset no longer match.
+    Empty unless ``state`` is ``stale``."""
+    condition_id: str | None = None
+    """The gate condition this calibration was consulted for. Empty in a run report."""
 
     @model_validator(mode="after")
     def _interval_is_ordered(self) -> Self:
@@ -92,6 +100,10 @@ class JudgeCalibrationRecord(ATModel):
     """
     reason: Literal["insufficient_labels", "low_agreement", "undefined_kappa"] | None = None
     """Why ``state`` is ``uncalibrated``. Empty when the judge is calibrated."""
+    changed: SkipJsonSchema[tuple[Literal["rubric", "model", "dataset"], ...]] = Field(
+        default=(), exclude=True
+    )
+    """Filled in when this record is read and a stored hash no longer matches. Not written."""
 
     @field_validator("rubric", "judge", "judge_model")
     @classmethod

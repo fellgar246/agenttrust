@@ -19,6 +19,7 @@ from agenttrust_core.config.project import LoadedProject
 from agenttrust_core.harness.planning import PlannedTrial
 from agenttrust_core.models.base import ATModel
 from agenttrust_core.models.domain import (
+    EvidenceKind,
     Finding,
     MetricValue,
     Score,
@@ -177,6 +178,8 @@ class FailedExpectation(ATModel):
     type: str
     reason: str
     """Why it failed, without agent output (it is shown in CI logs and JUnit)."""
+    kind: EvidenceKind | None = None
+    """What the expectation rests on. Empty when the evaluator did not say."""
 
 
 class EvalOutcome(ATModel):

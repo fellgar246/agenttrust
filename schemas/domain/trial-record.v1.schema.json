@@ -240,6 +240,24 @@
           "default": null,
           "description": "Set on the scores of an `llm_judge` expectation that a judge answered."
         },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "deterministic",
+                "trajectory",
+                "judge"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What this score rests on. Empty on operational counts and on scores stored\nbefore this field existed. A report recovers it from the expectation type then.",
+          "title": "Kind"
+        },
         "name": {
           "minLength": 1,
           "title": "Name",

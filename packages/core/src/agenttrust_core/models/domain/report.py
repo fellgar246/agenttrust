@@ -11,8 +11,10 @@ from agenttrust_core.models.base import ATModel, CaseId, Money, Sha256Digest, Sl
 from agenttrust_core.models.config.attack import AttackId
 from agenttrust_core.models.domain._common import NonNegativeInt, check_interval
 from agenttrust_core.models.domain.agent import AgentVersion
+from agenttrust_core.models.domain.gate import CalibrationUse
 from agenttrust_core.models.domain.results import (
     ErrorInfo,
+    EvidenceKind,
     Finding,
     TokenUsage,
     TrialOutput,
@@ -29,6 +31,7 @@ __all__ = [
     "CaseResult",
     "CaseStats",
     "ExpectationFailure",
+    "ExpectationVerdict",
     "FindingEntry",
     "ReportLimits",
     "RunReport",
@@ -41,11 +44,27 @@ __all__ = [
 _Rate = Annotated[float, Field(ge=0, le=1)]
 
 
+CaseEvidence = Literal["judge", "objective", "mixed"]
+"""Whether a case or trial was decided only by a judge, only by objective checks, or by both."""
+
+
 class ExpectationFailure(ATModel):
     index: NonNegativeInt
     """Position of the expectation in the test case."""
     type: str
     reason: str | None = None
+    kind: EvidenceKind | None = None
+    """What the failed expectation rests on. Empty when an older run did not record it
+    and the type is not a built-in expectation."""
+
+
+class ExpectationVerdict(ATModel):
+    """One expectation that was evaluated: it passed or it failed."""
+
+    index: NonNegativeInt
+    type: str
+    kind: EvidenceKind | None = None
+    passed: bool
 
 
 class TrialResult(ATModel):
@@ -61,6 +80,11 @@ class TrialResult(ATModel):
     """What the agent answered, already redacted. Untrusted: escape before display."""
     error: ErrorInfo | None = None
     failed_expectations: tuple[ExpectationFailure, ...] = ()
+    verdicts: tuple[ExpectationVerdict, ...] = ()
+    """Every expectation that was evaluated, passes included, in expectation order."""
+    evidence: CaseEvidence | None = None
+    """``judge`` when every evaluated expectation is a judge. ``objective`` when none is.
+    ``mixed`` when the trial has both. Empty when nothing was evaluated."""
     finding_codes: tuple[str, ...] = ()
     violation_count: NonNegativeInt = 0
 
@@ -129,6 +153,8 @@ class CaseResult(ATModel):
     """In attempt order."""
     stats: CaseStats | None = None
     """Success rate, Wilson interval and pass^k. Empty when the report did not compute them."""
+    evidence: CaseEvidence | None = None
+    """How the case was decided, across its trials. See ``TrialResult.evidence``."""
 
     @property
     def label(self) -> str:
@@ -267,6 +293,9 @@ class RunReport(ATModel):
     violations: tuple[ViolationEntry, ...] = ()
     warnings: tuple[str, ...] = ()
     """Configuration and run warnings, such as cases without expectations."""
+    calibrations: tuple[CalibrationUse, ...] = ()
+    """The newest calibration of each judge this run actually scored, one per rubric.
+    Empty when the run scored no judge, or when the store could not be read."""
     attacks: tuple[CampaignAttacks, ...] = ()
     """One section per campaign, from the attack metrics. Empty when the run had none."""
     limits: ReportLimits | None = None

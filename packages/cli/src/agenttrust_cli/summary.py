@@ -103,7 +103,14 @@ def _case_line(case: CaseResult) -> str:
             k=stats.k,
             pass_pow=stats.pass_pow_k,
         )
-    return text("run.summary.case", case=case.label, detail=detail)
+    line = text("run.summary.case", case=case.label, detail=detail)
+    if case.evidence == "judge":
+        return line + text("run.summary.evidence.judge")
+    if case.evidence == "objective":
+        return line + text("run.summary.evidence.objective")
+    if case.evidence == "mixed":
+        return line + text("run.summary.evidence.mixed")
+    return line
 
 
 def _tag_lines(report: RunReport) -> tuple[str, ...]:

@@ -266,6 +266,7 @@ def scores(trial_id: st.SearchStrategy[str]) -> st.SearchStrategy[d.Score]:
         rationale=opt_text,
         confidence=st.none() | st.floats(min_value=0, max_value=1),
         judge=st.none() | judge_usages,
+        kind=st.none() | st.sampled_from(["deterministic", "trajectory", "judge"]),
     )
 
 

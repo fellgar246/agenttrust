@@ -31,6 +31,12 @@ from agenttrust_core.models.domain import (
 )
 from agenttrust_core.models.enums import FindingCategory, RunStatus, Severity, TrialStatus
 from agenttrust_core.models.trajectory import Step, Trajectory
+from agenttrust_core.reporting.calibration_status import (
+    CALIBRATIONS_UNREAD,
+    NO_JUDGE_SCORED,
+    calibration_limit,
+)
+from agenttrust_core.reporting.evidence import evidence_sentence, kind_label
 from agenttrust_core.reporting.formatting import (
     format_count,
     format_duration_ms,
@@ -187,6 +193,7 @@ class _CaseRow:
     findings: int
     violations: int
     failed: bool
+    evidence: str | None = None
 
 
 @dataclass(frozen=True)
@@ -201,6 +208,15 @@ class _StepRow:
 
 
 @dataclass(frozen=True)
+class _VerdictLine:
+    index: int
+    type: str
+    kind_label: str
+    outcome: str
+    reason: str | None
+
+
+@dataclass(frozen=True)
 class _TraceView:
     anchor: str
     title: str
@@ -208,7 +224,8 @@ class _TraceView:
     label: str
     open: bool
     trial: TrialResult
-    expectations: tuple[str, ...]
+    verdicts: tuple[_VerdictLine, ...]
+    evidence: str | None
     steps: tuple[_StepRow, ...] | None
     hidden_steps: int = 0
     trace_ref: str | None = None
@@ -403,6 +420,38 @@ def _step_row(trial_id: str, step: Step) -> _StepRow:
     )
 
 
+def _verdict_lines(trial: TrialResult) -> tuple[_VerdictLine, ...]:
+    reasons = {failure.index: failure.reason for failure in trial.failed_expectations}
+    return tuple(
+        _VerdictLine(
+            index=verdict.index,
+            type=verdict.type,
+            kind_label=kind_label(verdict.kind),
+            outcome="failed" if not verdict.passed else "passed",
+            reason=reasons.get(verdict.index) if not verdict.passed else None,
+        )
+        for verdict in trial.verdicts
+    )
+
+
+def _limit_notes(report: RunReport) -> tuple[str, ...]:
+    if report.limits is not None and report.limits.notes:
+        return report.limits.notes
+    notes = [
+        "Task metrics use a case bootstrap. pass@k, pass^k and the flaky rate use a "
+        "Wilson interval over cases. Counts have no interval.",
+        "The recall of the platform's detectors is not published yet, so a clean "
+        "result does not prove the absence of a failure.",
+    ]
+    if report.calibrations:
+        notes.extend(calibration_limit(item) for item in report.calibrations)
+    elif CALIBRATIONS_UNREAD in report.warnings:
+        notes.append(CALIBRATIONS_UNREAD)
+    else:
+        notes.append(NO_JUDGE_SCORED)
+    return tuple(notes)
+
+
 def _traces(report: RunReport, trajectories: Mapping[str, Trajectory]) -> tuple[_TraceView, ...]:
     views = []
     for suite in report.suites:
@@ -425,11 +474,8 @@ def _traces(report: RunReport, trajectories: Mapping[str, Trajectory]) -> tuple[
                         label=label,
                         open=trial.status is not TrialStatus.PASSED,
                         trial=trial,
-                        expectations=tuple(
-                            f"Expectation {f.index} ({f.type})"
-                            + (f": {f.reason}" if f.reason else "")
-                            for f in trial.failed_expectations
-                        ),
+                        verdicts=_verdict_lines(trial),
+                        evidence=evidence_sentence(trial.evidence, scope="trial"),
                         steps=steps,
                         hidden_steps=hidden,
                         trace_ref=trial.trace_ref,
@@ -551,6 +597,7 @@ def _view(report: RunReport, trajectories: Mapping[str, Trajectory], now: dateti
                     findings=sum(len(t.finding_codes) for t in case.trials),
                     violations=sum(t.violation_count for t in case.trials),
                     failed=case.counts.failed + case.counts.timeout > 0,
+                    evidence=evidence_sentence(case.evidence, scope="case"),
                 )
             )
 
@@ -559,17 +606,7 @@ def _view(report: RunReport, trajectories: Mapping[str, Trajectory], now: dateti
         report.findings,
         key=lambda e: (_SEVERITY_ORDER.index(e.finding.severity), e.finding.code, e.case_id),
     )
-    limits = (
-        report.limits.notes
-        if report.limits is not None and report.limits.notes
-        else (
-            "Task metrics use a case bootstrap. pass@k, pass^k and the flaky rate use a "
-            "Wilson interval over cases. Counts have no interval.",
-            "The recall of the platform's detectors is not published yet, so a clean "
-            "result does not prove the absence of a failure.",
-            "No LLM judge calibration is reported.",
-        )
-    )
+    limits = _limit_notes(report)
     return _View(
         report=report,
         run_state=run_state,
