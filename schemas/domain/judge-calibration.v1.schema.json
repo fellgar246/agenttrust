@@ -62,7 +62,7 @@
         }
       ],
       "default": null,
-      "description": "Labeled examples the judge answered. An example with no answer is not included.",
+      "description": "Labeled examples the judge answered.\n\nAn example with no verdict, and one the judge did not answer, are not included.",
       "title": "Examples"
     },
     "id": {

@@ -176,3 +176,18 @@ def test_a_trial_must_show_the_parts_the_rubric_shows(tmp_path: Path) -> None:
     result = load_project(root, LoadOptions(environ={}, dotenv=False))
     assert result.project is None
     assert any(issue.code == IssueCode.INVALID_VALUE for issue in result.issues)
+
+
+def test_an_unlabeled_example_loads_with_no_verdict(tmp_path: Path) -> None:
+    root = _write(
+        tmp_path,
+        {"rubrics/quality.yaml": _RUBRIC, "calibrations/rubrics/quality/labels.yaml": _LABELS},
+    )
+    path = root / "calibrations" / "rubrics" / "quality" / "labels.yaml"
+    omitted = _LABELS.replace("    passed: true\n", "")
+    for text in (_LABELS.replace("passed: true", "passed: null"), omitted):
+        path.write_text(text, encoding="utf-8")
+        result = load_project(root, LoadOptions(environ={}, dotenv=False))
+        assert result.project is not None
+        labels = result.project.calibrations["calibrations/rubrics/quality/labels.yaml"].model
+        assert labels.examples[0].passed is None

@@ -59,6 +59,16 @@ before 1.0, a minor version may change a contract, and its notes say so.
   gate that uses `judge_score` reads that derived state.
   [docs/reference/judges.md](docs/reference/judges.md) describes the file, the command
   and why kappa is not accuracy.
+- `passed` on a calibration example may be omitted or null. That example is not
+  labeled yet: `agenttrust judge calibrate` does not send it to the judge and does not
+  count it. `agenttrust judge label` asks for the unlabeled examples and saves each
+  verdict as it goes. A gate summary that consulted a calibration now includes the
+  95% interval when both bounds were stored.
+  [docs/guides/judges.md](docs/guides/judges.md) is the workflow. The LangGraph example
+  ships an unlabeled refund dataset at
+  `examples/langgraph-support/calibrations/rubrics/refund_quality/labels.yaml`; its
+  calibration cassettes are not recorded yet, and CI replays them only once that
+  directory has files.
 - Breaking: a calibration's `judge` is the judge's name in the project (`default`), not
   the model's name. The configured model name is stored as `judge_model`, and that is
   what a later read compares. Kappa and its interval are in [-1, 1]. A record written

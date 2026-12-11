@@ -2,7 +2,7 @@
   "$defs": {
     "CalibrationExample": {
       "additionalProperties": false,
-      "description": "One frozen trial and the human verdict for it.",
+      "description": "One frozen trial and, once someone has labeled it, the human verdict.",
       "properties": {
         "id": {
           "description": "Unique in the file. The judge's cassette for this example uses this id.",
@@ -11,9 +11,17 @@
           "type": "string"
         },
         "passed": {
-          "description": "The human verdict: true when the trial passes.",
-          "title": "Passed",
-          "type": "boolean"
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The human verdict, or null when this example has not been labeled yet.\n\n`agenttrust judge calibrate` skips an example whose verdict is null. It does\nnot send that trial to the judge and does not count it.",
+          "title": "Passed"
         },
         "trial": {
           "$ref": "#/$defs/ShownTrial",
@@ -22,8 +30,7 @@
       },
       "required": [
         "id",
-        "trial",
-        "passed"
+        "trial"
       ],
       "title": "CalibrationExample",
       "type": "object"

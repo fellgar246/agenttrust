@@ -562,7 +562,7 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "benchmark.not_measured.none": "none",
         "benchmark.result": "Result: {path}",
         # judge
-        "judge.help": "Calibrate an LLM judge against human labels.",
+        "judge.help": "Label trials and calibrate an LLM judge against those labels.",
         "judge.calibrate.help": (
             "Run a judge over a label dataset, measure Cohen's kappa and its 95% interval, "
             "and store the calibration. Exit code 0 when the calibration is stored (whether "
@@ -601,7 +601,33 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
             "kappa undefined\naccuracy {accuracy}\nexamples {examples}\nstate {state}"
         ),
         "judge.calibrate.unanswered": "not scored: {example}: {reason}",
+        "judge.calibrate.unlabeled": "not labeled: {example}",
         "judge.calibrate.wrote": "calibration {id}",
+        "judge.label.help": (
+            "Walk the examples that have no verdict, show the trial and the rubric, and "
+            "record pass or fail after each answer. Skip leaves the example unlabeled. "
+            "Quit stops; answers already given stay in the file. Exit code 0 when the "
+            "file is unchanged or updated, 1 when the project, the rubric or the labels "
+            "are invalid."
+        ),
+        "judge.label.rubric": (
+            "Rubric file, as an llm_judge expectation names it. Optional when the "
+            "project has one label file."
+        ),
+        "judge.label.prompt": "pass, fail, skip or quit",
+        "judge.label.again": "answer p, f, s or q",
+        "judge.label.example": "example {id} ({index} of {total} unlabeled)",
+        "judge.label.criteria": "criteria",
+        "judge.label.criterion": "  {id}: {question}",
+        "judge.label.trial": "trial",
+        "judge.label.saved": "saved {id}: {verdict}",
+        "judge.label.skipped": "skipped {id}",
+        "judge.label.quit": "stopped; {remaining} unlabeled",
+        "judge.label.done": "every example has a verdict",
+        "judge.label.left": "{count} unlabeled",
+        "judge.label.none": "this project has no label file",
+        "judge.label.which": "name the rubric; this project has more than one label file",
+        "judge.label.which.item": "  {path}",
         # environment errors (exit code 2)
         "error.prefix": "error: ",
         "error.project_not_found": "no agenttrust.yaml found in {path} or any parent directory",

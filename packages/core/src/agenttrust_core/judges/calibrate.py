@@ -45,6 +45,8 @@ class CalibrationRun:
     """
     unanswered: tuple[tuple[str, str], ...]
     """``(example id, reason)`` for examples the judge did not answer."""
+    unlabeled: tuple[str, ...] = ()
+    """Example ids with no human verdict. They are not sent to the judge."""
 
 
 def _state(
@@ -71,7 +73,10 @@ def run_calibration(
     judge: str,
     redactor: Redactor | None = None,
 ) -> CalibrationRun:
-    """Score every example and build the calibration record. It does not store it.
+    """Score every labeled example and build the calibration record. It does not store it.
+
+    An example whose ``passed`` is null is skipped: the judge is not called, and the
+    example is not part of the count, the accuracy or kappa.
 
     ``judge`` is the judge's name in the project. The record's ``judge_model`` is the
     model name configured for that judge, which is also what a later read compares
@@ -84,7 +89,11 @@ def run_calibration(
     human: list[bool] = []
     judged: list[bool] = []
     unanswered: list[tuple[str, str]] = []
+    unlabeled: list[str] = []
     for example in labels.examples:
+        if example.passed is None:
+            unlabeled.append(example.id)
+            continue
         verdict = judges.score_shown(
             judge,
             rubric_path,
@@ -125,4 +134,5 @@ def run_calibration(
         ),
         accuracy=None if not human else agreed / len(human),
         unanswered=tuple(unanswered),
+        unlabeled=tuple(unlabeled),
     )

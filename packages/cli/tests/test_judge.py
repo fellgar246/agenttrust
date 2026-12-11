@@ -320,3 +320,33 @@ def test_a_project_that_does_not_load_exits_with_an_error(tmp_path: Path) -> Non
     (root / "agenttrust.yaml").write_text("version: [\n", encoding="utf-8")
     result = runner.invoke(app, ["judge", "calibrate", RUBRIC, "--project", str(root)])
     assert result.exit_code == 1
+
+
+def test_calibrate_skips_an_unlabeled_example(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    labels = _labels([("yes", True)]).replace(
+        "  - id: ex-0",
+        "\n".join(
+            [
+                "  - id: later",
+                "    passed: null",
+                "    trial:",
+                "      output:",
+                "        outcome: completed",
+                '        text: "later"',
+                "  - id: ex-0",
+            ]
+        ),
+        1,
+    )
+    root = _project(tmp_path, labels)
+    provider = FakeModelProvider(_matching)
+    _use(monkeypatch, provider)
+    result = runner.invoke(
+        app, ["judge", "calibrate", RUBRIC, "--project", str(root), "--no-color"]
+    )
+    assert result.exit_code == 0, result.output
+    assert "not labeled: later" in result.output
+    assert "examples 1" in result.output
+    assert len(provider.requests) == 1

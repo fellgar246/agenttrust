@@ -417,6 +417,15 @@ jobs:
       - run: uv sync
       - name: Build the runner image
         run: uv run python -m agenttrust_sandbox.images build
+      - name: Register the judge calibration from cassettes
+        run: |
+          dir=examples/langgraph-support/cassettes/v1/judges/calibration/rubrics/refund_quality
+          if [ ! -d "$dir" ] || [ -z "$(ls -A "$dir" 2>/dev/null)" ]; then
+            echo "No calibration cassettes yet; skipping the judge calibration."
+            exit 0
+          fi
+          uv run agenttrust judge calibrate rubrics/refund_quality.yaml \
+            --project examples/langgraph-support --model-mode replay --no-color
       - name: Replay the example and its attack campaign (no API key)
         run: |
           set +e

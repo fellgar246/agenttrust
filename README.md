@@ -20,6 +20,7 @@ yet: the `web_page`, `email`, `memory` and
 - Expectations a case can check: [`docs/reference/expectations.md`](docs/reference/expectations.md)
 - Failures found in every trial without an expectation: [`docs/reference/detectors.md`](docs/reference/detectors.md)
 - Rubrics scored by an LLM judge: [`docs/reference/judges.md`](docs/reference/judges.md)
+- How to write, label and calibrate a judge: [`docs/guides/judges.md`](docs/guides/judges.md)
 - Editor autocomplete for AgentTrust files: [`docs/guides/ide-autocomplete.md`](docs/guides/ide-autocomplete.md)
 - Gates in CI: [`docs/guides/ci-gate.md`](docs/guides/ci-gate.md)
 

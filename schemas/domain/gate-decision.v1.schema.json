@@ -17,6 +17,20 @@
           "default": null,
           "title": "Calibration Id"
         },
+        "ci_high": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ci High"
+        },
         "ci_low": {
           "anyOf": [
             {

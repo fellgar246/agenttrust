@@ -1,6 +1,8 @@
 # LLM judges
 
-An `llm_judge` expectation asks a model to score the trial against a rubric. Use it for
+An `llm_judge` expectation asks a model to score the trial against a rubric. The
+workflow from a rubric to a calibrated gate is in
+[the judge guide](../guides/judges.md). Use a judge for
 qualities that no deterministic check can read, such as whether a reply explains the next
 steps. Prefer an output or trajectory expectation whenever one can decide: those are
 exact, free and cannot be talked into a pass.
@@ -138,11 +140,21 @@ threshold: 0.8          # the judge passes when its weighted score is at least t
 description: Human labels for the refund rubric.   # for people; not part of the hash
 examples:
   - id: refund-happy
-    passed: true        # the human verdict
+    passed: true        # the human verdict; null until someone labels it
     trial:              # the trial as the judge is shown, already redacted
       output:
         outcome: completed
         text: Refunded 42 dollars, reference R-1001.
+```
+
+`passed` may be omitted or `null`. That example is not labeled yet.
+`agenttrust judge label` shows each unlabeled example, the criteria and the trial,
+and writes `true` or `false` after each answer. Skip leaves it null. Quit stops;
+answers already saved stay in the file, and the other lines are left as they were.
+Run it again to continue.
+
+```bash
+agenttrust judge label rubrics/refund_quality.yaml
 ```
 
 `trial` has the same shape the judge sees during a run. Include `input`, `output` and
@@ -150,7 +162,11 @@ examples:
 `trajectory`. On load, known project secrets are redacted again, and an example that
 still contains a possible secret is rejected. The secret is not printed.
 
-The command scores each example with the same judge a run uses, including its cache
+`agenttrust judge calibrate` does not send an unlabeled example to the judge and does
+not count it. Label the file before recording: a later verdict changes the dataset
+hash, and a calibration stored against the old file is stale when it is read.
+
+The command scores each labeled example with the same judge a run uses, including its cache
 and its cassettes. A calibration cassette is
 `<cassettes>/judges/calibration/<rubric>/<example>.jsonl`, under the same lock as the
 agent's cassettes. An example the judge does not answer is printed and left out of
@@ -170,11 +186,13 @@ version a provider reports after the call is not what a later read compares.
 | `uncalibrated` | Fewer than 100 examples (`insufficient_labels`), kappa under 0.6 (`low_agreement`), or kappa undefined (`undefined_kappa`). |
 | `stale` | Not stored. Derived when the record is read, if the rubric text, the configured model name or the label dataset has changed. |
 
-A gate that uses `judge_score` reads this derived state. A stale or uncalibrated judge
-is not trusted: the condition warns (or fails, when `on_uncalibrated_judge` is `fail`)
-even if the score itself would pass. `use_ci_lower_bound` defaults to true, so a judge
-that is `calibrated` on its point kappa can still warn when the lower bound of the
-interval is under `min_kappa` (0.6). A gate that should follow the point estimate sets
+A gate that uses `judge_score` reads this derived state. The summary lists each
+calibration the gate consulted: the rubric, the state, the kappa and, when both
+bounds were stored, the 95% interval. A stale or uncalibrated judge is not trusted:
+the condition warns (or fails, when `on_uncalibrated_judge` is `fail`) even if the
+score itself would pass. `use_ci_lower_bound` defaults to true, so a judge that is
+`calibrated` on its point kappa can still warn when the lower bound of the interval
+is under `min_kappa` (0.6). A gate that should follow the point estimate sets
 `use_ci_lower_bound: false`.
 
 The command exits 0 when the calibration is stored, whether or not the judge is

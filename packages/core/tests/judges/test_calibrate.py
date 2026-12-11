@@ -244,6 +244,29 @@ def test_the_judge_is_shown_the_redacted_trial(tmp_path: Path) -> None:
     assert result.record.examples == 1
 
 
+def test_an_unlabeled_example_is_not_sent_to_the_judge(tmp_path: Path) -> None:
+    labeled = _labels([("yes", True)])
+    extra = "\n".join(
+        [
+            "  - id: later",
+            "    passed: null",
+            "    trial:",
+            "      output:",
+            "        outcome: completed",
+            '        text: "later"',
+            "  - id: ex-0",
+        ]
+    )
+    project = _project(tmp_path, labeled.replace("  - id: ex-0", extra, 1))
+    provider = FakeModelProvider(_always_pass)
+    judges = Judges(project, mode="live", providers={"fake": provider})
+    labels = next(iter(project.calibrations.values())).model
+    result = run_calibration(judges, project, RUBRIC, labels, judge="default")
+    assert result.unlabeled == ("later",)
+    assert result.record.examples == 1
+    assert len(provider.requests) == 1
+
+
 @pytest.mark.parametrize(
     ("name", "rubric", "reason"),
     [

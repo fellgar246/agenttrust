@@ -383,12 +383,21 @@ def calibration_uses(draw: st.DrawFn) -> d.CalibrationUse:
             | st.floats(min_value=-1, max_value=kappa, allow_nan=False, allow_infinity=False)
         )
     )
+    ci_high = (
+        None
+        if kappa is None
+        else draw(
+            st.none()
+            | st.floats(min_value=kappa, max_value=1, allow_nan=False, allow_infinity=False)
+        )
+    )
     return d.CalibrationUse(
         rubric=draw(short_text),
         judge=draw(short_text),
         state=draw(calibration_states),
         kappa=kappa,
         ci_low=ci_low,
+        ci_high=ci_high,
         calibration_id=draw(st.none() | ids("cal")),
     )
 

@@ -10,8 +10,15 @@ from builders import project_for
 from experiment_runs import TrialSpec, make_run, persist
 
 from agenttrust_core.gates import check_gate, render_gate_junit, render_summary, render_text
+from agenttrust_core.gates.summary import _calibration_line
 from agenttrust_core.models.config import GateFile, ThresholdCondition
-from agenttrust_core.models.domain import ConditionResult, Finding, FindingCount, GateDecision
+from agenttrust_core.models.domain import (
+    CalibrationUse,
+    ConditionResult,
+    Finding,
+    FindingCount,
+    GateDecision,
+)
 from agenttrust_core.models.enums import (
     ConditionOutcome,
     FindingCategory,
@@ -293,3 +300,25 @@ def test_text_and_summary_cite_the_experiment_and_a_condition_without_a_reason()
     assert f"Experiment: `{decision.experiment_id}`" in render_summary(decision)
     line = next(item for item in render_text(decision).splitlines() if item.startswith("rate "))
     assert line.endswith("expected >= 0.9")
+
+
+def test_the_calibration_line_includes_the_interval_when_both_bounds_exist() -> None:
+    full = CalibrationUse(
+        rubric="rubrics/refund_quality.yaml",
+        judge="default",
+        state="calibrated",
+        kappa=0.81,
+        ci_low=0.64,
+        ci_high=0.91,
+    )
+    assert _calibration_line(full) == (
+        "rubrics/refund_quality.yaml calibrated kappa 0.81 (95% CI 0.64 to 0.91)"
+    )
+    point = full.model_copy(update={"ci_low": None, "ci_high": None})
+    assert _calibration_line(point) == "rubrics/refund_quality.yaml calibrated kappa 0.81"
+    lower_only = full.model_copy(update={"ci_high": None})
+    assert _calibration_line(lower_only) == "rubrics/refund_quality.yaml calibrated kappa 0.81"
+    bare = full.model_copy(
+        update={"kappa": None, "ci_low": None, "ci_high": None, "state": "uncalibrated"}
+    )
+    assert _calibration_line(bare) == "rubrics/refund_quality.yaml uncalibrated kappa -"

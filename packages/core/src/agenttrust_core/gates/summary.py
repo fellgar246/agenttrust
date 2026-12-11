@@ -163,4 +163,9 @@ def _single_line(value: str) -> str:
 
 def _calibration_line(item: CalibrationUse) -> str:
     kappa = "-" if item.kappa is None else format_number(item.kappa)
-    return _single_line(f"{item.rubric} {item.state} kappa {kappa}")
+    line = f"{item.rubric} {item.state} kappa {kappa}"
+    if item.ci_low is not None and item.ci_high is not None:
+        low = format_number(item.ci_low)
+        high = format_number(item.ci_high)
+        line = f"{line} (95% CI {low} to {high})"
+    return _single_line(line)

@@ -392,6 +392,13 @@ def test_a_calibration_use_rejects_a_lower_bound_above_kappa() -> None:
         d.CalibrationUse(rubric="r", judge="j", state="calibrated", kappa=0.5, ci_low=0.6)
 
 
+def test_a_calibration_use_rejects_an_upper_bound_below_kappa() -> None:
+    with pytest.raises(ValidationError, match="ci_high cannot be below kappa"):
+        d.CalibrationUse(
+            rubric="r", judge="j", state="calibrated", kappa=0.5, ci_low=0.2, ci_high=0.4
+        )
+
+
 def _calibration(**fields: Any) -> d.JudgeCalibrationRecord:
     values: dict[str, Any] = {
         "id": new_id("cal"),

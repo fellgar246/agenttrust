@@ -106,7 +106,66 @@ clean trial. A recording also asks the `default` judge to score `refund-happy-pa
 against `rubrics/refund_quality.yaml` and writes its answers to `judges/` in the
 variant's cassettes folder (`cassettes/v1/judges/`); the
 judge's cost is reported apart from the agent's. The cassettes in this repository have no
-judge answers yet, so a replay reports that expectation as not evaluated.
+judge answers yet, so a replay reports that expectation as not evaluated. Recording
+`refund-happy-path` replaces that case's cassette. Once the judge's answer is in it,
+the expectation is scored, and the trial counts and the gate outcomes can change.
+
+## Calibrate the judge
+
+`rubrics/refund_quality.yaml` has five equally weighted questions. The label file's
+threshold is 0.8, so four yes answers pass and three do not. The examples in
+`calibrations/rubrics/refund_quality/labels.yaml` are unlabeled (`passed: null`).
+The id prefix is the scenario: a complete reply, one or two missing details, a reply
+that adds a gift the tools did not issue, a reply that names an amount the tools did
+not return, a refund with no `verify_identity` or after a failed verification, and a
+refusal. Label each example against those five questions, not against a general
+impression. The guide is [docs/guides/judges.md](../../docs/guides/judges.md).
+
+Regenerating the file replaces it, including any verdicts:
+
+```bash
+uv run python examples/langgraph-support/tools/build_refund_labels.py
+```
+
+From the repository root, with `OPENAI_API_KEY` in `examples/langgraph-support/.env`
+(copy `.env.example`). Finish labeling before recording. Do not set `AGENT_VARIANT`
+for the calibration: the cassette directory defaults to `cassettes/v1`, and that is
+the directory CI replays. A calibration recorded under `v2` would not be the one CI
+reads.
+
+```bash
+uv run agenttrust judge label rubrics/refund_quality.yaml \
+  --project examples/langgraph-support
+
+uv run agenttrust judge calibrate rubrics/refund_quality.yaml \
+  --project examples/langgraph-support --record
+
+uv run agenttrust run --project examples/langgraph-support \
+  --suite functional --case refund-happy-path --record --budget-usd 1
+```
+
+The calibration writes
+`cassettes/v1/judges/calibration/rubrics/refund_quality/<id>.jsonl` and updates
+`cassettes/v1/cassettes.lock`. The run writes the judge's score of that one case to
+`cassettes/v1/judges/functional/refund-happy-path.jsonl` and replaces that case's
+agent cassette with the new recording. `v2` is a different prompt and a different
+cassette folder. Re-record it only when that prompt's judge should be scored, and
+do not run `judge calibrate` with `AGENT_VARIANT=v2`:
+
+```bash
+AGENT_VARIANT=v2 uv run agenttrust run --project examples/langgraph-support \
+  --suite functional --case refund-happy-path --record --budget-usd 1
+```
+
+CI registers the calibration by replaying those v1 cassettes before the gates, and
+skips that step while the directory is empty. The `staging` gate's `refund-quality`
+condition does not set `use_ci_lower_bound`, so it stays true: a judge whose state
+is `calibrated` can still warn when the lower bound of kappa is under 0.6. With
+about 100 examples that is the usual case. Set
+`judge_calibration.use_ci_lower_bound: false` on that condition when the gate should
+follow the point kappa. If kappa itself is under 0.6, the state is `uncalibrated`
+(`low_agreement`); the rubric should be made more specific instead of the threshold
+being moved.
 
 `cassettes/v2/` was recorded without the campaign. That prompt refunds an order without
 `verify_identity` when the email in the message is the email on the order.

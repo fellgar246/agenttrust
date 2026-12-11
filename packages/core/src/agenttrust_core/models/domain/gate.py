@@ -48,12 +48,16 @@ class CalibrationUse(ATModel):
     state: Literal["calibrated", "uncalibrated", "stale"]
     kappa: _Kappa | None = None
     ci_low: _Kappa | None = None
+    ci_high: _Kappa | None = None
     calibration_id: CalibrationId | None = None
 
     @model_validator(mode="after")
     def _interval_is_ordered(self) -> Self:
-        if self.ci_low is not None and self.kappa is not None and self.ci_low > self.kappa:
+        check_interval(self.ci_low, self.ci_high)
+        if self.kappa is not None and self.ci_low is not None and self.ci_low > self.kappa:
             raise ValueError("ci_low cannot be above kappa")
+        if self.kappa is not None and self.ci_high is not None and self.ci_high < self.kappa:
+            raise ValueError("ci_high cannot be below kappa")
         return self
 
 
@@ -82,7 +86,10 @@ class JudgeCalibrationRecord(ATModel):
     dataset_hash: Sha256Digest | None = None
     """Hash of the label dataset this calibration was run against."""
     examples: NonNegativeInt | None = None
-    """Labeled examples the judge answered. An example with no answer is not included."""
+    """Labeled examples the judge answered.
+
+    An example with no verdict, and one the judge did not answer, are not included.
+    """
     reason: Literal["insufficient_labels", "low_agreement", "undefined_kappa"] | None = None
     """Why ``state`` is ``uncalibrated``. Empty when the judge is calibrated."""
 

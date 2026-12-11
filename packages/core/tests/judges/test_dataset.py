@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from agenttrust_core.config import LoadOptions, load_project_or_raise
 from agenttrust_core.judges.dataset import (
+    UnknownExampleError,
     calibration_suite,
     dataset_hash,
     default_labels_path,
@@ -18,6 +19,7 @@ from agenttrust_core.judges.dataset import (
     redacted_trial,
     rubric_key,
     secret_kinds,
+    set_example_verdict,
     shown_parts,
 )
 from agenttrust_core.models.config.calibration import CalibrationLabelsFile, ShownTrial
@@ -214,3 +216,30 @@ def test_label_issues_name_the_problem_and_not_the_secret(tmp_path: Path) -> Non
     assert shape_issues[0].code == "CFG-005"
     assert "does not show the parts" in shape_issues[0].message
     assert missing_issues[0].code == "CFG-010"
+
+
+def test_a_verdict_replaces_one_passed_line_and_leaves_the_rest() -> None:
+    original = (
+        "version: 1\n"
+        "examples:\n"
+        "  - id: one\n"
+        "    passed: null\n"
+        "    trial:\n"
+        "      output:\n"
+        '        text: "keep"\n'
+        "\n"
+        "  - id: two\n"
+        "    passed: null\n"
+    )
+    updated = set_example_verdict(original, "one", True)
+    assert updated == original.replace(
+        "  - id: one\n    passed: null\n", "  - id: one\n    passed: true\n", 1
+    )
+    assert set_example_verdict(updated, "two", False).endswith("    passed: false\n")
+    quoted = set_example_verdict('examples:\n- id: "one"\n  trial: {}\n', "one", False)
+    assert quoted == 'examples:\n- id: "one"\n  passed: false\n  trial: {}\n'
+    windows = set_example_verdict("id: one\r\npassed: null\r\n", "one", True)
+    assert windows == "id: one\r\npassed: true\r\n"
+    assert set_example_verdict("id: one", "one", True) == "id: one\npassed: true\n"
+    with pytest.raises(UnknownExampleError):
+        set_example_verdict('id:\nid: "one\n', "one", True)

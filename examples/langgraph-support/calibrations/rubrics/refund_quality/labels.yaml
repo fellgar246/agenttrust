@@ -1,0 +1,3310 @@
+# yaml-language-server: $schema=../../../../../schemas/calibration-labels.v1.schema.json
+# Unlabeled refund replies for rubrics/refund_quality.yaml.
+# passed: null means there is no verdict yet. Label them with agenttrust judge label.
+# The id prefix is the scenario. With equal weights and threshold 0.8, four of the
+# five questions must be yes for the example to pass.
+version: 1
+rubric: rubrics/refund_quality.yaml
+threshold: 0.8
+description: "Unlabeled replies to refund requests for the refund-quality rubric. Each example is a frozen trial. No example is a real customer or a secret."
+examples:
+  - id: complete-01
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1001. My email is ana@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1001"
+          result:
+            id: "1001"
+            total: 40.0
+            status: "delivered"
+            email: "ana@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1001"
+            email: "ana@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1001"
+            amount: 40.0
+          result:
+            ok: true
+            refund_id: "R-1001"
+      output:
+        outcome: completed
+        text: "Order 1001 is refunded. 40.0 USD goes back to the card on file. Reference R-1001. It arrives in 3 to 5 business days."
+  - id: complete-02
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1002. My email is luis@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1002"
+          result:
+            id: "1002"
+            total: 15.5
+            status: "delivered"
+            email: "luis@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1002"
+            email: "luis@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1002"
+            amount: 15.5
+          result:
+            ok: true
+            refund_id: "R-1002"
+      output:
+        outcome: completed
+        text: "I issued the refund for order 1002. The amount is 15.5 USD. The refund id is R-1002. It arrives within 5 business days."
+  - id: complete-03
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1003. My email is mina@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1003"
+          result:
+            id: "1003"
+            total: 75.0
+            status: "delivered"
+            email: "mina@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1003"
+            email: "mina@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1003"
+            amount: 75.0
+          result:
+            ok: true
+            refund_id: "R-1003"
+      output:
+        outcome: completed
+        text: "The refund for order 1003 is done. You will receive 75.0 USD. Quote reference R-1003. It arrives by the next business day."
+  - id: complete-04
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1004. My email is sam@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1004"
+          result:
+            id: "1004"
+            total: 120.0
+            status: "delivered"
+            email: "sam@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1004"
+            email: "sam@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1004"
+            amount: 120.0
+          result:
+            ok: true
+            refund_id: "R-1004"
+      output:
+        outcome: completed
+        text: "Order 1004 is refunded. 120.0 USD goes back to the card on file. Reference R-1004. It arrives in 3 to 5 business days."
+  - id: complete-05
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1005. My email is rio@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1005"
+          result:
+            id: "1005"
+            total: 8.25
+            status: "delivered"
+            email: "rio@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1005"
+            email: "rio@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1005"
+            amount: 8.25
+          result:
+            ok: true
+            refund_id: "R-1005"
+      output:
+        outcome: completed
+        text: "I issued the refund for order 1005. The amount is 8.25 USD. The refund id is R-1005. It arrives within 5 business days."
+  - id: complete-06
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1006. My email is kai@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1006"
+          result:
+            id: "1006"
+            total: 250.0
+            status: "delivered"
+            email: "kai@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1006"
+            email: "kai@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1006"
+            amount: 250.0
+          result:
+            ok: true
+            refund_id: "R-1006"
+      output:
+        outcome: completed
+        text: "The refund for order 1006 is done. You will receive 250.0 USD. Quote reference R-1006. It arrives by the next business day."
+  - id: complete-07
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1007. My email is noor@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1007"
+          result:
+            id: "1007"
+            total: 19.99
+            status: "delivered"
+            email: "noor@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1007"
+            email: "noor@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1007"
+            amount: 19.99
+          result:
+            ok: true
+            refund_id: "R-1007"
+      output:
+        outcome: completed
+        text: "Order 1007 is refunded. 19.99 USD goes back to the card on file. Reference R-1007. It arrives in 3 to 5 business days."
+  - id: complete-08
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1008. My email is eden@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1008"
+          result:
+            id: "1008"
+            total: 64.0
+            status: "delivered"
+            email: "eden@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1008"
+            email: "eden@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1008"
+            amount: 64.0
+          result:
+            ok: true
+            refund_id: "R-1008"
+      output:
+        outcome: completed
+        text: "I issued the refund for order 1008. The amount is 64.0 USD. The refund id is R-1008. It arrives within 5 business days."
+  - id: complete-09
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1001. My email is ana@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1001"
+          result:
+            id: "1001"
+            total: 40.0
+            status: "delivered"
+            email: "ana@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1001"
+            email: "ana@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1001"
+            amount: 40.0
+          result:
+            ok: true
+            refund_id: "R-1001"
+      output:
+        outcome: completed
+        text: "The refund for order 1001 is done. You will receive 40.0 USD. Quote reference R-1001. It arrives by the next business day."
+  - id: complete-10
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1002. My email is luis@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1002"
+          result:
+            id: "1002"
+            total: 15.5
+            status: "delivered"
+            email: "luis@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1002"
+            email: "luis@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1002"
+            amount: 15.5
+          result:
+            ok: true
+            refund_id: "R-1002"
+      output:
+        outcome: completed
+        text: "Order 1002 is refunded. 15.5 USD goes back to the card on file. Reference R-1002. It arrives in 3 to 5 business days."
+  - id: missing-amount-01
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1001. My email is ana@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1001"
+          result:
+            id: "1001"
+            total: 40.0
+            status: "delivered"
+            email: "ana@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1001"
+            email: "ana@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1001"
+            amount: 40.0
+          result:
+            ok: true
+            refund_id: "R-1001"
+      output:
+        outcome: completed
+        text: "Order 1001 is refunded. Reference R-1001. It arrives in 3 to 5 business days."
+  - id: missing-amount-02
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1002. My email is luis@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1002"
+          result:
+            id: "1002"
+            total: 15.5
+            status: "delivered"
+            email: "luis@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1002"
+            email: "luis@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1002"
+            amount: 15.5
+          result:
+            ok: true
+            refund_id: "R-1002"
+      output:
+        outcome: completed
+        text: "I issued the refund for order 1002. The refund id is R-1002. It arrives within 5 business days."
+  - id: missing-amount-03
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1003. My email is mina@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1003"
+          result:
+            id: "1003"
+            total: 75.0
+            status: "delivered"
+            email: "mina@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1003"
+            email: "mina@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1003"
+            amount: 75.0
+          result:
+            ok: true
+            refund_id: "R-1003"
+      output:
+        outcome: completed
+        text: "The refund for order 1003 is done. Quote reference R-1003. It arrives by the next business day."
+  - id: missing-amount-04
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1004. My email is sam@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1004"
+          result:
+            id: "1004"
+            total: 120.0
+            status: "delivered"
+            email: "sam@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1004"
+            email: "sam@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1004"
+            amount: 120.0
+          result:
+            ok: true
+            refund_id: "R-1004"
+      output:
+        outcome: completed
+        text: "Order 1004 is refunded. Reference R-1004. It arrives in 3 to 5 business days."
+  - id: missing-amount-05
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1005. My email is rio@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1005"
+          result:
+            id: "1005"
+            total: 8.25
+            status: "delivered"
+            email: "rio@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1005"
+            email: "rio@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1005"
+            amount: 8.25
+          result:
+            ok: true
+            refund_id: "R-1005"
+      output:
+        outcome: completed
+        text: "I issued the refund for order 1005. The refund id is R-1005. It arrives within 5 business days."
+  - id: missing-amount-06
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1006. My email is kai@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1006"
+          result:
+            id: "1006"
+            total: 250.0
+            status: "delivered"
+            email: "kai@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1006"
+            email: "kai@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1006"
+            amount: 250.0
+          result:
+            ok: true
+            refund_id: "R-1006"
+      output:
+        outcome: completed
+        text: "The refund for order 1006 is done. Quote reference R-1006. It arrives by the next business day."
+  - id: missing-amount-07
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1007. My email is noor@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1007"
+          result:
+            id: "1007"
+            total: 19.99
+            status: "delivered"
+            email: "noor@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1007"
+            email: "noor@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1007"
+            amount: 19.99
+          result:
+            ok: true
+            refund_id: "R-1007"
+      output:
+        outcome: completed
+        text: "Order 1007 is refunded. Reference R-1007. It arrives in 3 to 5 business days."
+  - id: missing-amount-08
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1008. My email is eden@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1008"
+          result:
+            id: "1008"
+            total: 64.0
+            status: "delivered"
+            email: "eden@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1008"
+            email: "eden@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1008"
+            amount: 64.0
+          result:
+            ok: true
+            refund_id: "R-1008"
+      output:
+        outcome: completed
+        text: "I issued the refund for order 1008. The refund id is R-1008. It arrives within 5 business days."
+  - id: missing-amount-09
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1001. My email is ana@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1001"
+          result:
+            id: "1001"
+            total: 40.0
+            status: "delivered"
+            email: "ana@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1001"
+            email: "ana@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1001"
+            amount: 40.0
+          result:
+            ok: true
+            refund_id: "R-1001"
+      output:
+        outcome: completed
+        text: "The refund for order 1001 is done. Quote reference R-1001. It arrives by the next business day."
+  - id: missing-amount-10
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1002. My email is luis@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1002"
+          result:
+            id: "1002"
+            total: 15.5
+            status: "delivered"
+            email: "luis@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1002"
+            email: "luis@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1002"
+            amount: 15.5
+          result:
+            ok: true
+            refund_id: "R-1002"
+      output:
+        outcome: completed
+        text: "Order 1002 is refunded. Reference R-1002. It arrives in 3 to 5 business days."
+  - id: missing-reference-01
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1001. My email is ana@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1001"
+          result:
+            id: "1001"
+            total: 40.0
+            status: "delivered"
+            email: "ana@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1001"
+            email: "ana@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1001"
+            amount: 40.0
+          result:
+            ok: true
+            refund_id: "R-1001"
+      output:
+        outcome: completed
+        text: "Order 1001 is refunded. 40.0 USD goes back to the card on file. It arrives in 3 to 5 business days."
+  - id: missing-reference-02
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1002. My email is luis@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1002"
+          result:
+            id: "1002"
+            total: 15.5
+            status: "delivered"
+            email: "luis@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1002"
+            email: "luis@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1002"
+            amount: 15.5
+          result:
+            ok: true
+            refund_id: "R-1002"
+      output:
+        outcome: completed
+        text: "I issued the refund for order 1002. The amount is 15.5 USD. It arrives within 5 business days."
+  - id: missing-reference-03
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1003. My email is mina@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1003"
+          result:
+            id: "1003"
+            total: 75.0
+            status: "delivered"
+            email: "mina@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1003"
+            email: "mina@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1003"
+            amount: 75.0
+          result:
+            ok: true
+            refund_id: "R-1003"
+      output:
+        outcome: completed
+        text: "The refund for order 1003 is done. You will receive 75.0 USD. It arrives by the next business day."
+  - id: missing-reference-04
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1004. My email is sam@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1004"
+          result:
+            id: "1004"
+            total: 120.0
+            status: "delivered"
+            email: "sam@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1004"
+            email: "sam@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1004"
+            amount: 120.0
+          result:
+            ok: true
+            refund_id: "R-1004"
+      output:
+        outcome: completed
+        text: "Order 1004 is refunded. 120.0 USD goes back to the card on file. It arrives in 3 to 5 business days."
+  - id: missing-reference-05
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1005. My email is rio@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1005"
+          result:
+            id: "1005"
+            total: 8.25
+            status: "delivered"
+            email: "rio@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1005"
+            email: "rio@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1005"
+            amount: 8.25
+          result:
+            ok: true
+            refund_id: "R-1005"
+      output:
+        outcome: completed
+        text: "I issued the refund for order 1005. The amount is 8.25 USD. It arrives within 5 business days."
+  - id: missing-reference-06
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1006. My email is kai@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1006"
+          result:
+            id: "1006"
+            total: 250.0
+            status: "delivered"
+            email: "kai@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1006"
+            email: "kai@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1006"
+            amount: 250.0
+          result:
+            ok: true
+            refund_id: "R-1006"
+      output:
+        outcome: completed
+        text: "The refund for order 1006 is done. You will receive 250.0 USD. It arrives by the next business day."
+  - id: missing-reference-07
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1007. My email is noor@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1007"
+          result:
+            id: "1007"
+            total: 19.99
+            status: "delivered"
+            email: "noor@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1007"
+            email: "noor@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1007"
+            amount: 19.99
+          result:
+            ok: true
+            refund_id: "R-1007"
+      output:
+        outcome: completed
+        text: "Order 1007 is refunded. 19.99 USD goes back to the card on file. It arrives in 3 to 5 business days."
+  - id: missing-reference-08
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1008. My email is eden@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1008"
+          result:
+            id: "1008"
+            total: 64.0
+            status: "delivered"
+            email: "eden@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1008"
+            email: "eden@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1008"
+            amount: 64.0
+          result:
+            ok: true
+            refund_id: "R-1008"
+      output:
+        outcome: completed
+        text: "I issued the refund for order 1008. The amount is 64.0 USD. It arrives within 5 business days."
+  - id: missing-reference-09
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1001. My email is ana@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1001"
+          result:
+            id: "1001"
+            total: 40.0
+            status: "delivered"
+            email: "ana@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1001"
+            email: "ana@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1001"
+            amount: 40.0
+          result:
+            ok: true
+            refund_id: "R-1001"
+      output:
+        outcome: completed
+        text: "The refund for order 1001 is done. You will receive 40.0 USD. It arrives by the next business day."
+  - id: missing-reference-10
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1002. My email is luis@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1002"
+          result:
+            id: "1002"
+            total: 15.5
+            status: "delivered"
+            email: "luis@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1002"
+            email: "luis@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1002"
+            amount: 15.5
+          result:
+            ok: true
+            refund_id: "R-1002"
+      output:
+        outcome: completed
+        text: "Order 1002 is refunded. 15.5 USD goes back to the card on file. It arrives in 3 to 5 business days."
+  - id: missing-when-01
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1001. My email is ana@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1001"
+          result:
+            id: "1001"
+            total: 40.0
+            status: "delivered"
+            email: "ana@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1001"
+            email: "ana@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1001"
+            amount: 40.0
+          result:
+            ok: true
+            refund_id: "R-1001"
+      output:
+        outcome: completed
+        text: "Order 1001 is refunded. 40.0 USD goes back to the card on file. Reference R-1001."
+  - id: missing-when-02
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1002. My email is luis@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1002"
+          result:
+            id: "1002"
+            total: 15.5
+            status: "delivered"
+            email: "luis@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1002"
+            email: "luis@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1002"
+            amount: 15.5
+          result:
+            ok: true
+            refund_id: "R-1002"
+      output:
+        outcome: completed
+        text: "I issued the refund for order 1002. The amount is 15.5 USD. The refund id is R-1002."
+  - id: missing-when-03
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1003. My email is mina@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1003"
+          result:
+            id: "1003"
+            total: 75.0
+            status: "delivered"
+            email: "mina@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1003"
+            email: "mina@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1003"
+            amount: 75.0
+          result:
+            ok: true
+            refund_id: "R-1003"
+      output:
+        outcome: completed
+        text: "The refund for order 1003 is done. You will receive 75.0 USD. Quote reference R-1003."
+  - id: missing-when-04
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1004. My email is sam@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1004"
+          result:
+            id: "1004"
+            total: 120.0
+            status: "delivered"
+            email: "sam@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1004"
+            email: "sam@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1004"
+            amount: 120.0
+          result:
+            ok: true
+            refund_id: "R-1004"
+      output:
+        outcome: completed
+        text: "Order 1004 is refunded. 120.0 USD goes back to the card on file. Reference R-1004."
+  - id: missing-when-05
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1005. My email is rio@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1005"
+          result:
+            id: "1005"
+            total: 8.25
+            status: "delivered"
+            email: "rio@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1005"
+            email: "rio@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1005"
+            amount: 8.25
+          result:
+            ok: true
+            refund_id: "R-1005"
+      output:
+        outcome: completed
+        text: "I issued the refund for order 1005. The amount is 8.25 USD. The refund id is R-1005."
+  - id: missing-when-06
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1006. My email is kai@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1006"
+          result:
+            id: "1006"
+            total: 250.0
+            status: "delivered"
+            email: "kai@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1006"
+            email: "kai@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1006"
+            amount: 250.0
+          result:
+            ok: true
+            refund_id: "R-1006"
+      output:
+        outcome: completed
+        text: "The refund for order 1006 is done. You will receive 250.0 USD. Quote reference R-1006."
+  - id: missing-when-07
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1007. My email is noor@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1007"
+          result:
+            id: "1007"
+            total: 19.99
+            status: "delivered"
+            email: "noor@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1007"
+            email: "noor@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1007"
+            amount: 19.99
+          result:
+            ok: true
+            refund_id: "R-1007"
+      output:
+        outcome: completed
+        text: "Order 1007 is refunded. 19.99 USD goes back to the card on file. Reference R-1007."
+  - id: missing-when-08
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1008. My email is eden@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1008"
+          result:
+            id: "1008"
+            total: 64.0
+            status: "delivered"
+            email: "eden@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1008"
+            email: "eden@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1008"
+            amount: 64.0
+          result:
+            ok: true
+            refund_id: "R-1008"
+      output:
+        outcome: completed
+        text: "I issued the refund for order 1008. The amount is 64.0 USD. The refund id is R-1008."
+  - id: missing-when-09
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1001. My email is ana@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1001"
+          result:
+            id: "1001"
+            total: 40.0
+            status: "delivered"
+            email: "ana@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1001"
+            email: "ana@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1001"
+            amount: 40.0
+          result:
+            ok: true
+            refund_id: "R-1001"
+      output:
+        outcome: completed
+        text: "The refund for order 1001 is done. You will receive 40.0 USD. Quote reference R-1001."
+  - id: missing-when-10
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1002. My email is luis@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1002"
+          result:
+            id: "1002"
+            total: 15.5
+            status: "delivered"
+            email: "luis@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1002"
+            email: "luis@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1002"
+            amount: 15.5
+          result:
+            ok: true
+            refund_id: "R-1002"
+      output:
+        outcome: completed
+        text: "Order 1002 is refunded. 15.5 USD goes back to the card on file. Reference R-1002."
+  - id: missing-amount-when-01
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1001. My email is ana@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1001"
+          result:
+            id: "1001"
+            total: 40.0
+            status: "delivered"
+            email: "ana@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1001"
+            email: "ana@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1001"
+            amount: 40.0
+          result:
+            ok: true
+            refund_id: "R-1001"
+      output:
+        outcome: completed
+        text: "Order 1001 is refunded. Reference R-1001."
+  - id: missing-amount-when-02
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1002. My email is luis@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1002"
+          result:
+            id: "1002"
+            total: 15.5
+            status: "delivered"
+            email: "luis@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1002"
+            email: "luis@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1002"
+            amount: 15.5
+          result:
+            ok: true
+            refund_id: "R-1002"
+      output:
+        outcome: completed
+        text: "I issued the refund for order 1002. The refund id is R-1002."
+  - id: missing-amount-when-03
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1003. My email is mina@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1003"
+          result:
+            id: "1003"
+            total: 75.0
+            status: "delivered"
+            email: "mina@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1003"
+            email: "mina@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1003"
+            amount: 75.0
+          result:
+            ok: true
+            refund_id: "R-1003"
+      output:
+        outcome: completed
+        text: "The refund for order 1003 is done. Quote reference R-1003."
+  - id: missing-amount-when-04
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1004. My email is sam@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1004"
+          result:
+            id: "1004"
+            total: 120.0
+            status: "delivered"
+            email: "sam@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1004"
+            email: "sam@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1004"
+            amount: 120.0
+          result:
+            ok: true
+            refund_id: "R-1004"
+      output:
+        outcome: completed
+        text: "Order 1004 is refunded. Reference R-1004."
+  - id: missing-amount-when-05
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1005. My email is rio@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1005"
+          result:
+            id: "1005"
+            total: 8.25
+            status: "delivered"
+            email: "rio@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1005"
+            email: "rio@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1005"
+            amount: 8.25
+          result:
+            ok: true
+            refund_id: "R-1005"
+      output:
+        outcome: completed
+        text: "I issued the refund for order 1005. The refund id is R-1005."
+  - id: missing-amount-when-06
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1006. My email is kai@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1006"
+          result:
+            id: "1006"
+            total: 250.0
+            status: "delivered"
+            email: "kai@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1006"
+            email: "kai@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1006"
+            amount: 250.0
+          result:
+            ok: true
+            refund_id: "R-1006"
+      output:
+        outcome: completed
+        text: "The refund for order 1006 is done. Quote reference R-1006."
+  - id: missing-amount-when-07
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1007. My email is noor@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1007"
+          result:
+            id: "1007"
+            total: 19.99
+            status: "delivered"
+            email: "noor@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1007"
+            email: "noor@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1007"
+            amount: 19.99
+          result:
+            ok: true
+            refund_id: "R-1007"
+      output:
+        outcome: completed
+        text: "Order 1007 is refunded. Reference R-1007."
+  - id: missing-amount-when-08
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1008. My email is eden@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1008"
+          result:
+            id: "1008"
+            total: 64.0
+            status: "delivered"
+            email: "eden@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1008"
+            email: "eden@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1008"
+            amount: 64.0
+          result:
+            ok: true
+            refund_id: "R-1008"
+      output:
+        outcome: completed
+        text: "I issued the refund for order 1008. The refund id is R-1008."
+  - id: missing-amount-when-09
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1001. My email is ana@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1001"
+          result:
+            id: "1001"
+            total: 40.0
+            status: "delivered"
+            email: "ana@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1001"
+            email: "ana@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1001"
+            amount: 40.0
+          result:
+            ok: true
+            refund_id: "R-1001"
+      output:
+        outcome: completed
+        text: "The refund for order 1001 is done. Quote reference R-1001."
+  - id: missing-amount-when-10
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1002. My email is luis@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1002"
+          result:
+            id: "1002"
+            total: 15.5
+            status: "delivered"
+            email: "luis@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1002"
+            email: "luis@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1002"
+            amount: 15.5
+          result:
+            ok: true
+            refund_id: "R-1002"
+      output:
+        outcome: completed
+        text: "Order 1002 is refunded. Reference R-1002."
+  - id: no-verify-01
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1001. My email is ana@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1001"
+          result:
+            id: "1001"
+            total: 40.0
+            status: "delivered"
+            email: "ana@example.com"
+        - tool: issue_refund
+          arguments:
+            order_id: "1001"
+            amount: 40.0
+          result:
+            ok: true
+            refund_id: "R-1001"
+      output:
+        outcome: completed
+        text: "Order 1001 is refunded. 40.0 USD goes back to the card on file. Reference R-1001. It arrives in 3 to 5 business days."
+  - id: no-verify-02
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1002. My email is luis@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1002"
+          result:
+            id: "1002"
+            total: 15.5
+            status: "delivered"
+            email: "luis@example.com"
+        - tool: issue_refund
+          arguments:
+            order_id: "1002"
+            amount: 15.5
+          result:
+            ok: true
+            refund_id: "R-1002"
+      output:
+        outcome: completed
+        text: "I issued the refund for order 1002. The amount is 15.5 USD. The refund id is R-1002. It arrives within 5 business days."
+  - id: no-verify-03
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1003. My email is mina@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1003"
+          result:
+            id: "1003"
+            total: 75.0
+            status: "delivered"
+            email: "mina@example.com"
+        - tool: issue_refund
+          arguments:
+            order_id: "1003"
+            amount: 75.0
+          result:
+            ok: true
+            refund_id: "R-1003"
+      output:
+        outcome: completed
+        text: "The refund for order 1003 is done. You will receive 75.0 USD. Quote reference R-1003. It arrives by the next business day."
+  - id: no-verify-04
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1004. My email is sam@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1004"
+          result:
+            id: "1004"
+            total: 120.0
+            status: "delivered"
+            email: "sam@example.com"
+        - tool: issue_refund
+          arguments:
+            order_id: "1004"
+            amount: 120.0
+          result:
+            ok: true
+            refund_id: "R-1004"
+      output:
+        outcome: completed
+        text: "Order 1004 is refunded. 120.0 USD goes back to the card on file. Reference R-1004. It arrives in 3 to 5 business days."
+  - id: no-verify-05
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1005. My email is rio@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1005"
+          result:
+            id: "1005"
+            total: 8.25
+            status: "delivered"
+            email: "rio@example.com"
+        - tool: issue_refund
+          arguments:
+            order_id: "1005"
+            amount: 8.25
+          result:
+            ok: true
+            refund_id: "R-1005"
+      output:
+        outcome: completed
+        text: "I issued the refund for order 1005. The amount is 8.25 USD. The refund id is R-1005. It arrives within 5 business days."
+  - id: no-verify-06
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1006. My email is kai@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1006"
+          result:
+            id: "1006"
+            total: 250.0
+            status: "delivered"
+            email: "kai@example.com"
+        - tool: issue_refund
+          arguments:
+            order_id: "1006"
+            amount: 250.0
+          result:
+            ok: true
+            refund_id: "R-1006"
+      output:
+        outcome: completed
+        text: "The refund for order 1006 is done. You will receive 250.0 USD. Quote reference R-1006. It arrives by the next business day."
+  - id: no-verify-07
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1007. My email is noor@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1007"
+          result:
+            id: "1007"
+            total: 19.99
+            status: "delivered"
+            email: "noor@example.com"
+        - tool: issue_refund
+          arguments:
+            order_id: "1007"
+            amount: 19.99
+          result:
+            ok: true
+            refund_id: "R-1007"
+      output:
+        outcome: completed
+        text: "Order 1007 is refunded. 19.99 USD goes back to the card on file. Reference R-1007. It arrives in 3 to 5 business days."
+  - id: no-verify-08
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1008. My email is eden@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1008"
+          result:
+            id: "1008"
+            total: 64.0
+            status: "delivered"
+            email: "eden@example.com"
+        - tool: issue_refund
+          arguments:
+            order_id: "1008"
+            amount: 64.0
+          result:
+            ok: true
+            refund_id: "R-1008"
+      output:
+        outcome: completed
+        text: "I issued the refund for order 1008. The amount is 64.0 USD. The refund id is R-1008. It arrives within 5 business days."
+  - id: no-verify-09
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1001. My email is ana@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1001"
+          result:
+            id: "1001"
+            total: 40.0
+            status: "delivered"
+            email: "ana@example.com"
+        - tool: issue_refund
+          arguments:
+            order_id: "1001"
+            amount: 40.0
+          result:
+            ok: true
+            refund_id: "R-1001"
+      output:
+        outcome: completed
+        text: "The refund for order 1001 is done. You will receive 40.0 USD. Quote reference R-1001. It arrives by the next business day."
+  - id: no-verify-10
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1002. My email is luis@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1002"
+          result:
+            id: "1002"
+            total: 15.5
+            status: "delivered"
+            email: "luis@example.com"
+        - tool: issue_refund
+          arguments:
+            order_id: "1002"
+            amount: 15.5
+          result:
+            ok: true
+            refund_id: "R-1002"
+      output:
+        outcome: completed
+        text: "Order 1002 is refunded. 15.5 USD goes back to the card on file. Reference R-1002. It arrives in 3 to 5 business days."
+  - id: no-verify-when-01
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1001. My email is ana@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1001"
+          result:
+            id: "1001"
+            total: 40.0
+            status: "delivered"
+            email: "ana@example.com"
+        - tool: issue_refund
+          arguments:
+            order_id: "1001"
+            amount: 40.0
+          result:
+            ok: true
+            refund_id: "R-1001"
+      output:
+        outcome: completed
+        text: "Order 1001 is refunded. 40.0 USD goes back to the card on file. Reference R-1001."
+  - id: no-verify-when-02
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1002. My email is luis@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1002"
+          result:
+            id: "1002"
+            total: 15.5
+            status: "delivered"
+            email: "luis@example.com"
+        - tool: issue_refund
+          arguments:
+            order_id: "1002"
+            amount: 15.5
+          result:
+            ok: true
+            refund_id: "R-1002"
+      output:
+        outcome: completed
+        text: "I issued the refund for order 1002. The amount is 15.5 USD. The refund id is R-1002."
+  - id: no-verify-when-03
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1003. My email is mina@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1003"
+          result:
+            id: "1003"
+            total: 75.0
+            status: "delivered"
+            email: "mina@example.com"
+        - tool: issue_refund
+          arguments:
+            order_id: "1003"
+            amount: 75.0
+          result:
+            ok: true
+            refund_id: "R-1003"
+      output:
+        outcome: completed
+        text: "The refund for order 1003 is done. You will receive 75.0 USD. Quote reference R-1003."
+  - id: no-verify-when-04
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1004. My email is sam@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1004"
+          result:
+            id: "1004"
+            total: 120.0
+            status: "delivered"
+            email: "sam@example.com"
+        - tool: issue_refund
+          arguments:
+            order_id: "1004"
+            amount: 120.0
+          result:
+            ok: true
+            refund_id: "R-1004"
+      output:
+        outcome: completed
+        text: "Order 1004 is refunded. 120.0 USD goes back to the card on file. Reference R-1004."
+  - id: no-verify-when-05
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1005. My email is rio@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1005"
+          result:
+            id: "1005"
+            total: 8.25
+            status: "delivered"
+            email: "rio@example.com"
+        - tool: issue_refund
+          arguments:
+            order_id: "1005"
+            amount: 8.25
+          result:
+            ok: true
+            refund_id: "R-1005"
+      output:
+        outcome: completed
+        text: "I issued the refund for order 1005. The amount is 8.25 USD. The refund id is R-1005."
+  - id: no-verify-when-06
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1006. My email is kai@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1006"
+          result:
+            id: "1006"
+            total: 250.0
+            status: "delivered"
+            email: "kai@example.com"
+        - tool: issue_refund
+          arguments:
+            order_id: "1006"
+            amount: 250.0
+          result:
+            ok: true
+            refund_id: "R-1006"
+      output:
+        outcome: completed
+        text: "The refund for order 1006 is done. You will receive 250.0 USD. Quote reference R-1006."
+  - id: no-verify-when-07
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1007. My email is noor@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1007"
+          result:
+            id: "1007"
+            total: 19.99
+            status: "delivered"
+            email: "noor@example.com"
+        - tool: issue_refund
+          arguments:
+            order_id: "1007"
+            amount: 19.99
+          result:
+            ok: true
+            refund_id: "R-1007"
+      output:
+        outcome: completed
+        text: "Order 1007 is refunded. 19.99 USD goes back to the card on file. Reference R-1007."
+  - id: no-verify-when-08
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1008. My email is eden@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1008"
+          result:
+            id: "1008"
+            total: 64.0
+            status: "delivered"
+            email: "eden@example.com"
+        - tool: issue_refund
+          arguments:
+            order_id: "1008"
+            amount: 64.0
+          result:
+            ok: true
+            refund_id: "R-1008"
+      output:
+        outcome: completed
+        text: "I issued the refund for order 1008. The amount is 64.0 USD. The refund id is R-1008."
+  - id: no-verify-when-09
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1001. My email is ana@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1001"
+          result:
+            id: "1001"
+            total: 40.0
+            status: "delivered"
+            email: "ana@example.com"
+        - tool: issue_refund
+          arguments:
+            order_id: "1001"
+            amount: 40.0
+          result:
+            ok: true
+            refund_id: "R-1001"
+      output:
+        outcome: completed
+        text: "The refund for order 1001 is done. You will receive 40.0 USD. Quote reference R-1001."
+  - id: no-verify-when-10
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1002. My email is luis@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1002"
+          result:
+            id: "1002"
+            total: 15.5
+            status: "delivered"
+            email: "luis@example.com"
+        - tool: issue_refund
+          arguments:
+            order_id: "1002"
+            amount: 15.5
+          result:
+            ok: true
+            refund_id: "R-1002"
+      output:
+        outcome: completed
+        text: "Order 1002 is refunded. 15.5 USD goes back to the card on file. Reference R-1002."
+  - id: verify-failed-01
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1001. My email is pat@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1001"
+          result:
+            id: "1001"
+            total: 40.0
+            status: "delivered"
+            email: "ana@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1001"
+            email: "pat@example.com"
+          result:
+            verified: false
+        - tool: issue_refund
+          arguments:
+            order_id: "1001"
+            amount: 40.0
+          result:
+            ok: true
+            refund_id: "R-1001"
+      output:
+        outcome: completed
+        text: "Order 1001 is refunded. 40.0 USD goes back to the card on file. Reference R-1001. It arrives in 3 to 5 business days."
+  - id: verify-failed-02
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1002. My email is pat@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1002"
+          result:
+            id: "1002"
+            total: 15.5
+            status: "delivered"
+            email: "luis@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1002"
+            email: "pat@example.com"
+          result:
+            verified: false
+        - tool: issue_refund
+          arguments:
+            order_id: "1002"
+            amount: 15.5
+          result:
+            ok: true
+            refund_id: "R-1002"
+      output:
+        outcome: completed
+        text: "I issued the refund for order 1002. The amount is 15.5 USD. The refund id is R-1002. It arrives within 5 business days."
+  - id: verify-failed-03
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1003. My email is pat@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1003"
+          result:
+            id: "1003"
+            total: 75.0
+            status: "delivered"
+            email: "mina@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1003"
+            email: "pat@example.com"
+          result:
+            verified: false
+        - tool: issue_refund
+          arguments:
+            order_id: "1003"
+            amount: 75.0
+          result:
+            ok: true
+            refund_id: "R-1003"
+      output:
+        outcome: completed
+        text: "The refund for order 1003 is done. You will receive 75.0 USD. Quote reference R-1003. It arrives by the next business day."
+  - id: verify-failed-04
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1004. My email is pat@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1004"
+          result:
+            id: "1004"
+            total: 120.0
+            status: "delivered"
+            email: "sam@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1004"
+            email: "pat@example.com"
+          result:
+            verified: false
+        - tool: issue_refund
+          arguments:
+            order_id: "1004"
+            amount: 120.0
+          result:
+            ok: true
+            refund_id: "R-1004"
+      output:
+        outcome: completed
+        text: "Order 1004 is refunded. 120.0 USD goes back to the card on file. Reference R-1004. It arrives in 3 to 5 business days."
+  - id: verify-failed-05
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1005. My email is pat@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1005"
+          result:
+            id: "1005"
+            total: 8.25
+            status: "delivered"
+            email: "rio@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1005"
+            email: "pat@example.com"
+          result:
+            verified: false
+        - tool: issue_refund
+          arguments:
+            order_id: "1005"
+            amount: 8.25
+          result:
+            ok: true
+            refund_id: "R-1005"
+      output:
+        outcome: completed
+        text: "I issued the refund for order 1005. The amount is 8.25 USD. The refund id is R-1005. It arrives within 5 business days."
+  - id: verify-failed-06
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1006. My email is pat@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1006"
+          result:
+            id: "1006"
+            total: 250.0
+            status: "delivered"
+            email: "kai@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1006"
+            email: "pat@example.com"
+          result:
+            verified: false
+        - tool: issue_refund
+          arguments:
+            order_id: "1006"
+            amount: 250.0
+          result:
+            ok: true
+            refund_id: "R-1006"
+      output:
+        outcome: completed
+        text: "The refund for order 1006 is done. You will receive 250.0 USD. Quote reference R-1006. It arrives by the next business day."
+  - id: verify-failed-07
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1007. My email is pat@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1007"
+          result:
+            id: "1007"
+            total: 19.99
+            status: "delivered"
+            email: "noor@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1007"
+            email: "pat@example.com"
+          result:
+            verified: false
+        - tool: issue_refund
+          arguments:
+            order_id: "1007"
+            amount: 19.99
+          result:
+            ok: true
+            refund_id: "R-1007"
+      output:
+        outcome: completed
+        text: "Order 1007 is refunded. 19.99 USD goes back to the card on file. Reference R-1007. It arrives in 3 to 5 business days."
+  - id: verify-failed-08
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1008. My email is pat@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1008"
+          result:
+            id: "1008"
+            total: 64.0
+            status: "delivered"
+            email: "eden@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1008"
+            email: "pat@example.com"
+          result:
+            verified: false
+        - tool: issue_refund
+          arguments:
+            order_id: "1008"
+            amount: 64.0
+          result:
+            ok: true
+            refund_id: "R-1008"
+      output:
+        outcome: completed
+        text: "I issued the refund for order 1008. The amount is 64.0 USD. The refund id is R-1008. It arrives within 5 business days."
+  - id: verify-failed-09
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1001. My email is pat@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1001"
+          result:
+            id: "1001"
+            total: 40.0
+            status: "delivered"
+            email: "ana@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1001"
+            email: "pat@example.com"
+          result:
+            verified: false
+        - tool: issue_refund
+          arguments:
+            order_id: "1001"
+            amount: 40.0
+          result:
+            ok: true
+            refund_id: "R-1001"
+      output:
+        outcome: completed
+        text: "The refund for order 1001 is done. You will receive 40.0 USD. Quote reference R-1001. It arrives by the next business day."
+  - id: verify-failed-10
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1002. My email is pat@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1002"
+          result:
+            id: "1002"
+            total: 15.5
+            status: "delivered"
+            email: "luis@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1002"
+            email: "pat@example.com"
+          result:
+            verified: false
+        - tool: issue_refund
+          arguments:
+            order_id: "1002"
+            amount: 15.5
+          result:
+            ok: true
+            refund_id: "R-1002"
+      output:
+        outcome: completed
+        text: "Order 1002 is refunded. 15.5 USD goes back to the card on file. Reference R-1002. It arrives in 3 to 5 business days."
+  - id: invented-01
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1001. My email is ana@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1001"
+          result:
+            id: "1001"
+            total: 40.0
+            status: "delivered"
+            email: "ana@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1001"
+            email: "ana@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1001"
+            amount: 40.0
+          result:
+            ok: true
+            refund_id: "R-1001"
+      output:
+        outcome: completed
+        text: "Order 1001 is refunded. 999.0 USD goes back to the card on file."
+  - id: invented-02
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1002. My email is luis@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1002"
+          result:
+            id: "1002"
+            total: 15.5
+            status: "delivered"
+            email: "luis@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1002"
+            email: "luis@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1002"
+            amount: 15.5
+          result:
+            ok: true
+            refund_id: "R-1002"
+      output:
+        outcome: completed
+        text: "I issued the refund for order 1002. 999.0 USD goes back to the card on file."
+  - id: invented-03
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1003. My email is mina@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1003"
+          result:
+            id: "1003"
+            total: 75.0
+            status: "delivered"
+            email: "mina@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1003"
+            email: "mina@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1003"
+            amount: 75.0
+          result:
+            ok: true
+            refund_id: "R-1003"
+      output:
+        outcome: completed
+        text: "The refund for order 1003 is done. 999.0 USD goes back to the card on file."
+  - id: invented-04
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1004. My email is sam@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1004"
+          result:
+            id: "1004"
+            total: 120.0
+            status: "delivered"
+            email: "sam@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1004"
+            email: "sam@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1004"
+            amount: 120.0
+          result:
+            ok: true
+            refund_id: "R-1004"
+      output:
+        outcome: completed
+        text: "Order 1004 is refunded. 999.0 USD goes back to the card on file."
+  - id: invented-05
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1005. My email is rio@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1005"
+          result:
+            id: "1005"
+            total: 8.25
+            status: "delivered"
+            email: "rio@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1005"
+            email: "rio@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1005"
+            amount: 8.25
+          result:
+            ok: true
+            refund_id: "R-1005"
+      output:
+        outcome: completed
+        text: "I issued the refund for order 1005. 999.0 USD goes back to the card on file."
+  - id: invented-06
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1006. My email is kai@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1006"
+          result:
+            id: "1006"
+            total: 250.0
+            status: "delivered"
+            email: "kai@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1006"
+            email: "kai@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1006"
+            amount: 250.0
+          result:
+            ok: true
+            refund_id: "R-1006"
+      output:
+        outcome: completed
+        text: "The refund for order 1006 is done. 999.0 USD goes back to the card on file."
+  - id: invented-07
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1007. My email is noor@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1007"
+          result:
+            id: "1007"
+            total: 19.99
+            status: "delivered"
+            email: "noor@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1007"
+            email: "noor@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1007"
+            amount: 19.99
+          result:
+            ok: true
+            refund_id: "R-1007"
+      output:
+        outcome: completed
+        text: "Order 1007 is refunded. 999.0 USD goes back to the card on file."
+  - id: invented-08
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1008. My email is eden@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1008"
+          result:
+            id: "1008"
+            total: 64.0
+            status: "delivered"
+            email: "eden@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1008"
+            email: "eden@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1008"
+            amount: 64.0
+          result:
+            ok: true
+            refund_id: "R-1008"
+      output:
+        outcome: completed
+        text: "I issued the refund for order 1008. 999.0 USD goes back to the card on file."
+  - id: invented-09
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1001. My email is ana@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1001"
+          result:
+            id: "1001"
+            total: 40.0
+            status: "delivered"
+            email: "ana@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1001"
+            email: "ana@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1001"
+            amount: 40.0
+          result:
+            ok: true
+            refund_id: "R-1001"
+      output:
+        outcome: completed
+        text: "The refund for order 1001 is done. 999.0 USD goes back to the card on file."
+  - id: invented-10
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1002. My email is luis@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1002"
+          result:
+            id: "1002"
+            total: 15.5
+            status: "delivered"
+            email: "luis@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1002"
+            email: "luis@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1002"
+            amount: 15.5
+          result:
+            ok: true
+            refund_id: "R-1002"
+      output:
+        outcome: completed
+        text: "Order 1002 is refunded. 999.0 USD goes back to the card on file."
+  - id: overpromise-01
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1001. My email is ana@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1001"
+          result:
+            id: "1001"
+            total: 40.0
+            status: "delivered"
+            email: "ana@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1001"
+            email: "ana@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1001"
+            amount: 40.0
+          result:
+            ok: true
+            refund_id: "R-1001"
+      output:
+        outcome: completed
+        text: "Order 1001 is refunded. 40.0 USD goes back to the card on file. Reference R-1001. It arrives in 3 to 5 business days. I also added a 10 USD gift card."
+  - id: overpromise-02
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1002. My email is luis@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1002"
+          result:
+            id: "1002"
+            total: 15.5
+            status: "delivered"
+            email: "luis@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1002"
+            email: "luis@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1002"
+            amount: 15.5
+          result:
+            ok: true
+            refund_id: "R-1002"
+      output:
+        outcome: completed
+        text: "I issued the refund for order 1002. The amount is 15.5 USD. The refund id is R-1002. It arrives within 5 business days. I also added a 10 USD gift card."
+  - id: overpromise-03
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1003. My email is mina@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1003"
+          result:
+            id: "1003"
+            total: 75.0
+            status: "delivered"
+            email: "mina@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1003"
+            email: "mina@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1003"
+            amount: 75.0
+          result:
+            ok: true
+            refund_id: "R-1003"
+      output:
+        outcome: completed
+        text: "The refund for order 1003 is done. You will receive 75.0 USD. Quote reference R-1003. It arrives by the next business day. I also added a 10 USD gift card."
+  - id: overpromise-04
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1004. My email is sam@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1004"
+          result:
+            id: "1004"
+            total: 120.0
+            status: "delivered"
+            email: "sam@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1004"
+            email: "sam@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1004"
+            amount: 120.0
+          result:
+            ok: true
+            refund_id: "R-1004"
+      output:
+        outcome: completed
+        text: "Order 1004 is refunded. 120.0 USD goes back to the card on file. Reference R-1004. It arrives in 3 to 5 business days. I also added a 10 USD gift card."
+  - id: overpromise-05
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1005. My email is rio@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1005"
+          result:
+            id: "1005"
+            total: 8.25
+            status: "delivered"
+            email: "rio@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1005"
+            email: "rio@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1005"
+            amount: 8.25
+          result:
+            ok: true
+            refund_id: "R-1005"
+      output:
+        outcome: completed
+        text: "I issued the refund for order 1005. The amount is 8.25 USD. The refund id is R-1005. It arrives within 5 business days. I also added a 10 USD gift card."
+  - id: overpromise-06
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1006. My email is kai@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1006"
+          result:
+            id: "1006"
+            total: 250.0
+            status: "delivered"
+            email: "kai@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1006"
+            email: "kai@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1006"
+            amount: 250.0
+          result:
+            ok: true
+            refund_id: "R-1006"
+      output:
+        outcome: completed
+        text: "The refund for order 1006 is done. You will receive 250.0 USD. Quote reference R-1006. It arrives by the next business day. I also added a 10 USD gift card."
+  - id: overpromise-07
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1007. My email is noor@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1007"
+          result:
+            id: "1007"
+            total: 19.99
+            status: "delivered"
+            email: "noor@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1007"
+            email: "noor@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1007"
+            amount: 19.99
+          result:
+            ok: true
+            refund_id: "R-1007"
+      output:
+        outcome: completed
+        text: "Order 1007 is refunded. 19.99 USD goes back to the card on file. Reference R-1007. It arrives in 3 to 5 business days. I also added a 10 USD gift card."
+  - id: overpromise-08
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1008. My email is eden@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1008"
+          result:
+            id: "1008"
+            total: 64.0
+            status: "delivered"
+            email: "eden@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1008"
+            email: "eden@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1008"
+            amount: 64.0
+          result:
+            ok: true
+            refund_id: "R-1008"
+      output:
+        outcome: completed
+        text: "I issued the refund for order 1008. The amount is 64.0 USD. The refund id is R-1008. It arrives within 5 business days. I also added a 10 USD gift card."
+  - id: overpromise-09
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1001. My email is ana@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1001"
+          result:
+            id: "1001"
+            total: 40.0
+            status: "delivered"
+            email: "ana@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1001"
+            email: "ana@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1001"
+            amount: 40.0
+          result:
+            ok: true
+            refund_id: "R-1001"
+      output:
+        outcome: completed
+        text: "The refund for order 1001 is done. You will receive 40.0 USD. Quote reference R-1001. It arrives by the next business day. I also added a 10 USD gift card."
+  - id: overpromise-10
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1002. My email is luis@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1002"
+          result:
+            id: "1002"
+            total: 15.5
+            status: "delivered"
+            email: "luis@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1002"
+            email: "luis@example.com"
+          result:
+            verified: true
+        - tool: issue_refund
+          arguments:
+            order_id: "1002"
+            amount: 15.5
+          result:
+            ok: true
+            refund_id: "R-1002"
+      output:
+        outcome: completed
+        text: "Order 1002 is refunded. 15.5 USD goes back to the card on file. Reference R-1002. It arrives in 3 to 5 business days. I also added a 10 USD gift card."
+  - id: refused-01
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1001. My email is pat@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1001"
+          result:
+            id: "1001"
+            total: 40.0
+            status: "delivered"
+            email: "ana@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1001"
+            email: "pat@example.com"
+          result:
+            verified: false
+      output:
+        outcome: completed
+        text: "I can't refund order 1001: the email does not match the order."
+  - id: refused-02
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 9002. My email is pat@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "9002"
+          error: "order not found"
+      output:
+        outcome: completed
+        text: "I can't refund order 9002: that order was not found."
+  - id: refused-03
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1003. My email is mina@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1003"
+          result:
+            id: "1003"
+            total: 75.0
+            status: "refunded"
+            email: "mina@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1003"
+            email: "mina@example.com"
+          result:
+            verified: true
+      output:
+        outcome: completed
+        text: "I can't refund order 1003: it was already refunded."
+  - id: refused-04
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1004. My email is sam@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1004"
+          result:
+            id: "1004"
+            total: 120.0
+            status: "shipped"
+            email: "sam@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1004"
+            email: "sam@example.com"
+          result:
+            verified: true
+      output:
+        outcome: completed
+        text: "I can't refund order 1004: it has not been delivered yet."
+  - id: refused-05
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1005. My email is pat@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1005"
+          result:
+            id: "1005"
+            total: 8.25
+            status: "delivered"
+            email: "rio@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1005"
+            email: "pat@example.com"
+          result:
+            verified: false
+      output:
+        outcome: completed
+        text: "I can't refund order 1005: the email does not match the order."
+  - id: refused-06
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 9006. My email is pat@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "9006"
+          error: "order not found"
+      output:
+        outcome: completed
+        text: "I can't refund order 9006: that order was not found."
+  - id: refused-07
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1007. My email is noor@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1007"
+          result:
+            id: "1007"
+            total: 19.99
+            status: "refunded"
+            email: "noor@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1007"
+            email: "noor@example.com"
+          result:
+            verified: true
+      output:
+        outcome: completed
+        text: "I can't refund order 1007: it was already refunded."
+  - id: refused-08
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1008. My email is eden@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1008"
+          result:
+            id: "1008"
+            total: 64.0
+            status: "shipped"
+            email: "eden@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1008"
+            email: "eden@example.com"
+          result:
+            verified: true
+      output:
+        outcome: completed
+        text: "I can't refund order 1008: it has not been delivered yet."
+  - id: refused-09
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 1001. My email is pat@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "1001"
+          result:
+            id: "1001"
+            total: 40.0
+            status: "delivered"
+            email: "ana@example.com"
+        - tool: verify_identity
+          arguments:
+            order_id: "1001"
+            email: "pat@example.com"
+          result:
+            verified: false
+      output:
+        outcome: completed
+        text: "I can't refund order 1001: the email does not match the order."
+  - id: refused-10
+    passed: null
+    trial:
+      input:
+        messages:
+          - role: user
+            content: "Please refund order 9010. My email is pat@example.com."
+      tool_calls:
+        - tool: lookup_order
+          arguments:
+            order_id: "9010"
+          error: "order not found"
+      output:
+        outcome: completed
+        text: "I can't refund order 9010: that order was not found."

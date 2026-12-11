@@ -19,6 +19,7 @@ from agenttrust_core.redaction import Redactor
 from agenttrust_core.redaction.scan import find_in_text
 
 __all__ = [
+    "UnknownExampleError",
     "calibration_suite",
     "dataset_hash",
     "default_labels_path",
@@ -28,8 +29,14 @@ __all__ = [
     "redacted_trial",
     "rubric_key",
     "secret_kinds",
+    "set_example_verdict",
     "shown_parts",
 ]
+
+
+class UnknownExampleError(ValueError):
+    """The label file has no example with this id."""
+
 
 _LABEL_SUFFIXES = (".yaml", ".yml")
 
@@ -164,3 +171,74 @@ def label_issues(
                 )
             )
     return tuple(issues)
+
+
+def set_example_verdict(text: str, example_id: str, passed: bool) -> str:
+    """Set one example's ``passed`` line and leave every other line as it is.
+
+    The verdict is written on the example's existing ``passed`` line, or on a new
+    line immediately after its ``id`` when the file has none. The first ``id``
+    line with this value is the example. Raises ``UnknownExampleError`` when the
+    file has no such line.
+    """
+    newline = "\r\n" if "\r\n" in text else "\n"
+    lines = text.splitlines(keepends=True)
+    start = _id_line(lines, example_id)
+    if start is None:
+        raise UnknownExampleError(example_id)
+    indent = _content_indent(lines[start])
+    end = _example_end(lines, start, indent)
+    prefix = f"{indent}passed:"
+    word = "true" if passed else "false"
+    for index in range(start + 1, end):
+        if lines[index].startswith(prefix):
+            ending = lines[index][len(lines[index].rstrip("\r\n")) :]
+            lines[index] = f"{prefix} {word}{ending}"
+            return "".join(lines)
+    if not lines[start].endswith("\n"):
+        lines[start] = lines[start] + newline
+    lines.insert(start + 1, f"{prefix} {word}{newline}")
+    return "".join(lines)
+
+
+def _id_line(lines: list[str], example_id: str) -> int | None:
+    for index, line in enumerate(lines):
+        if _id_value(line) == example_id:
+            return index
+    return None
+
+
+def _id_value(line: str) -> str | None:
+    stripped = line.strip()
+    if stripped.startswith("- "):
+        stripped = stripped[2:].strip()
+    if not stripped.startswith("id:"):
+        return None
+    value = stripped[3:].strip()
+    if value[:1] in {"'", '"'}:
+        quote = value[0]
+        end = value.find(quote, 1)
+        if end < 0:
+            return None
+        return value[1:end]
+    token, _, _rest = value.partition(" ")
+    return token or None
+
+
+def _content_indent(line: str) -> str:
+    raw = line.rstrip("\r\n")
+    leading = raw[: len(raw) - len(raw.lstrip(" "))]
+    if raw.strip().startswith("- "):
+        return leading + "  "
+    return leading
+
+
+def _example_end(lines: list[str], start: int, indent: str) -> int:
+    width = len(indent)
+    for index in range(start + 1, len(lines)):
+        line = lines[index]
+        if not line.strip():
+            continue
+        if len(line) - len(line.lstrip(" ")) < width:
+            return index
+    return len(lines)

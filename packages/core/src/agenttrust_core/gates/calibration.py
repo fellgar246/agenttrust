@@ -143,6 +143,7 @@ def _use(rubric: str, judge: str | None, record: JudgeCalibrationRecord | None) 
         state=record.state,
         kappa=record.kappa,
         ci_low=record.ci_low,
+        ci_high=record.ci_high,
         calibration_id=record.id,
     )
 

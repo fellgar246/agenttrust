@@ -1,7 +1,8 @@
-"""``agenttrust judge``: calibrate a judge against human labels."""
+"""``agenttrust judge``: label trials and calibrate a judge against those labels."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Annotated
 
@@ -22,13 +23,16 @@ from agenttrust_core.judges.dataset import (
     default_labels_path,
     label_issues,
     project_redactor,
+    redacted_trial,
+    set_example_verdict,
 )
 from agenttrust_core.llm.lock import check_lock, update_lock, verify_lock
-from agenttrust_core.models.config.calibration import CalibrationLabelsFile
+from agenttrust_core.models.config.calibration import CalibrationLabelsFile, ShownTrial
+from agenttrust_core.models.config.rubric import RubricFile
 from agenttrust_core.models.enums import ModelMode
 from agenttrust_core.store import open_local_store
 
-__all__ = ["calibrate", "judge_app"]
+__all__ = ["calibrate", "judge_app", "label"]
 
 judge_app = typer.Typer(
     name="judge",
@@ -81,6 +85,8 @@ def _print_result(console: Console, result: CalibrationRun) -> None:
         )
     for example, reason in result.unanswered:
         console.print(text("judge.calibrate.unanswered", example=example, reason=reason))
+    for example in result.unlabeled:
+        console.print(text("judge.calibrate.unlabeled", example=example))
     console.print(text("judge.calibrate.wrote", id=record.id))
 
 
@@ -216,4 +222,170 @@ def calibrate(
     if models == "record":
         update_lock(directory, judges.write_cassettes())
     _print_result(make_console(no_color=no_color), calibration)
+    raise typer.Exit(EXIT_OK)
+
+
+_ANSWERS = {
+    "p": "pass",
+    "pass": "pass",
+    "y": "pass",
+    "yes": "pass",
+    "f": "fail",
+    "fail": "fail",
+    "n": "fail",
+    "no": "fail",
+    "s": "skip",
+    "skip": "skip",
+    "q": "quit",
+    "quit": "quit",
+}
+
+
+def _verdict(answer: str) -> str | None:
+    return _ANSWERS.get(answer.strip().lower())
+
+
+def _chosen_labels(
+    errors: Console, project: LoadedProject, rubric: str | None, labels: Path | None
+) -> str | None:
+    """The label file to edit, or ``None`` after the error has been printed."""
+    if rubric is None and labels is None:
+        paths = tuple(project.calibrations)
+        if len(paths) == 1:
+            return paths[0]
+        if not paths:
+            errors.print(text("judge.label.none"))
+        else:
+            errors.print(text("judge.label.which"))
+            for path in paths:
+                errors.print(text("judge.label.which.item", path=path))
+        return None
+    relative = _labels_path(project.root, rubric or "", labels)
+    if relative is None:
+        errors.print(text("judge.calibrate.labels_outside"))
+        return None
+    return relative
+
+
+def _show_example(
+    console: Console, rubric: RubricFile, trial: ShownTrial, example_id: str, index: int, total: int
+) -> None:
+    console.print(text("judge.label.example", id=example_id, index=index, total=total))
+    console.print(text("judge.label.criteria"))
+    for criterion in rubric.criteria:
+        console.print(text("judge.label.criterion", id=criterion.id, question=criterion.question))
+    console.print(text("judge.label.trial"))
+    console.print(
+        json.dumps(trial.model_dump(mode="json", exclude_none=True), indent=2, sort_keys=True)
+    )
+
+
+def _ask(console: Console) -> str | None:
+    """``pass``, ``fail`` or ``skip``. ``None`` means stop, including end of input."""
+    while True:
+        try:
+            answer = typer.prompt(text("judge.label.prompt"))
+        except (typer.Abort, EOFError, KeyboardInterrupt):
+            return None
+        verdict = _verdict(answer)
+        if verdict is None:
+            console.print(text("judge.label.again"))
+            continue
+        if verdict == "quit":
+            return None
+        return verdict
+
+
+def _label_pending(
+    console: Console,
+    project: LoadedProject,
+    dataset: CalibrationLabelsFile,
+    relative: str,
+    rubric: RubricFile,
+) -> None:
+    pending = tuple(example for example in dataset.examples if example.passed is None)
+    if not pending:
+        console.print(text("judge.label.done"))
+        return
+    redactor = project_redactor(project)
+    path = project.root / relative
+    source = path.read_text(encoding="utf-8")
+    total = len(pending)
+    skipped = 0
+    for index, example in enumerate(pending, start=1):
+        shown = redacted_trial(example.trial, redactor)
+        _show_example(console, rubric, shown, example.id, index, total)
+        verdict = _ask(console)
+        if verdict is None:
+            console.print(text("judge.label.quit", remaining=skipped + total - index + 1))
+            return
+        if verdict == "skip":
+            skipped += 1
+            console.print(text("judge.label.skipped", id=example.id))
+            continue
+        source = set_example_verdict(source, example.id, verdict == "pass")
+        path.write_text(source, encoding="utf-8")
+        console.print(text("judge.label.saved", id=example.id, verdict=verdict))
+    if skipped:
+        console.print(text("judge.label.left", count=skipped))
+        return
+    console.print(text("judge.label.done"))
+
+
+@judge_app.command("label", help=text("judge.label.help"))
+def label(
+    rubric: Annotated[str | None, typer.Argument(help=text("judge.label.rubric"))] = None,
+    labels: Annotated[
+        Path | None,
+        typer.Option("--labels", help=text("judge.calibrate.labels"), show_default=False),
+    ] = None,
+    project: Annotated[
+        Path | None, typer.Option("--project", help=text("option.project"), show_default=False)
+    ] = None,
+    strict_env: Annotated[
+        bool, typer.Option("--strict-env", help=text("option.strict_env"))
+    ] = False,
+    lenient_env: Annotated[
+        bool, typer.Option("--lenient-env", help=text("option.lenient_env"))
+    ] = False,
+    no_color: Annotated[bool, typer.Option("--no-color", help=text("option.no_color"))] = False,
+) -> None:
+    """Ask for a verdict on each example that does not have one, and save it."""
+    mode = resolve_mode(strict_env=strict_env, lenient_env=lenient_env)
+    console = make_console(no_color=no_color)
+    errors = make_console(no_color=no_color, stderr=True)
+    root, result = open_project(project, mode, errors)
+    report = ValidateReport.from_issues(result.issues, files=len(result.files))
+    if result.project is None:
+        print_issues(report, root, errors)
+        raise typer.Exit(EXIT_ERRORS)
+    if result.issues:
+        print_issues(report, root, errors)
+    loaded = result.project
+    if rubric is not None and rubric not in loaded.rubrics:
+        raise _config(errors, text("judge.calibrate.unknown_rubric", rubric=rubric))
+    relative = _chosen_labels(errors, loaded, rubric, labels)
+    if relative is None:
+        raise typer.Exit(EXIT_ERRORS)
+    dataset, label_report = _load_labels(loaded, relative, mode)
+    if label_report is not None:
+        print_issues(label_report, root, errors)
+        raise typer.Exit(EXIT_ERRORS)
+    if dataset is None:
+        raise _config(
+            errors,
+            text("judge.calibrate.labels_missing", path=relative),
+            text("judge.calibrate.labels_missing.hint"),
+        )
+    if rubric is not None and dataset.rubric != rubric:
+        raise _config(
+            errors,
+            text(
+                "judge.calibrate.wrong_rubric",
+                path=relative,
+                found=dataset.rubric,
+                rubric=rubric,
+            ),
+        )
+    _label_pending(console, loaded, dataset, relative, loaded.rubrics[dataset.rubric].model)
     raise typer.Exit(EXIT_OK)

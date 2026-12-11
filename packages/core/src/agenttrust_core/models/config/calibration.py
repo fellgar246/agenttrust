@@ -63,14 +63,18 @@ class ShownTrial(ATModel):
 
 
 class CalibrationExample(ATModel):
-    """One frozen trial and the human verdict for it."""
+    """One frozen trial and, once someone has labeled it, the human verdict."""
 
     id: CaseId
     """Unique in the file. The judge's cassette for this example uses this id."""
     trial: ShownTrial
     """The trial as the judge sees it, already redacted."""
-    passed: bool
-    """The human verdict: true when the trial passes."""
+    passed: bool | None = None
+    """The human verdict, or null when this example has not been labeled yet.
+
+    ``agenttrust judge calibrate`` skips an example whose verdict is null. It does
+    not send that trial to the judge and does not count it.
+    """
 
 
 class CalibrationLabelsFile(ATModel):
