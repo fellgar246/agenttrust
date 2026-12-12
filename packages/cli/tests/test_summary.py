@@ -12,10 +12,23 @@ from rich.console import Console
 
 import agenttrust_core
 from agenttrust_cli.summary import render_summary
+from agenttrust_core import __version__
+from agenttrust_core.benchmark.publish import packaged_published
 from agenttrust_core.models.domain import MetricValue, ReportLimits, RunReport
 from agenttrust_core.models.enums import FindingCategory, RunStatus, Severity
 from agenttrust_core.reporting import build_report
 from agenttrust_core.reporting.formatting import format_percent, format_wilson
+
+
+def _shipped_recall(category: str) -> str:
+    """The recall text of ``category`` in the published file shipped with this version."""
+    shipped = packaged_published(__version__)
+    assert shipped is not None, "this version ships a published benchmark"
+    rate = shipped.recall.by_category[category]
+    assert rate.value is not None
+    assert rate.ci_low is not None
+    assert rate.ci_high is not None
+    return f"{rate.value:.3f} (95% CI {rate.ci_low:.3f}-{rate.ci_high:.3f}, n={rate.n})"
 
 
 def _interval(low: float, high: float) -> str:
@@ -172,7 +185,8 @@ def test_the_summary_has_a_limits_section(report: RunReport) -> None:
     assert "Categories not evaluated: SEC." in output
     assert "Tool mode: mock." in output
     assert "This run did not score an LLM judge." in output
-    assert f"No published recall for {version}." in output
+    assert _shipped_recall("RSN") in output
+    assert f"No published recall for PLAT in {version}." in output
     assert "not published yet" not in output
     assert output.splitlines()[-1] == "Report: report.html"
 

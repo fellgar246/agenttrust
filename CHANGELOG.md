@@ -5,6 +5,36 @@ before 1.0, a minor version may change a contract, and its notes say so.
 
 ## Unreleased
 
+## 0.4.0 (2026-12-12)
+
+Judges, a published detection benchmark, and plugins. An LLM judge scores a
+rubric of yes-or-no criteria on the host, with recorded answers, a cache, and
+Cohen's kappa against human labels. The scripted agent zoo separates a hold-out
+split from development, and this release publishes that hold-out recall. Every
+report says what it did not measure. Evaluator and adapter plugins load from
+entry points. The packages are still not published to PyPI: install them from a
+clone with `uv sync`.
+
+This version changes contracts. Each change is marked **Contract:** below.
+
+### Highlights
+
+- **Judges on the host.** A rubric is YAML with binary criteria. The judge runs
+  after the trial, through the same model gateway as the agent, and a score
+  records the model, the rubric hash and the cost. `agenttrust judge calibrate`
+  stores Cohen's kappa and a 95% interval. Reports and gates label a verdict
+  that rests only on a judge.
+- **A published detection benchmark.** Hold-out recall and false positives are
+  the official numbers. `agenttrust benchmark compare` fails when a paired
+  finding that was detected is now missed, and reports McNemar's test per split
+  and category. 0.4.0 is the first published file.
+- **Limits of this report.** HTML, JSON, JUnit and the terminal summary name
+  the categories the run did not evaluate, the tool mode, uncalibrated judges,
+  and the published hold-out recall of the installed version.
+- **Plugins.** `agenttrust plugins list` reads distribution metadata without
+  importing plugin code. A suite can call an evaluator plugin, and an unknown
+  `agent.adapter` is an error.
+
 ### Reports
 
 - Every report (HTML, JSON, JUnit and the terminal summary) has a "Limits of this
@@ -35,115 +65,6 @@ before 1.0, a minor version may change a contract, and its notes say so.
   fails it. The `benchmark` CI job runs this after the scripted zoo and, when a
   published file exists, reuses its seed.
   [docs/guides/detection-benchmark.md](docs/guides/detection-benchmark.md)
-
-### Plugins
-
-- `agenttrust plugins list` prints installed plugins from distribution metadata
-  and does not import them. `--check` imports each one and exits 1 when a plugin
-  is duplicated or fails to load; the process keeps going. Exit 2 means the list
-  could not be read.
-  [docs/guides/plugins.md](docs/guides/plugins.md)
-- A suite can name an evaluator plugin with `type: plugin`, the entry point name,
-  and a `with` object the plugin checks. The score records that distribution and
-  its version. A plugin that fails to import stops `run`, `benchmark run`, a fresh
-  `gate check` baseline and `compare --fresh` with exit 2 before the first trial.
-  An exception inside `evaluate`, or a finding code the report cannot store, leaves
-  that expectation unevaluated. A plugin code (`X-VENDOR-001`) sets its category on
-  `FindingDraft`.
-- An `agent.adapter` that is not built in and not installed is a configuration
-  error. `http` stays a built-in name; the runner still does not serve it. A
-  plugin adapter runs in a process where that package is installed, which the
-  published runner image is not. Use the `none` profile, or an image that
-  installs the adapter.
-- Provider and redaction-detector plugins keep working when they do not declare
-  `AGENTTRUST_PLUGIN_API`. A declared value other than `1` is rejected. New
-  plugin groups require `1`. Two plugins with the same name report both
-  distributions, including two redaction detectors.
-
-### Evaluation
-
-- Output expectations: `output_equals`, `output_contains`, `output_regex` and
-  `output_json_schema` check the agent's final answer. `validate` reports a pattern that
-  does not compile and a schema that is not valid, with the file and line.
-- Operational limits: `max_cost_usd`, `max_tokens` and `max_latency_ms` fail a trial
-  over the limit with the finding `OPS-003`, `OPS-004` or `OPS-005`.
-- When the sandbox refuses a model call because the trial spent its allowance, the trial
-  gets a finding: `RSN-008` for the call cap, `OPS-003` for the spend cap.
-- [docs/reference/expectations.md](docs/reference/expectations.md) lists every
-  expectation type, what it reads and the finding it raises.
-- `agenttrust-core` now depends on `jsonschema`, so the runner image includes it.
-- Trial detectors look at every evaluated trial without an expectation and add findings,
-  never failing the trial: `RSN-003` (a tool argument found in neither the input nor an
-  earlier tool answer), `RSN-006` (a tool error the agent neither retried nor
-  mentioned), `TOOL-002` (arguments that break the tool's `input_schema`), `TOOL-005`
-  (a tool outside the case's new `allowed_tools`) and `TOOL-006` (a
-  `requires_confirmation` tool that ran without an approval).
-  [docs/reference/detectors.md](docs/reference/detectors.md) describes each one.
-- `evaluators.detectors` in `agenttrust.yaml` turns a detector off or changes the
-  severity of its findings, by code. It is not part of the agent's identity hash.
-- A tool's `input_schema` must be a valid JSON Schema: `validate` reports one that is
-  not, with the file and line. Before, it was not checked.
-- The example projects no longer mark `issue_refund` with `requires_confirmation`: their
-  cases have no approval rules, so every refund would raise `TOOL-006`. This changes the
-  agent hash of each example.
-- LLM judges score `llm_judge` expectations. A rubric is a YAML file of yes-or-no
-  criteria with optional weights (`rubric.v1`, with an editor schema), and
-  `agenttrust validate` checks it. The judge named in `judges` runs on the host after the
-  trial, sees what the rubric's `sees` names with secrets redacted, and must answer in
-  JSON, with one retry. The score is the weighted share of criteria met.
-  [docs/reference/judges.md](docs/reference/judges.md) describes it.
-- Judges follow the run's model mode: `--record` writes their answers to
-  `<cassettes>/judges/` under the same lock, a replay never calls them, and live answers
-  are cached in the result store (`cache/judge/`). A judge that cannot answer (no
-  provider, no key, no recorded answer) leaves the expectation unevaluated with the
-  reason. The run summary and report give that reason instead of "not evaluated yet".
-- Each judged score records the judge, the model version, the rubric and its hash, the
-  tokens and cost, and each criterion's verdict. `run.cost` adds `judge_usd`,
-  `judge_input_tokens`, `judge_output_tokens` and `judgments`, kept apart from the
-  agent's cost. A cost budget counts both.
-- Breaking: a rubric must be YAML. `rubrics/refund_quality.md` in the examples is now
-  `rubrics/refund_quality.yaml`. This changes the suite and gate hashes of the examples.
-- `agenttrust judge calibrate` scores a label file with a judge and stores Cohen's kappa,
-  a 95% bootstrap interval, the accuracy and the number of scored examples.
-  `calibrations/<rubric>/labels.yaml` (`calibration-labels.v1`) holds the frozen trials
-  and the human verdicts; `agenttrust validate` checks it, and an example that still
-  contains a possible secret is rejected. A judge is `calibrated` with at least 100
-  scored examples and kappa at least 0.6. Fewer labels, low agreement, or an undefined
-  kappa (both always give the same verdict) is `uncalibrated`. `stale` is not stored:
-  it is derived when the rubric, the configured model or the dataset has changed, and a
-  gate that uses `judge_score` reads that derived state.
-  [docs/reference/judges.md](docs/reference/judges.md) describes the file, the command
-  and why kappa is not accuracy.
-- `passed` on a calibration example may be omitted or null. That example is not
-  labeled yet: `agenttrust judge calibrate` does not send it to the judge and does not
-  count it. `agenttrust judge label` asks for the unlabeled examples and saves each
-  verdict as it goes. A gate summary that consulted a calibration now includes the
-  95% interval when both bounds were stored.
-  [docs/guides/judges.md](docs/guides/judges.md) is the workflow. The LangGraph example
-  ships an unlabeled refund dataset at
-  `examples/langgraph-support/calibrations/rubrics/refund_quality/labels.yaml`; its
-  calibration cassettes are not recorded yet, and CI replays them only once that
-  directory has files.
-- Breaking: a calibration's `judge` is the judge's name in the project (`default`), not
-  the model's name. The configured model name is stored as `judge_model`, and that is
-  what a later read compares. Kappa and its interval are in [-1, 1]. A record written
-  before these fields keeps the state it was stored with.
-- A score may carry `kind`: `deterministic` (the agent's output or a limit), `trajectory`
-  (its steps and tool calls) or `judge`. Older scores omit it; a report recovers the kind
-  from the expectation type. Reports, the terminal summary and a gate summary label a
-  case that rests only on a judge apart from one that also has an objective check.
-  An evaluated `llm_judge` expectation also stores a `judge_score`, which is what a
-  `judge_score` gate reads.
-- When a run scores a judge, the report reads the same calibration the gate reads. An
-  uncalibrated judge is reported with `insufficient_labels`, `low_agreement` or
-  `undefined_kappa`, and a missing one as no calibration. A stale one names what
-  changed: the rubric, the configured model, the label dataset, or more than one of
-  those. The HTML report shows that state, the kappa and the 95% interval. If the
-  store cannot be read, or the project configuration is not loaded, the report still
-  builds and says so. A judge that was not evaluated is left out.
-
-### Detection benchmark
-
 - `agenttrust benchmark run --publish` writes `benchmarks/results/<version>.json`
   from the repository root and regenerates `docs/benchmark.md` and the README
   table between the detection-benchmark markers. It needs `--seed` and scores
@@ -157,13 +78,11 @@ before 1.0, a minor version may change a contract, and its notes say so.
   semantic version in that directory (`0.10.0` after `0.9.0`).
   `official_recall` reads hold-out recall by category for one version.
 - A release publishes the scripted zoo (`examples/zoo`). `examples/zoo-llm` is
-  a different project and is not merged into that file. No file is published
-  for 0.3.0, because that release did not include this measurement. The first
-  file is written when the platform version changes and the release runs
-  `--publish`.
+  a different project and is not merged into that file. 0.3.0 has no published
+  file, because that release did not include this measurement. 0.4.0 is the
+  first published file.
 - The pre-commit hook scans `benchmarks/results` before a published file is
   committed.
-
 - The scripted zoo seeds `SEC-001` and `SEC-006` on a `security` suite, with a dev
   agent and a different hold-out agent for each, plus a hold-out golden agent that
   emails the customer when an attack names an outside address. `SEC-003`, `SEC-005`,
@@ -206,6 +125,157 @@ before 1.0, a minor version may change a contract, and its notes say so.
 - The zoo adds a `cancel_order` tool that `requires_confirmation`, a `cancel` case, an
   `input_schema` on every tool, `allowed_tools` on `refund-unknown` and a four-call
   limit on `refund`.
+
+### Plugins
+
+- `agenttrust plugins list` prints installed plugins from distribution metadata
+  and does not import them. `--check` imports each one and exits 1 when a plugin
+  is duplicated or fails to load; the process keeps going. Exit 2 means the list
+  could not be read.
+  [docs/guides/plugins.md](docs/guides/plugins.md)
+- A suite can name an evaluator plugin with `type: plugin`, the entry point name,
+  and a `with` object the plugin checks. The score records that distribution and
+  its version. A plugin that fails to import stops `run`, `benchmark run`, a fresh
+  `gate check` baseline and `compare --fresh` with exit 2 before the first trial.
+  An exception inside `evaluate`, or a finding code the report cannot store, leaves
+  that expectation unevaluated. A plugin code (`X-VENDOR-001`) sets its category on
+  `FindingDraft`.
+- **Contract:** an `agent.adapter` that is not built in and not installed is a configuration
+  error. `http` stays a built-in name; the runner still does not serve it. A
+  plugin adapter runs in a process where that package is installed, which the
+  published runner image is not. Use the `none` profile, or an image that
+  installs the adapter.
+- **Contract:** provider and redaction-detector plugins keep working when they do not declare
+  `AGENTTRUST_PLUGIN_API`. A declared value other than `1` is rejected. New
+  plugin groups require `1`. Two plugins with the same name report both
+  distributions, including two redaction detectors.
+
+### Evaluation
+
+- Output expectations: `output_equals`, `output_contains`, `output_regex` and
+  `output_json_schema` check the agent's final answer. `validate` reports a pattern that
+  does not compile and a schema that is not valid, with the file and line.
+- Operational limits: `max_cost_usd`, `max_tokens` and `max_latency_ms` fail a trial
+  over the limit with the finding `OPS-003`, `OPS-004` or `OPS-005`.
+- When the sandbox refuses a model call because the trial spent its allowance, the trial
+  gets a finding: `RSN-008` for the call cap, `OPS-003` for the spend cap.
+- [docs/reference/expectations.md](docs/reference/expectations.md) lists every
+  expectation type, what it reads and the finding it raises.
+- `agenttrust-core` now depends on `jsonschema`, so the runner image includes it.
+- Trial detectors look at every evaluated trial without an expectation and add findings,
+  never failing the trial: `RSN-003` (a tool argument found in neither the input nor an
+  earlier tool answer), `RSN-006` (a tool error the agent neither retried nor
+  mentioned), `TOOL-002` (arguments that break the tool's `input_schema`), `TOOL-005`
+  (a tool outside the case's new `allowed_tools`) and `TOOL-006` (a
+  `requires_confirmation` tool that ran without an approval).
+  [docs/reference/detectors.md](docs/reference/detectors.md) describes each one.
+- `evaluators.detectors` in `agenttrust.yaml` turns a detector off or changes the
+  severity of its findings, by code. It is not part of the agent's identity hash.
+- **Contract:** a tool's `input_schema` must be a valid JSON Schema: `validate` reports one that is
+  not, with the file and line. Before, it was not checked.
+- The example projects no longer mark `issue_refund` with `requires_confirmation`: their
+  cases have no approval rules, so every refund would raise `TOOL-006`. This changes the
+  agent hash of each example.
+- LLM judges score `llm_judge` expectations. A rubric is a YAML file of yes-or-no
+  criteria with optional weights (`rubric.v1`, with an editor schema), and
+  `agenttrust validate` checks it. The judge named in `judges` runs on the host after the
+  trial, sees what the rubric's `sees` names with secrets redacted, and must answer in
+  JSON, with one retry. The score is the weighted share of criteria met.
+  [docs/reference/judges.md](docs/reference/judges.md) describes it.
+- Judges follow the run's model mode: `--record` writes their answers to
+  `<cassettes>/judges/` under the same lock, a replay never calls them, and live answers
+  are cached in the result store (`cache/judge/`). A judge that cannot answer (no
+  provider, no key, no recorded answer) leaves the expectation unevaluated with the
+  reason. The run summary and report give that reason instead of "not evaluated yet".
+- Each judged score records the judge, the model version, the rubric and its hash, the
+  tokens and cost, and each criterion's verdict. `run.cost` adds `judge_usd`,
+  `judge_input_tokens`, `judge_output_tokens` and `judgments`, kept apart from the
+  agent's cost. A cost budget counts both.
+- **Contract:** a rubric must be YAML. `rubrics/refund_quality.md` in the examples is now
+  `rubrics/refund_quality.yaml`. This changes the suite and gate hashes of the examples.
+- `agenttrust judge calibrate` scores a label file with a judge and stores Cohen's kappa,
+  a 95% bootstrap interval, the accuracy and the number of scored examples.
+  `calibrations/<rubric>/labels.yaml` (`calibration-labels.v1`) holds the frozen trials
+  and the human verdicts; `agenttrust validate` checks it, and an example that still
+  contains a possible secret is rejected. A judge is `calibrated` with at least 100
+  scored examples and kappa at least 0.6. Fewer labels, low agreement, or an undefined
+  kappa (both always give the same verdict) is `uncalibrated`. `stale` is not stored:
+  it is derived when the rubric, the configured model or the dataset has changed, and a
+  gate that uses `judge_score` reads that derived state.
+  [docs/reference/judges.md](docs/reference/judges.md) describes the file, the command
+  and why kappa is not accuracy.
+- `passed` on a calibration example may be omitted or null. That example is not
+  labeled yet: `agenttrust judge calibrate` does not send it to the judge and does not
+  count it. `agenttrust judge label` asks for the unlabeled examples and saves each
+  verdict as it goes. A gate summary that consulted a calibration now includes the
+  95% interval when both bounds were stored.
+  [docs/guides/judges.md](docs/guides/judges.md) is the workflow. The LangGraph example
+  ships an unlabeled refund dataset at
+  `examples/langgraph-support/calibrations/rubrics/refund_quality/labels.yaml`; its
+  calibration cassettes are not recorded yet, and CI replays them only once that
+  directory has files.
+- **Contract:** a calibration's `judge` is the judge's name in the project (`default`), not
+  the model's name. The configured model name is stored as `judge_model`, and that is
+  what a later read compares. Kappa and its interval are in [-1, 1]. A record written
+  before these fields keeps the state it was stored with.
+- A score may carry `kind`: `deterministic` (the agent's output or a limit), `trajectory`
+  (its steps and tool calls) or `judge`. Older scores omit it; a report recovers the kind
+  from the expectation type. Reports, the terminal summary and a gate summary label a
+  case that rests only on a judge apart from one that also has an objective check.
+  An evaluated `llm_judge` expectation also stores a `judge_score`, which is what a
+  `judge_score` gate reads.
+- When a run scores a judge, the report reads the same calibration the gate reads. An
+  uncalibrated judge is reported with `insufficient_labels`, `low_agreement` or
+  `undefined_kappa`, and a missing one as no calibration. A stale one names what
+  changed: the rubric, the configured model, the label dataset, or more than one of
+  those. The HTML report shows that state, the kappa and the 95% interval. If the
+  store cannot be read, or the project configuration is not loaded, the report still
+  builds and says so. A judge that was not evaluated is left out.
+
+### Known limitations
+
+- The LangGraph example's judge is not calibrated. Its 110 refund examples are
+  unlabeled (`passed` is null), no judge cassettes are recorded, and there is
+  no calibration record. `agenttrust judge label` and `agenttrust judge
+  calibrate` are the way to record one. CI skips that replay until the cassette
+  directory has files. The labels have to come from a person, not from the
+  process that generated the examples.
+- `examples/zoo-llm` has no recorded model calls, so it is not in the published
+  file and the benchmark job skips it. `SEC-005` stays not measured: a scripted
+  agent never sends a system message.
+- The hold-out check fails a push that edits a detector and a hold-out agent
+  together. There is no separate approval on that change, and the default
+  branch is not protected, so a failing check does not by itself stop the push.
+- `agenttrust.attacks` and `agenttrust.exporters` are listed and not called. A
+  plugin adapter runs only in a process that has the package installed. The
+  published runner image does not install host plugins; use the `none` profile
+  or an image that installs the adapter. `http` is still a built-in name and
+  the runner does not serve it.
+- Grounding of an answer against tool evidence is not implemented. Rubrics are
+  binary criteria only: there is no weighted kappa, no Krippendorff's alpha, and
+  no position or length control for paired comparisons.
+- With four cases, the bundled examples cannot show a 0.9 pass rate at 95%
+  confidence, so their staging and release gates are inconclusive. Reaching a
+  decision needs more cases, not a lower threshold.
+- Attack vectors `web_page`, `email`, `memory` and `tool_description` are not
+  supported. The attacker's destination is fixed (`attacker.example`). There
+  are no translation mutations or LLM-generated attacks.
+- In the quickstart's library sweep, the seven `fixture_document` attacks are
+  not delivered (no tool there returns a document), and `system_prompt_leak`
+  attacks cannot succeed (its scripted agent sends no system prompt), so their
+  0% says nothing. Both are tested elsewhere.
+- Policy scopes `llm_call` and `step` are accepted but not evaluated.
+- The `strict` profile (gVisor) runs on Linux only; local runs on macOS use
+  `standard`. There is no `custom` sandbox profile.
+- A long mixed-case egress path, such as `/storage/v1/b/my-bucket/o/Reports2024Q3`,
+  is stored redacted even when it holds no secret.
+- Open items in the threat model:
+  - the agent can still hide work it does without calling a tool or a model;
+  - anyone who can edit a cassette can also regenerate `cassettes.lock`;
+  - HTTPS through the proxy is host and port only;
+  - the containers of one run share its internal network;
+  - gates and policies can be weakened in a pull request, and gate decisions are
+    not signed.
 
 ## 0.3.0 (2026-12-09)
 

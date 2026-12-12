@@ -116,9 +116,8 @@ it. Publishing a different benchmark or project over the same version is
 refused, and the file already there is left as it is. The same project and
 benchmark can be written again.
 
-0.3.0 is not published. That release did not include this measurement. The
-first file is written when the platform version changes and the release runs
-`--publish`.
+0.3.0 is not published. That release did not include this measurement.
+0.4.0 is the first published file.
 
 The file records the sandbox profile of the run. A finished scripted trial's
 findings do not depend on `none` versus `standard`. A trial that errors is left
@@ -164,8 +163,8 @@ writes it, and a possible secret writes nothing.
 With no published file at or below this version the command says `No published
 result to compare with.` and exits 0. A false positive on a golden agent still
 fails it, on hold-out and on dev, and the line names the split, the agent and
-the case. 0.3.0 has no published file, so the job says that until a release
-writes one.
+the case. 0.3.0 has no published file, so a checkout of that release says
+that. 0.4.0 publishes the first file, and the job reuses its seed.
 
 The job runs the zoo with the published seed when a baseline exists. Campaign
 mutations are chosen from that seed, so the attacked trials match. A scripted

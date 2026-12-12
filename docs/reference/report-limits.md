@@ -61,7 +61,8 @@ repository root. `benchmarks/results/` is the copy reviewed in the repository.
 `agenttrust benchmark run --publish` writes both, and they have to be the same
 bytes. A report never quotes a different version's file as if it were this
 one. When this version has no file, each evaluated category says
-`No published recall for <version>.` 0.3.0 has no published file.
+`No published recall for <version>.` 0.3.0 has no published file. 0.4.0 is
+the first version that ships one.
 
 `agenttrust run` stores the limits on the report it writes, using the packaged
 recall of the version that ran. `agenttrust report` computes them again for

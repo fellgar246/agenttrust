@@ -393,7 +393,9 @@ def test_packaged_published_reads_the_copy_shipped_with_the_package(tmp_path: Pa
     assert found is not None
     assert found.model_dump() == load_published(written).model_dump()
     assert packaged_published("0.0.1", directory=tmp_path) is None
-    assert packaged_published(__version__) is None
+    shipped = packaged_published(__version__)
+    assert shipped is not None
+    assert shipped.platform_version == __version__
 
 
 def test_packaged_published_rejects_a_file_that_is_not_a_benchmark(tmp_path: Path) -> None:

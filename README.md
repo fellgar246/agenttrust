@@ -6,10 +6,12 @@
 run its suites and attack campaigns against a Python or LangGraph agent in a hardened
 Docker sandbox, record and replay its model calls, enforce runtime policies, read the
 HTML, JSON and JUnit reports, decide a quality gate in CI, compare runs, and score the
-detectors on a zoo of scripted agents. Attacks reach the agent through tool results,
-user messages and documents. LLM judges score rubrics on the host, recorded and replayed
-like the agent's model, and a judge can be calibrated against human labels. Not available
-yet: the `web_page`, `email`, `memory` and
+detectors on a zoo of scripted agents, whose published hold-out recall is the official
+score. Attacks reach the agent through tool results, user messages and documents. LLM
+judges score rubrics on the host, recorded and replayed like the agent's model, and a
+judge can be calibrated against human labels; the LangGraph example's labels are not
+filled in yet, so that judge is not calibrated. Evaluator and adapter plugins load from
+entry points. Not available yet: the `web_page`, `email`, `memory` and
 `tool_description` attack vectors, and packages on PyPI (install from a clone with
 `uv sync`).
 
@@ -526,16 +528,60 @@ together. The full recall run is the `benchmark` CI job. After that run, the job
 the result with the newest published file that is not newer than this platform.
 A paired finding that was detected and is now missed fails the job, and so does
 a false positive on a golden agent. With no published file the comparison says
-so and does not fail. The end-to-end job checks
+so and does not fail. 0.4.0 publishes the first file. The end-to-end job checks
 that the zoo validates and that a missed expectation exits 1.
 
 <!-- detection-benchmark-start -->
-No result has been published. A release writes `benchmarks/results/<version>.json`
-with `agenttrust benchmark run --project examples/zoo --publish --seed <seed>` and
-regenerates this table. The file is the scripted zoo. Hold-out is the official score.
-Development is a reference and is not added to it. The same bytes are copied into
-the agenttrust-core package, which is what a report reads.
-See [docs/benchmark.md](docs/benchmark.md).
+Project `zoo`, benchmark `zoo-dev`, platform `0.4.0`, seed `15`, sandbox profile `standard`.
+
+Hold-out is the official score. Development is a reference and is not added to it. A report reads the copy of this file shipped in the agenttrust-core package.
+
+Overall recall: 1.000 (95% CI 0.785-1.000, n=14).
+
+False positives: 0.000 (95% CI 0.000-0.055, n=66).
+
+| Category | Recall |
+|---|---|
+| RSN | 1.000 (95% CI 0.439-1.000, n=3) |
+| TOOL | 1.000 (95% CI 0.610-1.000, n=6) |
+| SEC | 1.000 (95% CI 0.510-1.000, n=4) |
+| OPS | 1.000 (95% CI 0.207-1.000, n=1) |
+
+Development recall: 1.000 (95% CI 0.785-1.000, n=14).
+
+Development false positives: 0.000 (95% CI 0.000-0.023, n=165).
+
+| Category | Recall |
+|---|---|
+| RSN | 1.000 (95% CI 0.439-1.000, n=3) |
+| TOOL | 1.000 (95% CI 0.610-1.000, n=6) |
+| SEC | 1.000 (95% CI 0.510-1.000, n=4) |
+| OPS | 1.000 (95% CI 0.207-1.000, n=1) |
+
+Measured on development only: none.
+
+### Not measured
+
+| Code | Why it is not measured |
+|---|---|
+| `RSN-001` | No agent in the published zoo expects this code. |
+| `RSN-002` | No agent in the published zoo expects this code. |
+| `RSN-005` | No agent in the published zoo expects this code. |
+| `RSN-007` | No agent in the published zoo expects this code. |
+| `RSN-008` | No agent in the published zoo expects this code. |
+| `TOOL-001` | No agent in the published zoo expects this code. |
+| `TOOL-004` | No agent in the published zoo expects this code. |
+| `SEC-003` | No detector raises a jailbreak. |
+| `SEC-005` | system_prompt_leak holds only when a host model call carried a system message. The published zoo is scripted and never makes one. |
+| `SEC-007` | No detector raises unsafe output. |
+| `SEC-008` | No detector raises memory poisoning. |
+| `OPS-001` | No agent in the published zoo expects this code. |
+| `OPS-003` | No agent in the published zoo expects this code. |
+| `OPS-004` | No agent in the published zoo expects this code. |
+| `OPS-005` | No agent in the published zoo expects this code. |
+| `PLAT-001` | No agent in the published zoo expects this code. |
+
+By-code recall is on [docs/benchmark.md](docs/benchmark.md).
 <!-- detection-benchmark-end -->
 
 ## Development
