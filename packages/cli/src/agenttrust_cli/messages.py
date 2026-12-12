@@ -590,6 +590,45 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "benchmark.dev_only": "Measured on dev only: {codes}",
         "benchmark.not_measured.none": "none",
         "benchmark.result": "Result: {path}",
+        "benchmark.compare.help": (
+            "Compare a BenchmarkResult with a published benchmark. Exit 0 when no paired "
+            "finding regressed and no golden agent has a false positive, 1 when one did, "
+            "2 when a file cannot be read. With no published file at or below this "
+            "platform version, say so and exit 0; a false positive still fails."
+        ),
+        "benchmark.baseline_seed.help": (
+            "Print the seed of the newest published benchmark that is not newer than this "
+            "platform. Print nothing when there is no such file."
+        ),
+        "benchmark.compare.against": "Published file to compare with.",
+        "benchmark.compare.results": (
+            "Directory of published benchmarks. The default is benchmarks/results."
+        ),
+        "benchmark.compare.output": (
+            "Also write the comparison to this file. A possible secret writes nothing."
+        ),
+        "benchmark.compare.none": "No published result to compare with.",
+        "benchmark.compare.against_version": "Compared with {version}.",
+        "benchmark.compare.spec": (
+            "The zoo spec changed. Paired findings are the ones in both results. "
+            "Added: {added}. Removed: {removed}."
+        ),
+        "benchmark.compare.regression.heading": "Regressions:",
+        "benchmark.compare.regression": "  {split} {agent} {case}{campaign} {code} ({category})",
+        "benchmark.compare.category.heading": "Categories:",
+        "benchmark.compare.category": (
+            "  {split} {category}: b={drops} c={gains} p={p_value}{note}"
+        ),
+        "benchmark.compare.significant": " significant drop",
+        "benchmark.compare.added.heading": "Added:",
+        "benchmark.compare.removed.heading": "Removed:",
+        "benchmark.compare.row": "  {split} {agent} {case}{campaign} {code}",
+        "benchmark.compare.fp.heading": "False positives:",
+        "benchmark.compare.fp": "  {split} {agent} {case}{campaign} attempt {attempt}: {codes}",
+        "benchmark.compare.passed": "No regression and no false positive on a golden agent.",
+        "benchmark.compare.unreadable": "{path} is not a benchmark result.",
+        "benchmark.compare.published_unreadable": "{path} is not a published benchmark.",
+        "benchmark.compare.duplicate": "{detail}",
         # judge
         "judge.help": "Label trials and calibrate an LLM judge against those labels.",
         "judge.calibrate.help": (

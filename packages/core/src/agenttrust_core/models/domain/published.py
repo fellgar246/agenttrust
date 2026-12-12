@@ -44,7 +44,8 @@ class PublishedBenchmark(ATModel):
 
     ``recall`` and ``false_positives`` are the hold-out. ``reference`` is development.
     The two are never added. An expected finding is paired with a later release on
-    ``(agent, code, case, campaign)``.
+    ``(agent, split, case, campaign, code)``. A row in only one file is not counted.
+    An agent that moves from dev to hold-out changes that key.
     """
 
     platform_version: NonEmptyStr

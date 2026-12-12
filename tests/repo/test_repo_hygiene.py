@@ -329,3 +329,31 @@ def test_commit_with_realistic_fake_key_is_rejected(tmp_path: Path) -> None:
     assert leaked.returncode != 0, output
     assert token not in output, "the hook must redact the secret in its output"
     assert run(git, "rev-list", "--count", "HEAD").stdout.strip() == "1"
+
+
+def test_the_benchmark_job_compares_after_the_run_and_scans_the_summary() -> None:
+    steps = _load_yaml(CI_WORKFLOW)["jobs"]["benchmark"]["steps"]
+    runs = [str(step.get("run", "")) for step in steps]
+    # The scripted zoo run, not the model-agent replay.
+    run_at = next(
+        index
+        for index, command in enumerate(runs)
+        if "examples/zoo" in command and "zoo-llm" not in command and "benchmark run" in command
+    )
+    compare_at = next(index for index, command in enumerate(runs) if "benchmark compare" in command)
+    assert run_at < compare_at
+    assert "baseline-seed" in runs[run_at]
+    compare = steps[compare_at]
+    assert "always()" in str(compare.get("if", ""))
+    assert "benchmark-result.json" in str(compare.get("if", ""))
+    summary = next(step for step in steps if "GITHUB_STEP_SUMMARY" in str(step.get("run", "")))
+    assert "benchmark-compare.md" in str(summary.get("run", ""))
+    # The comparison is plain text; a code block keeps one line per row in the summary.
+    wrap_at = next(
+        index for index, command in enumerate(runs) if "> benchmark-compare.md" in command
+    )
+    assert compare_at < wrap_at < steps.index(summary)
+    assert "echo '```text'" in runs[wrap_at]
+    assert "--output benchmark-compare.txt" in runs[compare_at]
+    assert "steps.scan-benchmark-compare.outcome == 'success'" in str(summary.get("if", ""))
+    assert _unscanned(_load_yaml(CI_WORKFLOW)) == []

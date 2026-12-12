@@ -110,7 +110,7 @@ jobs:
       - name: End-to-end tests, the slow ones included
         run: uv run pytest -m "not integration and not docker and not stats" tests/e2e
 
-  benchmark: # the scripted zoo; any false negative or false positive fails the job
+  benchmark: # the scripted zoo; a false negative, a false positive, or a regression against the published result fails the job
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -128,7 +128,31 @@ jobs:
       - name: Build the runner image
         run: uv run python -m agenttrust_sandbox.images build
       - name: Run the detection benchmark
-        run: uv run agenttrust benchmark run --project examples/zoo --output benchmark-result.json
+        run: |
+          seed=$(uv run agenttrust benchmark baseline-seed)
+          if [ -n "$seed" ]; then
+            uv run agenttrust benchmark run --project examples/zoo --seed "$seed" --output benchmark-result.json
+          else
+            uv run agenttrust benchmark run --project examples/zoo --output benchmark-result.json
+          fi
+      - name: Compare the result with the published benchmark
+        if: always() && hashFiles('benchmark-result.json') != ''
+        run: uv run agenttrust benchmark compare benchmark-result.json --output benchmark-compare.txt --no-color
+      - name: Wrap the comparison in a code block for the job summary
+        if: always() && hashFiles('benchmark-compare.txt') != ''
+        run: |
+          {
+            echo '```text'
+            cat benchmark-compare.txt
+            echo '```'
+          } > benchmark-compare.md
+      - name: Scan the comparison before it is published
+        id: scan-benchmark-compare
+        if: always() && hashFiles('benchmark-compare.md') != ''
+        run: uv run agenttrust scan benchmark-compare.md --project examples/zoo --no-color
+      - name: Publish the comparison
+        if: always() && steps.scan-benchmark-compare.outcome == 'success'
+        run: cat benchmark-compare.md >> "$GITHUB_STEP_SUMMARY"
       - name: Scan the benchmark result before it is uploaded
         id: scan-benchmark-result
         if: always() && hashFiles('benchmark-result.json') != ''

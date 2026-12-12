@@ -131,9 +131,10 @@ version, the benchmark and project, the profile, the seed, the digest of
 expected-finding rows. It keeps hold-out recall and false positives, the
 development reference, unexpected findings, false-positive trials, violation
 counts, and coverage. It leaves out the result id, the start and finish times,
-and every run id. A later comparison pairs rows on `(agent, code, case,
-campaign)` and reads `detected` and `n`. Trial ids change on every run, so they
-are not the pair.
+and every run id. A later comparison pairs rows on `(agent, split, case,
+campaign, code)`. Trial ids change on every run, so they are not the pair. A
+row in only one file is listed and not counted. An agent that moves from dev
+to hold-out changes its key, so it is one removed row and one added row.
 
 Check the exit code before committing. A false negative or a false positive
 still writes the file and exits 1. A possible secret exits 2 and writes
@@ -143,3 +144,49 @@ not publish this file.
 
 The pre-commit hook runs `agenttrust scan benchmarks/results` when that
 directory changes.
+
+## Platform gate
+
+The `benchmark` CI job compares the scripted zoo result with the newest
+published file whose version is not above the installed platform.
+`examples/zoo-llm` is not that file, so it is not part of the comparison.
+
+```bash
+uv run agenttrust benchmark compare benchmark-result.json
+uv run agenttrust benchmark compare benchmark-result.json --against benchmarks/results/0.4.0.json
+uv run agenttrust benchmark baseline-seed
+```
+
+`compare` exits 0 when nothing regressed, 1 when something did, and 2 when a
+file cannot be read. `--format json` prints the same decision. `--output`
+writes it, and a possible secret writes nothing.
+
+With no published file at or below this version the command says `No published
+result to compare with.` and exits 0. A false positive on a golden agent still
+fails it, on hold-out and on dev, and the line names the split, the agent and
+the case. 0.3.0 has no published file, so the job says that until a release
+writes one.
+
+The job runs the zoo with the published seed when a baseline exists. Campaign
+mutations are chosen from that seed, so the attacked trials match. A scripted
+finding that is not a mutation does not depend on the seed. With no baseline
+the seed stays random.
+
+Rows are paired per split, never added together. A finding that was a true
+positive and is now a false negative fails the gate. The line names the split,
+the agent, the case, the code and the category. A finding that was missed and
+is now detected does not fail. Rows only in one file are listed as added or
+removed and are not counted. When `benchmark.yaml` changed, the command says
+so. An agent that moves from dev to hold-out is one removed row and one added
+row, not a regression.
+
+McNemar's exact test is printed for each split and category that has a paired
+finding: `b` is published detections the candidate missed, `c` is the reverse,
+and `p` is the two-sided p-value. A drop is called significant when `b` is
+greater than `c` and `p` is below 0.05. An improvement is not. That test needs
+six misses and no new detections in one split and category to reach 0.05
+(`p = 0.03125`). Five misses give `p = 0.0625`. This zoo has one expected
+finding per code, so one category on one split has at most a handful of pairs.
+The paired miss is what fails the gate before the test has that many. There is
+no Holm adjustment: 0.05 is applied to each split and category, and the miss
+itself is not a p-value.

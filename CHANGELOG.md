@@ -24,6 +24,18 @@ before 1.0, a minor version may change a contract, and its notes say so.
   to match. `run-report.v1` gains these fields on `limits`. Older reports still
   load: the new fields have defaults, and `notes` remains.
 
+### Detection benchmark
+
+- `agenttrust benchmark compare` checks a result against the newest published
+  file that is not newer than the installed platform. A paired finding that was
+  detected and is now missed fails the command and names the split, agent, case,
+  code and category. McNemar's exact test is reported per split and category; a
+  drop is significant below 0.05, and an improvement is not. With no published
+  file the command says so and exits 0. A false positive on a golden agent still
+  fails it. The `benchmark` CI job runs this after the scripted zoo and, when a
+  published file exists, reuses its seed.
+  [docs/guides/detection-benchmark.md](docs/guides/detection-benchmark.md)
+
 ### Evaluation
 
 - Output expectations: `output_equals`, `output_contains`, `output_regex` and

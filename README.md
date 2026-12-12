@@ -521,7 +521,11 @@ says which detector each golden agent comes close to.
 [`docs/guides/detection-benchmark.md`](docs/guides/detection-benchmark.md) explains
 how to move an agent from dev to hold-out, and what to do when a detector changes.
 The `holdout` CI job refuses a change that edits a detector and a hold-out agent
-together. The full recall run is the `benchmark` CI job. The end-to-end job checks
+together. The full recall run is the `benchmark` CI job. After that run, the job compares
+the result with the newest published file that is not newer than this platform.
+A paired finding that was detected and is now missed fails the job, and so does
+a false positive on a golden agent. With no published file the comparison says
+so and does not fail. The end-to-end job checks
 that the zoo validates and that a missed expectation exits 1.
 
 <!-- detection-benchmark-start -->

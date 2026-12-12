@@ -25,6 +25,7 @@ from rich.text import Text
 import agenttrust_core
 from agenttrust_adversarial import AttackHook, plan_with_campaigns
 from agenttrust_adversarial.library import builtin_attacks
+from agenttrust_cli.commands.benchmark_compare import register as register_compare
 from agenttrust_cli.commands.run import (
     RUN_LOG,
     RunLog,
@@ -93,6 +94,7 @@ benchmark_app = typer.Typer(
     add_completion=False,
     pretty_exceptions_show_locals=False,
 )
+register_compare(benchmark_app)
 
 
 @dataclass(frozen=True, slots=True)
