@@ -73,6 +73,8 @@ def _row(summary: RunSummary, now: datetime) -> str:
     last = summary.heartbeat_at or summary.started_at
     if summary.status is RunStatus.INTERRUPTED and last is not None:
         line += "  " + text("runs.last_beat", age=_age(now - last))
+    if summary.resumptions:
+        line += "  " + text("runs.resumed")
     return line
 
 

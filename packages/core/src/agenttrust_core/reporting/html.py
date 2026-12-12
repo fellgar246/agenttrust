@@ -37,6 +37,7 @@ from agenttrust_core.reporting.formatting import (
     format_duration_ms,
     format_pass_pow,
     format_percent,
+    format_resumed,
     format_usd,
     format_wilson,
 )
@@ -271,6 +272,7 @@ class _View:
     limits: tuple[str, ...]
     limits_detail: LimitsDetail | None
     started: str
+    resumed: str
     generated: str
     version: str = __version__
     category_names: Mapping[str, str] = field(default_factory=dict)
@@ -650,6 +652,7 @@ def _view(report: RunReport, trajectories: Mapping[str, Trajectory], now: dateti
         limits=tuple(limits),
         limits_detail=detail,
         started=_utc(report.run.started_at),
+        resumed=format_resumed(report.run.resumptions) or "",
         generated=_utc(report.generated_at),
     )
 

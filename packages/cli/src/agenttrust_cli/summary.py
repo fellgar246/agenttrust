@@ -15,6 +15,7 @@ from agenttrust_core.reporting.formatting import (
     format_case_stats,
     format_duration_ms,
     format_percent,
+    format_resumed,
 )
 from agenttrust_core.reporting.limits import limit_lines
 
@@ -176,6 +177,9 @@ def _attacks(report: RunReport) -> str | None:
 def render_summary(report: RunReport, console: Console, *, report_path: str | None = None) -> None:
     """Verdict, results per suite, findings, the limits of the report and its path."""
     console.print(_headline(report))
+    resumed = format_resumed(report.run.resumptions)
+    if resumed is not None:
+        console.print(Text(resumed))
     for suite in report.suites:
         counted = suite.counts.passed + suite.counts.failed + suite.counts.timeout
         line = text(

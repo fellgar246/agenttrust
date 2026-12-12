@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from decimal import Decimal
-from typing import Self
+from typing import Literal, Self
 
 from pydantic import Field, FiniteFloat, model_validator
 
@@ -22,6 +22,7 @@ from agenttrust_core.models.enums import (
     RunStopReason,
     RunTrigger,
     SandboxProfile,
+    Severity,
 )
 from agenttrust_core.models.ids import RunId
 
@@ -83,6 +84,24 @@ class TrialCounts(ATModel):
         return self
 
 
+class RunSelection(ATModel):
+    """The arguments that built a run's plan, so the same plan can be built again.
+
+    A manifest written before this field existed loads with ``selection`` null.
+    That run cannot be resumed.
+    """
+
+    suites: tuple[str, ...] = ()
+    cases: tuple[str, ...] = ()
+    tags: tuple[str, ...] = ()
+    min_severity: Severity | None = None
+    campaigns: tuple[str, ...] = ()
+    include_suites: bool = True
+    """False when the run was only the attacked trials of its campaigns."""
+    model_mode: Literal["live", "replay", "record"] = "live"
+    """How the agent's model was served. ``record`` writes cassettes as the trials run."""
+
+
 class Run(ATModel):
     id: RunId
     project: Slug
@@ -115,6 +134,10 @@ class Run(ATModel):
     policies_disabled: bool = False
     """The run ran without its policies: no guard around the tool calls and the answer,
     and no violation checked. A gate refuses such a run as a candidate."""
+    selection: RunSelection | None = None
+    """Filters, campaigns and model mode of the plan. Null on runs stored before it existed."""
+    resumptions: tuple[UtcDatetime, ...] = ()
+    """When the run was resumed, oldest first. Empty when it never was."""
     env: RunEnv
     metrics: Mapping[str, MetricValue] = Field(default_factory=dict)
     cost: CostSummary = Field(default_factory=CostSummary)

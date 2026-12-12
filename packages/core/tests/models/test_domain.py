@@ -48,7 +48,14 @@ def test_every_public_entity_has_a_roundtrip_strategy() -> None:
         for name in d.__all__
         if isinstance(getattr(d, name), type) and issubclass(getattr(d, name), BaseModel)
     }
-    nested_only = {"SuiteVersionRef", "TokenUsage", "TrialOutput", "ErrorInfo", "SnapshotFile"}
+    nested_only = {
+        "SuiteVersionRef",
+        "TokenUsage",
+        "TrialOutput",
+        "ErrorInfo",
+        "SnapshotFile",
+        "RunSelection",
+    }
     nested_only |= {"ConfigSnapshot", "JudgeCriterionResult", "JudgeUsage"}  # parts of Score
     nested_only |= {  # parts of RunReport, covered by its strategy
         "AttackBreakdown", "AttackRateRow", "CampaignAttacks", "CaseResult", "CaseStats",

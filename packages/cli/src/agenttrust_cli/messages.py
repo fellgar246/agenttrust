@@ -117,16 +117,34 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         ),
         "option.budget_usd": (
             "Stop starting trials once the accumulated cost reaches this many US dollars. "
-            "Overrides defaults.budget_usd. Trials already running finish."
+            "Overrides defaults.budget_usd. With --resume, this limit or the default counts "
+            "only what the trials still to run spend. Trials already running finish."
         ),
         "option.budget_tokens": (
             "Stop starting trials once input and output tokens together reach this count. "
-            "Trials already running finish."
+            "With --resume, counts only the trials still to run. Trials already running finish."
         ),
         "option.retries": (
             "Extra tries after a retryable platform error (a runner that did not start, or a "
             "model provider network error, 429 or 5xx). Each try waits longer, up to 30 seconds."
         ),
+        "option.resume": (
+            "Continue this run from the trials that have no record, using the seed and "
+            "selection stored with it. Refuses a completed run, one that is still running, "
+            "and one whose configuration changed. Exit code 0 when every trial passed, "
+            "1 when a trial failed or the resumed run stopped, 2 when it cannot resume."
+        ),
+        "run.resume.conflict": "--resume cannot be combined with {flags}.",
+        "run.resume.old": ("run {run_id} was stored before runs could be resumed; start a new run"),
+        "run.resume.running": "run {run_id} is still running; resume it after {when}",
+        "run.resume.completed": "run {run_id} is completed",
+        "run.resume.fail_fast": ("run {run_id} stopped because a trial failed; that result stands"),
+        "run.resume.failed": "run {run_id} failed and cannot be resumed",
+        "run.resume.closed": "run {run_id} is {status} and cannot be resumed",
+        "run.resume.busy": "run {run_id} is already being resumed",
+        "run.resume.config": "run {run_id} cannot be resumed because {what} changed",
+        "run.resume.mode": ("--model-mode {given} does not match this run's stored mode {stored}"),
+        "run.resume.missing": "no run {run_id} in the result store",
         "option.last_failed": (
             "Run only cases that did not pass, or whose attack succeeded, in the last "
             "completed run of this agent. Runs the full selection when there is nothing to rerun."
@@ -409,8 +427,9 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "runs.list.help": (
             "List stored runs, newest first. A run left running because its process ended "
             "without closing it is shown as interrupted, with how long ago it last reported "
-            "progress. Exit code 0 when the store can be read, including when it is empty, "
-            "and 2 when the project or the store cannot be read."
+            "progress. A run that was resumed is marked resumed. Exit code 0 when the store "
+            "can be read, including when it is empty, and 2 when the project or the store "
+            "cannot be read."
         ),
         "runs.status": "Only runs in this state. Repeat the option to combine states.",
         "runs.limit": "Maximum number of runs to show.",
@@ -418,6 +437,7 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "runs.none": "no runs yet in {path}",
         "runs.no_match": "no runs in the requested states",
         "runs.last_beat": "last beat {age} ago",
+        "runs.resumed": "resumed",
         # gc
         "gc.help": (
             "Delete local runs that started more than a number of days ago. The number is "

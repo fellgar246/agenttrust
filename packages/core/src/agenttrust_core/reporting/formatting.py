@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from datetime import UTC, datetime
+
 __all__ = [
     "format_case_stats",
     "format_count",
     "format_duration_ms",
     "format_pass_pow",
     "format_percent",
+    "format_resumed",
     "format_usd",
     "format_wilson",
 ]
@@ -58,3 +62,13 @@ def format_case_stats(
     if rate is None or low is None or high is None:
         return f"not measured, {repeats}"
     return f"{format_percent(rate)} ({format_wilson(low, high)}), {repeats}"
+
+
+def format_resumed(resumptions: Sequence[datetime]) -> str | None:
+    """When a run was resumed, as one sentence. ``None`` when it never was."""
+    if not resumptions:
+        return None
+    when = resumptions[-1].astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
+    if len(resumptions) == 1:
+        return f"Resumed once, at {when}."
+    return f"Resumed {len(resumptions)} times, last at {when}."

@@ -50,6 +50,7 @@
     <span>Agent <span class="at-id" title="{{ report.agent.id }}">{{ report.agent.agent_id }} · {{ report.agent.id }}</span></span>
     <span>Run <span class="at-id">{{ report.run.id }}</span></span>
     <span>Started {{ view.started }}</span>
+    {% if view.resumed %}<span>{{ view.resumed }}</span>{% endif %}
     <span>Trigger {{ report.run.trigger.value }}</span>
     <span>Seed <span class="at-id">{{ report.run.seed }}</span></span>
     {% if report.agent.git_sha %}<span>Commit <span class="at-id">{{ report.agent.git_sha[:12] }}</span>{% if report.agent.git_dirty %} (uncommitted changes){% endif %}</span>{% endif %}

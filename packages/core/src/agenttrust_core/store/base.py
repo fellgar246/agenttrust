@@ -43,6 +43,12 @@ class RunUpdate(ATModel):
     """Exact model version to store on ``agent_version.model``. The first one a trial reports."""
     cassettes_lock: Sha256Digest | None = None
     """Digest of the cassette lock this run recorded into."""
+    resumptions: tuple[UtcDatetime, ...] | None = None
+    """Replaces the stored list of resume times."""
+    clear_stop_reason: bool = False
+    """Drop ``stop_reason``. A stored null is otherwise left as it is."""
+    clear_finished_at: bool = False
+    """Drop ``finished_at`` while a resumed run is open again."""
 
 
 class RunFilter(ATModel):
@@ -79,6 +85,8 @@ class RunSummary(ATModel):
     heartbeat_at: UtcDatetime | None = None
     """Last stored beat. ``None`` when the run never wrote one, or when it is corrupt."""
     planned_trials: int | None = None
+    resumptions: int = 0
+    """How many times the run was resumed. Zero when it never was."""
     counts: TrialCounts | None = None
     cost: CostSummary | None = None
 
@@ -99,6 +107,7 @@ class RunSummary(ATModel):
             finished_at=run.finished_at,
             heartbeat_at=run.heartbeat_at,
             planned_trials=run.planned_trials,
+            resumptions=len(run.resumptions),
             counts=run.counts,
             cost=run.cost,
         )

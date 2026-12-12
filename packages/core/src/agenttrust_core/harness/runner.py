@@ -13,7 +13,8 @@ import threading
 from collections.abc import Callable, Sequence
 from contextlib import suppress
 from datetime import UTC, datetime
-from typing import Annotated, Final, Protocol
+from decimal import Decimal
+from typing import Annotated, Final, Literal, Protocol
 
 from pydantic import Field
 
@@ -29,9 +30,16 @@ from agenttrust_core.harness.planning import (
     last_failed_filter,
     plan_run,
 )
+from agenttrust_core.harness.resume import touch_resume_lock
 from agenttrust_core.logging import get_logger
 from agenttrust_core.models.base import ATModel, Money, Sha256Digest
-from agenttrust_core.models.domain import Run, RunManifest, SuiteVersionRef, TrialRecord
+from agenttrust_core.models.domain import (
+    Run,
+    RunManifest,
+    RunSelection,
+    SuiteVersionRef,
+    TrialRecord,
+)
 from agenttrust_core.models.enums import RunStatus, RunStopReason, RunTrigger, TrialStatus
 from agenttrust_core.models.ids import RunId
 from agenttrust_core.store.base import ResultStore, RunUpdate
@@ -78,6 +86,16 @@ class RunOptions(ATModel):
     """Digest of the cassette lock a replay checked before the run started."""
     without_policies: bool = False
     """Run with no guard and no policy check, to measure what the policies change."""
+    model_mode: Literal["live", "replay", "record"] = "live"
+    """How the model gateway serves this run. Stored so a resume uses the same mode."""
+    campaigns: tuple[str, ...] = ()
+    """Campaigns included in the plan, in the order they were requested."""
+    include_suites: bool = True
+    """Whether the plan contains the clean suite trials as well as the campaigns."""
+    budget_already_usd: Money = Decimal(0)
+    """Cost already stored, ignored by a resume budget. A new run leaves this at zero."""
+    budget_already_tokens: Annotated[int, Field(ge=0)] = 0
+    """Tokens already stored, ignored by a resume token budget."""
 
 
 class RunObserver(Protocol):
@@ -120,6 +138,7 @@ def _beat(store: ResultStore, run_id: str, interval: float, done: threading.Even
     while not done.wait(interval):
         try:
             store.update_run(run_id, RunUpdate(heartbeat_at=_now()))
+            touch_resume_lock(store, run_id, _now())
         except Exception as error:
             if not logged:
                 _log.warning("could not write the heartbeat for run %s: %s", run_id, error)
@@ -141,6 +160,22 @@ def _recorded_versions(
     return (
         {name: hashes.campaigns[name] for name in campaign_names},
         {attack_id: hashes.attacks[attack_id] for attack_id in attack_ids},
+    )
+
+
+def _selection(options: RunOptions) -> RunSelection:
+    """The plan inputs to store, so a later resume rebuilds this run."""
+    mode = options.model_mode
+    if options.replay and mode == "live":
+        mode = "replay"
+    return RunSelection(
+        suites=tuple(sorted(options.filter.suites)),
+        cases=tuple(sorted(options.filter.cases)),
+        tags=tuple(sorted(options.filter.tags)),
+        min_severity=options.filter.min_severity,
+        campaigns=tuple(options.campaigns),
+        include_suites=options.include_suites,
+        model_mode=mode,
     )
 
 
@@ -176,6 +211,7 @@ def start_run(
         env=run_env(root=project.root),
         planned_trials=len(plan.trials),
         policies_disabled=options.without_policies,
+        selection=_selection(options),
     )
     manifest = RunManifest(
         run=run, agent_version=plan.agent_version, suites=plan.suites, config_snapshot=snapshot
@@ -280,8 +316,9 @@ def _budget_hit(store: ResultStore, run_id: str, options: RunOptions) -> bool:
     def look(manifest: RunManifest) -> RunUpdate:
         nonlocal hit
         cost = manifest.run.cost
-        usd_hit = options.budget_usd is not None and cost.total_usd >= options.budget_usd
-        spent = cost.input_tokens + cost.output_tokens
+        usd_spent = cost.total_usd - options.budget_already_usd
+        usd_hit = options.budget_usd is not None and usd_spent >= options.budget_usd
+        spent = cost.input_tokens + cost.output_tokens - options.budget_already_tokens
         token_hit = options.budget_tokens is not None and spent >= options.budget_tokens
         hit = usd_hit or token_hit
         return RunUpdate()
@@ -307,11 +344,15 @@ def execute_run(
     stop: threading.Event | None = None,
     plan: RunPlan | None = None,
     heartbeat_interval: float | None = None,
+    resume: bool = False,
+    metric_plan: RunPlan | None = None,
 ) -> RunManifest:
     """Plan and execute a run, then store its metrics and final status.
 
     ``plan`` skips planning. A fresh baseline passes the plan it built from the
-    candidate's cases, attempts and seed. While the run is open, a daemon thread
+    candidate's cases, attempts and seed. ``resume`` continues a stored run:
+    ``plan`` is the trials still to run, and ``metric_plan`` is the full rebuilt
+    plan used for tag metrics and the planned count. While the run is open, a daemon thread
     rewrites ``heartbeat_at`` every ``heartbeat_interval`` seconds (default 30). The
     thread is stopped before the final status is stored, including when the run
     fails or is cancelled.
@@ -336,11 +377,16 @@ def execute_run(
         unsafe_local=options.unsafe_local,
     )
     if plan is None:
+        if resume:
+            raise ValueError("resume requires the rebuilt plan")
         selection = options.filter
         if options.last_failed:
             selection, _reason = last_failed_filter(selection, project, store)
         plan = plan_run(project, filter=selection, seed=options.seed, git=git_info(project.root))
-    start_run(project, store, plan, options)
+    if resume:
+        _open_resume(store, plan.run_id)
+    else:
+        start_run(project, store, plan, options)
     if observer is not None:
         observer.run_started(plan)
     runner = TrialRunner(
@@ -368,24 +414,49 @@ def execute_run(
             raise failure.exceptions[0] from None
         raise
     _stop_heartbeat(pulse, beater)
-    ordered = sorted(records, key=lambda record: record.trial.id)
-    status, stop_reason = _outcome(ordered, len(plan.trials), stop, halted)
+    if resume:
+        ordered = sorted(store.iter_trials(plan.run_id), key=lambda record: record.trial.id)
+        stored_total = store.get_run(plan.run_id).run.planned_trials
+        full = metric_plan or plan
+        planned = stored_total if stored_total is not None else len(full.trials)
+    else:
+        ordered = sorted(records, key=lambda record: record.trial.id)
+        full = plan
+        planned = len(plan.trials)
+    status, stop_reason = _outcome(ordered, planned, stop, halted)
     manifest = store.update_run(
         plan.run_id,
         RunUpdate(
             status=status,
             finished_at=_now(),
             heartbeat_at=_now(),
-            metrics=aggregate(ordered, components.hooks, seed=plan.seed, tags=_case_tags(plan)),
+            metrics=aggregate(ordered, components.hooks, seed=plan.seed, tags=_case_tags(full)),
             counts=trial_counts(ordered),
             cost=cost_summary(ordered),
             stop_reason=stop_reason,
             model_resolved_name=_resolved_name(ordered),
+            clear_stop_reason=resume and stop_reason is None,
         ),
     )
     if observer is not None:
         observer.run_finished(manifest)
     return manifest
+
+
+def _open_resume(store: ResultStore, run_id: str) -> None:
+    """Mark a stored run running again and record this resume."""
+    current = store.get_run(run_id)
+    moment = _now()
+    store.update_run(
+        run_id,
+        RunUpdate(
+            status=RunStatus.RUNNING,
+            heartbeat_at=moment,
+            resumptions=(*current.run.resumptions, moment),
+            clear_finished_at=True,
+            clear_stop_reason=True,
+        ),
+    )
 
 
 def _resolved_name(records: Sequence[TrialRecord]) -> str | None:

@@ -89,7 +89,14 @@ from agenttrust_core.models.domain.results import (
     TrialOutput,
     Violation,
 )
-from agenttrust_core.models.domain.run import CostSummary, MetricValue, Run, RunEnv, TrialCounts
+from agenttrust_core.models.domain.run import (
+    CostSummary,
+    MetricValue,
+    Run,
+    RunEnv,
+    RunSelection,
+    TrialCounts,
+)
 
 __all__ = [
     "FINDING_CODE_PATTERN",
@@ -145,6 +152,7 @@ __all__ = [
     "RunEnv",
     "RunManifest",
     "RunReport",
+    "RunSelection",
     "RunStop",
     "Score",
     "SnapshotFile",

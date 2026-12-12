@@ -385,6 +385,7 @@ def plan_run(
     git: GitInfo | None = None,
     now: datetime | None = None,
     attempts: Mapping[tuple[str, str], Sequence[int]] | None = None,
+    run_id: str | None = None,
 ) -> RunPlan:
     """Every trial of the run, with ids and seeds, ready to execute.
 
@@ -399,7 +400,7 @@ def plan_run(
     run_seed = secrets.randbits(63) if seed is None else seed
     if not 0 <= run_seed <= MAX_SEED:
         raise ValueError(f"the run seed must be between 0 and {MAX_SEED}")
-    run_id = new_id("run")
+    run_id = run_id or new_id("run")
     trials = [
         PlannedTrial(
             run_id=run_id,

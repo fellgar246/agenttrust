@@ -167,9 +167,21 @@ class BlobResultStore:
             manifest = self.get_run(run_id)
             if not isinstance(update, RunUpdate):
                 update = update(manifest)
-            changes = {name: value for name, value in update if value is not None}
-            resolved = changes.pop("model_resolved_name", None)
-            run = Run.model_validate({**manifest.run.model_dump(), **changes})
+            clear_stop = update.clear_stop_reason
+            clear_finished = update.clear_finished_at
+            changes = {
+                name: value
+                for name, value in update
+                if value is not None
+                and name not in {"model_resolved_name", "clear_stop_reason", "clear_finished_at"}
+            }
+            resolved = update.model_resolved_name
+            run_data = {**manifest.run.model_dump(), **changes}
+            if clear_stop:
+                run_data["stop_reason"] = None
+            if clear_finished:
+                run_data["finished_at"] = None
+            run = Run.model_validate(run_data)
             agent = manifest.agent_version
             if isinstance(resolved, str):
                 agent = agent.model_copy(

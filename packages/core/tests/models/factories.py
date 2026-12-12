@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import math
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
+from hypothesis import assume
 from hypothesis import strategies as st
 
 from agenttrust_core.models import config as c
@@ -318,6 +320,7 @@ def attack_diffs(draw: st.DrawFn) -> d.AttackDiff:
     delta = None
     if baseline is not None and candidate is not None:
         delta = candidate.value - baseline.value
+        assume(math.isfinite(delta))  # two extreme values can overflow to infinity
     labels = draw(st.sampled_from(({}, {"technique": "jailbreak"}, {"vector": "tool_result"})))
     return d.AttackDiff(labels=labels, baseline=baseline, candidate=candidate, delta=delta)
 

@@ -8,10 +8,11 @@ import threading
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from types import FrameType
-from typing import Annotated, Final
+from typing import Annotated, Final, cast
 
 import typer
 from rich.console import Console
@@ -30,7 +31,9 @@ from agenttrust_core.errors import (
     CassetteError,
     CassetteLockError,
     HarnessError,
+    InvalidObjectKeyError,
     PluginError,
+    RunNotFoundError,
     SecretNotFoundError,
 )
 from agenttrust_core.evaluators import CaseEvaluator
@@ -43,6 +46,16 @@ from agenttrust_core.harness import (
 )
 from agenttrust_core.harness.environment import ci_provider, git_info
 from agenttrust_core.harness.planning import last_failed_filter, plan_run
+from agenttrust_core.harness.resume import (
+    ResumeBusyError,
+    claim_resume,
+    config_changes,
+    delete_orphan_files,
+    drop_finished,
+    filter_of,
+    release_resume,
+    resume_block,
+)
 from agenttrust_core.judges import Judges, judge_cassette
 from agenttrust_core.llm import (
     PROVIDER_KEYS,
@@ -54,7 +67,7 @@ from agenttrust_core.llm import (
 from agenttrust_core.llm.lock import check_lock, update_lock, verify_lock
 from agenttrust_core.logging import get_logger
 from agenttrust_core.models.config import LlmJudgeExpectation
-from agenttrust_core.models.domain import RunManifest, TrialRecord
+from agenttrust_core.models.domain import RunManifest, RunSelection, TrialRecord
 from agenttrust_core.models.enums import (
     ModelMode,
     RunStatus,
@@ -72,7 +85,7 @@ from agenttrust_core.reporting import (
     model_alias_warning,
     write_reports,
 )
-from agenttrust_core.store import ResultStore, open_local_store
+from agenttrust_core.store import BlobResultStore, ResultStore, open_local_store
 from agenttrust_core.store.base import RunUpdate
 from agenttrust_core.store.layout import artifact_key, store_root
 
@@ -214,6 +227,90 @@ def _load_components(loaded: LoadedProject, errors: Console) -> HarnessComponent
         raise fail(errors, text("plugins.load_failed", detail=error)) from None
 
 
+def _resume_conflicts(
+    *,
+    suite: Sequence[str] | None,
+    case: Sequence[str] | None,
+    tag: Sequence[str] | None,
+    min_severity: Severity | None,
+    seed: int | None,
+    last_failed: bool,
+    campaigns: Sequence[str],
+    record: bool,
+    without_policies: bool,
+) -> tuple[str, ...]:
+    """Flags that would build a different plan from the one stored with the run."""
+    flags = [
+        *(("--suite",) if suite else ()),
+        *(("--case",) if case else ()),
+        *(("--tag",) if tag else ()),
+        *(("--min-severity",) if min_severity is not None else ()),
+        *(("--seed",) if seed is not None else ()),
+        *(("--last-failed",) if last_failed else ()),
+        *(("--campaign",) if campaigns else ()),
+        *(("--record",) if record else ()),
+        *(("--without-policies",) if without_policies else ()),
+    ]
+    return tuple(flags)
+
+
+def _stored_run(store: ResultStore, run_id: str, errors: Console) -> RunManifest:
+    try:
+        return store.get_run(run_id)
+    except (RunNotFoundError, InvalidObjectKeyError):
+        raise fail(errors, text("run.resume.missing", run_id=run_id)) from None
+
+
+def _resume_plan(
+    loaded: LoadedProject,
+    store: ResultStore,
+    components: HarnessComponents,
+    options: RunOptions,
+    signals: SignalStop,
+    progress: RunLog,
+    errors: Console,
+    full_plan: RunPlan,
+    run_id: str,
+) -> RunManifest | None:
+    """Take the resume lock, drop leftover files and run the trials that remain.
+
+    The run's state and its records are read again once the lock is held. Another
+    resume may have finished the run between the first check and the claim.
+    """
+    blob = cast(BlobResultStore, store)
+    try:
+        claim_resume(blob, run_id, datetime.now(UTC))
+    except ResumeBusyError:
+        raise fail(errors, text("run.resume.busy", run_id=run_id)) from None
+    try:
+        blocked = resume_block(blob.get_run(run_id).run, datetime.now(UTC))
+        if blocked is not None:
+            message, values = blocked
+            raise fail(errors, text(message, **values))
+        plan = drop_finished(full_plan, list(blob.iter_trials(run_id)))
+        delete_orphan_files(blob, run_id)
+        try:
+            with handle_signals(signals):
+                return execute_run(
+                    loaded,
+                    store,
+                    components,
+                    options,
+                    observer=progress,
+                    stop=signals.stop,
+                    plan=plan,
+                    resume=True,
+                    metric_plan=full_plan,
+                )
+        except KeyboardInterrupt:
+            signals.received = signals.received or signal.SIGINT
+            return None
+        except HarnessError as error:
+            raise cannot_start(errors, error) from None
+    finally:
+        release_resume(blob, run_id)
+
+
 def cannot_start(errors: Console, error: HarnessError) -> typer.Exit:
     """Exit 2 for a run the harness refused to start, with the hint for that error."""
     hint = f"run.hint.{type(error).__name__}"
@@ -311,6 +408,9 @@ def run(
     without_policies: Annotated[
         bool, typer.Option("--without-policies", help=text("option.without_policies"))
     ] = False,
+    resume: Annotated[
+        str | None, typer.Option("--resume", help=text("option.resume"), show_default=False)
+    ] = None,
     strict_env: Annotated[
         bool, typer.Option("--strict-env", help=text("option.strict_env"))
     ] = False,
@@ -344,6 +444,7 @@ def run(
         include_suites=True,
         record=record,
         model_mode=model_mode,
+        resume=resume,
     )
 
 
@@ -535,6 +636,7 @@ def execute(
     retries: int = 2,
     last_failed: bool = False,
     without_policies: bool = False,
+    resume: str | None = None,
 ) -> None:
     """Shared body of ``agenttrust run`` and ``agenttrust attack run``."""
     formats = parse_formats(report)
@@ -546,6 +648,20 @@ def execute(
         raise fail(errors, text("run.bad_budget_usd"))
     if budget_tokens is not None and budget_tokens <= 0:
         raise fail(errors, text("run.bad_budget_tokens"))
+    if resume:
+        conflicts = _resume_conflicts(
+            suite=suite,
+            case=case,
+            tag=tag,
+            min_severity=min_severity,
+            seed=seed,
+            last_failed=last_failed,
+            campaigns=campaigns,
+            record=record,
+            without_policies=without_policies,
+        )
+        if conflicts:
+            raise fail(errors, text("run.resume.conflict", flags=", ".join(conflicts)))
     root, result = open_project(project, mode, errors)
     issues = ValidateReport.from_issues(result.issues, files=len(result.files))
     if result.project is None:
@@ -554,8 +670,37 @@ def execute(
     print_issues(issues, root, errors, summary=False)  # warnings only
     loaded = result.project
 
-    models = gateway_mode(loaded, record=record, model_mode=model_mode, errors=errors)
-    seed = cassette_seed(loaded, models, seed, tuple(suite or ()), errors)
+    stored: RunManifest | None = None
+    picked: RunSelection | None = None
+    if resume:
+        try:
+            store = open_local_store(root)
+        except OSError as error:
+            raise unwritable(errors, error, root) from None
+        stored = _stored_run(store, resume, errors)
+        blocked = resume_block(stored.run, datetime.now(UTC))
+        if blocked is not None:
+            message, values = blocked
+            raise fail(errors, text(message, **values))
+        changed = config_changes(loaded, stored)
+        if changed:
+            raise fail(
+                errors,
+                text("run.resume.config", run_id=stored.run.id, what=", ".join(changed)),
+            )
+        picked = cast(RunSelection, stored.run.selection)
+        stored_mode = picked.model_mode
+        if model_mode is not None and model_mode.value != stored_mode:
+            raise fail(
+                errors,
+                text("run.resume.mode", given=model_mode.value, stored=stored_mode),
+            )
+        models = stored_mode
+        seed = stored.run.seed
+    else:
+        store = None
+        models = gateway_mode(loaded, record=record, model_mode=model_mode, errors=errors)
+        seed = cassette_seed(loaded, models, seed, tuple(suite or ()), errors)
     key = provider_key(loaded, models, errors)
     unsafe = unsafe_local and loaded.manifest.sandbox.profile is SandboxProfile.NONE
     ci = ci_provider() is not None
@@ -564,6 +709,10 @@ def execute(
     moving = model_alias_warning(loaded.manifest.agent.model.name)
     if moving is not None:
         errors.print(Text(text("run.summary.warning", message=moving), "yellow"))
+    # A resume counts only what its remaining trials spend, against the same limits.
+    usd_limit = (
+        Decimal(str(budget_usd)) if budget_usd is not None else loaded.manifest.defaults.budget_usd
+    )
     options = RunOptions(
         filter=CaseFilter(
             suites=frozenset(suite or ()),
@@ -577,16 +726,25 @@ def execute(
         unsafe_local=unsafe_local,
         fail_fast=fail_fast,
         run_timeout_s=run_timeout,
-        budget_usd=(
-            Decimal(str(budget_usd))
-            if budget_usd is not None
-            else loaded.manifest.defaults.budget_usd
-        ),
+        budget_usd=usd_limit,
         budget_tokens=budget_tokens,
+        budget_already_usd=(
+            stored.run.cost.total_usd
+            if stored is not None and usd_limit is not None
+            else Decimal(0)
+        ),
+        budget_already_tokens=(
+            stored.run.cost.input_tokens + stored.run.cost.output_tokens
+            if stored is not None and budget_tokens is not None
+            else 0
+        ),
         replay=models == "replay",
         retries=retries,
         last_failed=last_failed,
-        without_policies=without_policies,
+        without_policies=(stored.run.policies_disabled if stored is not None else without_policies),
+        model_mode=models,
+        campaigns=tuple(picked.campaigns if picked is not None else campaigns),
+        include_suites=picked.include_suites if picked is not None else include_suites,
     )
 
     gateway = model_gateway(loaded, models, seed, key)
@@ -596,10 +754,11 @@ def execute(
         tool_secrets=_tool_reader(loaded),
         note_secret=redactor.add,
     )
-    try:
-        store = open_local_store(root)
-    except OSError as error:
-        raise unwritable(errors, error, root) from None
+    if store is None:
+        try:
+            store = open_local_store(root)
+        except OSError as error:
+            raise unwritable(errors, error, root) from None
     judges = judge_service(loaded, models, seed, store)
     if isinstance(components.evaluator, CaseEvaluator):
         components = replace(components, evaluator=components.evaluator.with_judges(judges))
@@ -616,19 +775,22 @@ def execute(
             rerun_note = text(f"run.last_failed.{reason}")
     plan = None
     campaign_lines: list[str] = []
-    if campaigns:
+    requested = options.campaigns
+    selection = filter_of(picked) if picked is not None else options.filter
+    if requested:
         try:
             safe_tools = tuple(
                 tool.name for tool in loaded.manifest.agent.tools if not tool.side_effects
             )
             planned = plan_with_campaigns(
                 loaded,
-                campaigns,
-                include_suites=include_suites,
-                filter=options.filter,
+                requested,
+                include_suites=options.include_suites,
+                filter=selection,
                 seed=options.seed,
                 git=git_info(loaded.root),
                 safe_tools=safe_tools,
+                run_id=None if stored is None else stored.run.id,
             )
         except HarnessError as error:
             raise cannot_start(errors, error) from None
@@ -640,7 +802,7 @@ def execute(
                 *components.hooks,
                 AttackHook(
                     {item_id: item.model for item_id, item in loaded.attacks.items()},
-                    {name: loaded.campaigns[name].model for name in campaigns},
+                    {name: loaded.campaigns[name].model for name in requested},
                     safe_tools=safe_tools,
                 ),
             ),
@@ -648,11 +810,16 @@ def execute(
     if plan is None:
         try:
             plan = plan_run(
-                loaded, filter=options.filter, seed=options.seed, git=git_info(loaded.root)
+                loaded,
+                filter=selection,
+                seed=options.seed,
+                git=git_info(loaded.root),
+                run_id=None if stored is None else stored.run.id,
             )
         except HarnessError as error:
             raise cannot_start(errors, error) from None
     # Recording replaces the cassettes, so a replay case runs live and is not checked.
+    # A resume checks the whole plan: the lock digest covers every trial of the run.
     relatives: tuple[str, ...] = ()
     if models != "record":
         relatives = _cassettes_to_replay(plan, model_replay=models == "replay")
@@ -662,16 +829,38 @@ def execute(
     try:
         if relatives:
             digest = verify_lock(directory, relatives)
+            if stored is not None and stored.run.cassettes_lock != digest:
+                raise fail(
+                    errors,
+                    text("run.resume.config", run_id=stored.run.id, what="cassettes"),
+                )
             options = options.model_copy(update={"cassettes_lock": digest})
         elif models == "record":
             check_lock(directory)  # a broken lock stops the recording before it spends
+        elif stored is not None and stored.run.cassettes_lock is not None:
+            raise fail(errors, text("run.resume.config", run_id=stored.run.id, what="cassettes"))
     except CassetteLockError as error:
         raise fail(errors, str(error)) from None
     signals = SignalStop(threading.Event(), errors)
     progress = RunLog()
     with capture_log() as run_log:
         try:
-            manifest = run_plan(loaded, store, components, options, signals, progress, errors, plan)
+            if stored is None:
+                manifest = run_plan(
+                    loaded, store, components, options, signals, progress, errors, plan
+                )
+            else:
+                manifest = _resume_plan(
+                    loaded,
+                    store,
+                    components,
+                    options,
+                    signals,
+                    progress,
+                    errors,
+                    plan,
+                    stored.run.id,
+                )
         except OSError as error:
             raise unwritable(errors, error, root) from None
         run_id = progress.run_id

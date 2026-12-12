@@ -460,6 +460,16 @@ uv run agenttrust traces check ./imported.jsonl
 its process ended without a final update is shown as `interrupted`, with how long ago
 it last reported progress. `--status` can be repeated. `--format json` prints the same rows.
 
+`agenttrust run --resume <run_id>` continues that run. It rebuilds the plan from the
+seed and the selection stored with the run, skips trials that already have a record,
+and runs the rest in the same run. It refuses a run that completed, one that failed,
+one that stopped because a trial failed, and one that is still reporting progress.
+A run whose process was killed can be resumed once its last progress report is more
+than five minutes old. A run stored before resume support existed cannot be resumed.
+Budgets count only what the trials still to run spend: `--budget-usd`, or
+`defaults.budget_usd` when it is omitted, and `--budget-tokens` when passed. The report
+and `runs list` say when the run was resumed.
+
 ```bash
 uv run agenttrust runs list
 uv run agenttrust runs list --status interrupted --limit 20

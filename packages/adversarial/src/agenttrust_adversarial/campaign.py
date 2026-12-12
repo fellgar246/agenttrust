@@ -98,6 +98,7 @@ def plan_with_campaigns(
     git: GitInfo | None = None,
     now: datetime | None = None,
     safe_tools: Collection[str] = (),
+    run_id: str | None = None,
 ) -> CampaignPlan:
     """Clean trials, when requested, then each campaign's applicable pairs.
 
@@ -126,14 +127,14 @@ def plan_with_campaigns(
             raise ValueError(f"the run seed must be between 0 and {MAX_SEED}")
 
     # A campaign's seed never reaches the clean trials: they plan as a run without it.
-    base = _base_plan(project, include_suites, selection, seed, git, now)
+    base = _base_plan(project, include_suites, selection, seed, git, now, run_id)
     if base is not None:
         run_seed: int | None = base.seed
     else:
         run_seed = seed if seed is not None else _declared_seed(project, requested)
     if run_seed is None:
         run_seed = secrets.randbits(63)
-    run_id = base.run_id if base is not None else new_id("run")
+    run_id = base.run_id if base is not None else (run_id or new_id("run"))
 
     attacked: list[PlannedTrial] = []
     skipped: list[SkippedAttack] = []
@@ -207,11 +208,12 @@ def _base_plan(
     seed: int | None,
     git: GitInfo | None,
     now: datetime | None,
+    run_id: str | None,
 ) -> RunPlan | None:
     if not include_suites:
         return None
     try:
-        return plan_run(project, filter=selection, seed=seed, git=git, now=now)
+        return plan_run(project, filter=selection, seed=seed, git=git, now=now, run_id=run_id)
     except EmptyPlanError:
         return None
 

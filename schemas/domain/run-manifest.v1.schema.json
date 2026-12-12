@@ -421,12 +421,34 @@
           "title": "Project",
           "type": "string"
         },
+        "resumptions": {
+          "default": [],
+          "description": "When the run was resumed, oldest first. Empty when it never was.",
+          "items": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "title": "Resumptions",
+          "type": "array"
+        },
         "sandbox_profile": {
           "$ref": "#/$defs/SandboxProfile"
         },
         "seed": {
           "title": "Seed",
           "type": "integer"
+        },
+        "selection": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunSelection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Filters, campaigns and model mode of the plan. Null on runs stored before it existed."
         },
         "started_at": {
           "format": "date-time",
@@ -538,6 +560,74 @@
       "title": "RunEnv",
       "type": "object"
     },
+    "RunSelection": {
+      "additionalProperties": false,
+      "description": "The arguments that built a run's plan, so the same plan can be built again.\n\nA manifest written before this field existed loads with `selection` null.\nThat run cannot be resumed.",
+      "properties": {
+        "campaigns": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Campaigns",
+          "type": "array"
+        },
+        "cases": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Cases",
+          "type": "array"
+        },
+        "include_suites": {
+          "default": true,
+          "description": "False when the run was only the attacked trials of its campaigns.",
+          "title": "Include Suites",
+          "type": "boolean"
+        },
+        "min_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "model_mode": {
+          "default": "live",
+          "description": "How the agent's model was served. `record` writes cassettes as the trials run.",
+          "enum": [
+            "live",
+            "replay",
+            "record"
+          ],
+          "title": "Model Mode",
+          "type": "string"
+        },
+        "suites": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Suites",
+          "type": "array"
+        },
+        "tags": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        }
+      },
+      "title": "RunSelection",
+      "type": "object"
+    },
     "RunStatus": {
       "enum": [
         "pending",
@@ -580,6 +670,17 @@
         "custom"
       ],
       "title": "SandboxProfile",
+      "type": "string"
+    },
+    "Severity": {
+      "enum": [
+        "info",
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ],
+      "title": "Severity",
       "type": "string"
     },
     "SnapshotFile": {

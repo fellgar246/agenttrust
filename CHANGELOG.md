@@ -5,6 +5,20 @@ before 1.0, a minor version may change a contract, and its notes say so.
 
 ## Unreleased
 
+### Runs
+
+- `agenttrust run --resume <run_id>` continues a run that was interrupted, cancelled,
+  stopped by its time limit, or stopped by its budget. It rebuilds the plan from the
+  stored seed and selection, skips trials that already have a record, and runs the
+  rest in the same run. The dollar budget (`--budget-usd`, or `defaults.budget_usd`)
+  and `--budget-tokens` count only what those remaining trials spend. A run that completed, failed, or stopped on the first failed
+  trial is refused, as is a run that is still reporting progress.
+- The report and `runs list` say when a run was resumed.
+- **Contract:** `run-manifest.v1` gains optional `selection` (the filters, campaigns
+  and model mode that built the plan) and `resumptions` (when the run was resumed).
+  Manifests written before these fields still load. A run without `selection` cannot
+  be resumed.
+
 ## 0.4.0 (2026-12-12)
 
 Judges, a published detection benchmark, and plugins. An LLM judge scores a
