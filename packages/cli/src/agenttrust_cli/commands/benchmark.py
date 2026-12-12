@@ -70,7 +70,12 @@ from agenttrust_core.config import LoadOptions, ResolveMode, ValidateReport, loa
 from agenttrust_core.config.diagnostics import suggest
 from agenttrust_core.config.hashing import file_digest
 from agenttrust_core.config.project import LoadedProject
-from agenttrust_core.errors import CassetteLockError, HarnessError, ObjectNotFoundError
+from agenttrust_core.errors import (
+    CassetteLockError,
+    HarnessError,
+    ObjectNotFoundError,
+    PluginError,
+)
 from agenttrust_core.harness import HarnessComponents, RunOptions, RunPlan
 from agenttrust_core.harness.environment import GitInfo, ci_provider, git_info
 from agenttrust_core.llm.lock import verify_lock
@@ -256,6 +261,8 @@ def _components(loaded: LoadedProject, errors: Console) -> HarnessComponents:
             text("run.component_missing", component=component.name, module=component.module),
             text("run.component_missing.hint"),
         ) from None
+    except PluginError as error:
+        raise fail(errors, text("plugins.load_failed", detail=error)) from None
 
 
 def _one_agent(bench: _Bench, zoo_agent: ZooAgent) -> AgentRun:

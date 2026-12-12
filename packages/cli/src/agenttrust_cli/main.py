@@ -18,6 +18,7 @@ from agenttrust_cli.commands.gate import gate_app
 from agenttrust_cli.commands.gc import gc
 from agenttrust_cli.commands.init import init
 from agenttrust_cli.commands.judge import judge_app
+from agenttrust_cli.commands.plugins import plugins_app
 from agenttrust_cli.commands.policy import policy_app
 from agenttrust_cli.commands.report import report
 from agenttrust_cli.commands.run import run
@@ -39,6 +40,7 @@ app = typer.Typer(
 app.command("init", help=text("init.help"))(init)
 app.command("validate", help=text("validate.help"))(validate)
 app.add_typer(policy_app, name="policy", help=text("policy.help"))
+app.add_typer(plugins_app, name="plugins", help=text("plugins.help"))
 app.command("run", help=text("run.help"))(run)
 app.add_typer(judge_app, name="judge", help=text("judge.help"))
 app.add_typer(cassettes_app, name="cassettes", help=text("cassettes.help"))

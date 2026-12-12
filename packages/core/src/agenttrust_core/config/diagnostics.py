@@ -12,6 +12,7 @@ Pydantic error into a ``ConfigIssue`` that points at the right line and column:
 - ``CFG-015`` CEL expression that does not parse
 - ``CFG-016`` CEL variable or function that is not in the expression's context
 - ``CFG-017`` secret variable used in a field that is not allowed to hold one
+- ``CFG-018`` a ``plugin`` expectation names an evaluator that is not installed
 - ``CFG-W06`` (warning) policy scope that this version does not evaluate
 - ``CFG-W07`` (warning) ``==`` or ``!=`` on a rate, mean, or percentile, which ignores the interval
 - ``CFG-W08`` (warning) the agent's model has no known price, so its cost is reported as 0
@@ -86,6 +87,7 @@ class IssueCode(StrEnum):
     CEL_SYNTAX = "CFG-015"
     UNKNOWN_NAME = "CFG-016"
     SECRET_IN_PLAIN_FIELD = "CFG-017"  # noqa: S105 - a diagnostic code, not a secret
+    EVALUATOR_NOT_INSTALLED = "CFG-018"
     UNKNOWN_MODEL_PARAMETER = "CFG-W01"
     PLUGIN_NOT_INSTALLED = "CFG-W02"
     UNKNOWN_ADAPTER = "CFG-W03"

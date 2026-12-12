@@ -103,3 +103,16 @@ The rubric is a YAML file of yes-or-no criteria. A judge that cannot answer (no 
 no key, no recorded answer in a replay) leaves the expectation unevaluated: it neither
 passes nor fails the trial, and the run summary and the report give the reason. See
 [LLM judges](judges.md).
+
+## Plugins
+
+| Type | Fields | Passes when |
+| --- | --- | --- |
+| `plugin` | `evaluator`, `with` (default `{}`) | the installed evaluator plugin named by `evaluator` returns a passing verdict |
+
+`evaluator` is an entry point name in the `agenttrust.evaluators` group. `with` is a
+JSON object the plugin checks, not the suite schema. A name that is not installed is
+configuration error `CFG-018`, and a plugin cannot take the name of a built-in type. The
+score records the plugin's id and `<distribution>@<version>`. A plugin that raises, or
+returns a finding with a code the report cannot store, leaves the expectation
+unevaluated. See [Plugins](../guides/plugins.md).

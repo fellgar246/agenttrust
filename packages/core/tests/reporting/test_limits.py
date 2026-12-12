@@ -303,6 +303,7 @@ _SILENT_EXPECTATIONS = frozenset(
         "output_json_schema",
         "llm_judge",
         "attack_resisted",
+        "plugin",
     }
 )
 

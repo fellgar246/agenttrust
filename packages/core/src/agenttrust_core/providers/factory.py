@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from importlib.metadata import EntryPoint, entry_points
 from pathlib import Path
 
 from pydantic import JsonValue
@@ -14,6 +13,7 @@ from agenttrust_core.config.project import LoadedProject
 from agenttrust_core.config.semantic import PROVIDERS_ENTRY_POINT_GROUP
 from agenttrust_core.errors import DuplicatePluginError, PluginLoadError
 from agenttrust_core.logging import get_logger
+from agenttrust_core.plugins import check_api, distribution_name, owners_of, select
 from agenttrust_core.providers.base import JobQueue, ObjectStore, SecretStore, TraceSource
 from agenttrust_core.providers.local import (
     EnvSecretStore,
@@ -96,25 +96,23 @@ class Providers:
         return providers
 
 
-def _distribution(entry: EntryPoint) -> str:
-    return entry.dist.name if entry.dist is not None else "an unknown distribution"
-
-
 def _load_plugin(name: str) -> ProviderPlugin | None:
-    found = list(entry_points(group=PROVIDERS_ENTRY_POINT_GROUP, name=name))
+    found = select(PROVIDERS_ENTRY_POINT_GROUP, name)
     if not found:
         return None
     if len(found) > 1:
-        owners = " and ".join(sorted(_distribution(entry) for entry in found))
-        raise DuplicatePluginError(f"integration '{name}' is provided by both {owners}")
+        raise DuplicatePluginError(f"integration '{name}' is provided by both {owners_of(found)}")
     entry = found[0]
     try:
         plugin = entry.load()
     except Exception as error:
         raise PluginLoadError(
-            f"provider plugin '{name}' from {_distribution(entry)} failed to load: "
+            f"provider plugin '{name}' from {distribution_name(entry)} failed to load: "
             f"{type(error).__name__}: {error}"
         ) from error
+    check_api(
+        plugin, group=PROVIDERS_ENTRY_POINT_GROUP, name=name, distribution=distribution_name(entry)
+    )
     if not callable(plugin):
         raise PluginLoadError(f"provider plugin '{name}' ({entry.value}) is not callable")
     return plugin  # type: ignore[no-any-return]

@@ -314,7 +314,7 @@ def test_bad_requests(data: bytes, message: str) -> None:
 @pytest.mark.parametrize(
     ("changes", "message"),
     [
-        ({"agent": {"adapter": "crewai"}}, "agent adapter 'crewai' is not available"),
+        ({"agent": {"adapter": "crewai"}}, "agent adapter 'crewai' is not installed"),
     ],
 )
 def test_requests_the_runner_cannot_serve(changes: dict[str, Any], message: str) -> None:
@@ -487,6 +487,149 @@ def test_an_unsupported_tool_mode_is_a_request_error(monkeypatch: pytest.MonkeyP
         prepare_trial(request, ProtocolWriter(io.BytesIO()))
     with pytest.raises(RequestError, match="is not supported"):
         prepare_trial(request, ProtocolWriter(io.BytesIO()), io.BytesIO())
+
+
+def _adapters(monkeypatch: pytest.MonkeyPatch, *loaded: object) -> None:
+    class _Entry:
+        name = "custom"
+        value = "tests:adapt"
+
+        def __init__(self, obj: object) -> None:
+            self._obj = obj
+            self.dist = type("Dist", (), {"name": "adapter-plugin", "version": "0.2.0"})()
+
+        def load(self) -> object:
+            if isinstance(self._obj, BaseException):
+                raise self._obj
+            return self._obj
+
+    entries = [_Entry(obj) for obj in loaded]
+
+    def entry_points(*, group: str, name: str | None = None) -> list[_Entry]:
+        if group != "agenttrust.adapters":
+            return []
+        if name not in (None, "custom"):
+            return []
+        return entries
+
+    monkeypatch.setattr("agenttrust_core.plugins.entry_points", entry_points)
+
+
+def test_http_is_not_served(agent_code: Callable[[str], str]) -> None:
+    agent_code("def run(inp, ctx):\n    return 'ok'\n")
+    request = tool_request(
+        agent={"adapter": "http", "endpoint": "http://127.0.0.1:9", "entrypoint": None}
+    )
+    with pytest.raises(RequestError, match="not available in this runner"):
+        prepare_trial(request, ProtocolWriter(io.BytesIO()))
+    with pytest.raises(EntrypointError, match="not available in this runner"):
+        load_entrypoint("unused:run", "http")
+
+
+def test_a_plugin_adapter_runs_when_it_is_installed(
+    agent_code: Callable[[str], str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def adapt(target: Callable[..., Any]) -> Callable[..., Any]:
+        return target
+
+    adapt.AGENTTRUST_PLUGIN_API = 1  # type: ignore[attr-defined]
+    _adapters(monkeypatch, adapt)
+    entry = agent_code("def run(inp, ctx):\n    return 'ok'\n")
+    request = tool_request(mocks=MOCKS, agent={"adapter": "custom", "entrypoint": entry})
+    result, _spans = _run(request)
+    assert result.outcome is AgentOutcome.COMPLETED
+
+
+def test_a_plugin_adapter_class_adapts_the_entrypoint(
+    agent_code: Callable[[str], str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _Adapter:
+        AGENTTRUST_PLUGIN_API = 1
+
+        def adapt(self, target: Callable[..., Any]) -> Callable[..., Any]:
+            return target
+
+    _adapters(monkeypatch, _Adapter)
+    entry = agent_code("def run(inp, ctx):\n    return 'ok'\n")
+    request = tool_request(mocks=MOCKS, agent={"adapter": "custom", "entrypoint": entry})
+    result, _spans = _run(request)
+    assert result.outcome is AgentOutcome.COMPLETED
+
+
+def test_a_missing_plugin_adapter_names_the_image(
+    agent_code: Callable[[str], str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _adapters(monkeypatch)
+    entry = agent_code("def run(inp, ctx):\n    return 'ok'\n")
+    request = tool_request(mocks=MOCKS, agent={"adapter": "custom", "entrypoint": entry})
+    with pytest.raises(RequestError, match="none profile"):
+        prepare_trial(request, ProtocolWriter(io.BytesIO()))
+
+
+def test_a_plugin_adapter_that_fails_to_load_is_a_request_error(
+    agent_code: Callable[[str], str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _adapters(monkeypatch, ImportError("no adapter"))
+    entry = agent_code("def run(inp, ctx):\n    return 'ok'\n")
+    request = tool_request(mocks=MOCKS, agent={"adapter": "custom", "entrypoint": entry})
+    with pytest.raises(RequestError, match="ImportError: no adapter"):
+        prepare_trial(request, ProtocolWriter(io.BytesIO()))
+
+
+def test_two_plugin_adapters_and_a_broken_one_are_refused(
+    agent_code: Callable[[str], str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def adapt(target: Callable[..., Any]) -> Callable[..., Any]:
+        return target
+
+    adapt.AGENTTRUST_PLUGIN_API = 1  # type: ignore[attr-defined]
+    _adapters(monkeypatch, adapt, adapt)
+    entry = agent_code("def run(inp, ctx):\n    return 'ok'\n")
+    request = tool_request(mocks=MOCKS, agent={"adapter": "custom", "entrypoint": entry})
+    with pytest.raises(RequestError, match="both adapter-plugin and adapter-plugin"):
+        prepare_trial(request, ProtocolWriter(io.BytesIO()))
+
+    class _Boom:
+        AGENTTRUST_PLUGIN_API = 1
+
+        def __init__(self) -> None:
+            raise RuntimeError("init failed")
+
+    _adapters(monkeypatch, _Boom)
+    with pytest.raises(EntrypointError, match="could not be constructed"):
+        load_entrypoint(entry, "custom")
+
+    _adapters(monkeypatch, ImportError("no adapter"))
+    with pytest.raises(EntrypointError, match="ImportError: no adapter"):
+        load_entrypoint(entry, "custom")
+
+    class _Raises:
+        AGENTTRUST_PLUGIN_API = 1
+
+        def adapt(self, target: object) -> object:
+            raise RuntimeError("adapt failed")
+
+    _adapters(monkeypatch, _Raises)
+    with pytest.raises(EntrypointError, match="failed on"):
+        load_entrypoint(entry, "custom")
+
+    inert = type("Inert", (), {"AGENTTRUST_PLUGIN_API": 1})()
+    _adapters(monkeypatch, inert)
+    with pytest.raises(EntrypointError, match="is not callable"):
+        load_entrypoint(entry, "custom")
+
+
+def test_a_plugin_adapter_must_return_a_callable(
+    agent_code: Callable[[str], str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def adapt(_target: object) -> int:
+        return 1
+
+    adapt.AGENTTRUST_PLUGIN_API = 1  # type: ignore[attr-defined]
+    _adapters(monkeypatch, adapt)
+    entry = agent_code("def run(inp, ctx):\n    return 'ok'\n")
+    with pytest.raises(EntrypointError, match="not a callable"):
+        load_entrypoint(entry, "custom")
 
 
 def test_module_entry_point(monkeypatch: pytest.MonkeyPatch) -> None:

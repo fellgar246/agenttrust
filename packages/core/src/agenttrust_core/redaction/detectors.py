@@ -16,12 +16,19 @@ import re
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
-from importlib.metadata import entry_points
 from typing import Final, Protocol
 
+from agenttrust_core.errors import DuplicatePluginError, PluginLoadError
 from agenttrust_core.models.base import JsonValue
 from agenttrust_core.models.execution import CANARY_PREFIX
 from agenttrust_core.models.ids import ID_PATTERNS
+from agenttrust_core.plugins import (
+    REDACTION_DETECTORS_GROUP,
+    check_api,
+    distribution_name,
+    owners_of,
+    select,
+)
 
 __all__ = [
     "KNOWN_SECRET_FORMATS",
@@ -48,7 +55,7 @@ __all__ = [
     "redact_patterns",
 ]
 
-REDACTION_DETECTORS_ENTRY_POINT_GROUP: Final = "agenttrust.redaction_detectors"
+REDACTION_DETECTORS_ENTRY_POINT_GROUP: Final = REDACTION_DETECTORS_GROUP
 """Entry point group of :class:`RedactionDetector` plugins."""
 
 RESERVED_MARKER_TYPES: Final = frozenset({"secret", "header", "entropy"})
@@ -339,8 +346,8 @@ class DetectorWithoutFindError(TypeError):
 
 def installed_detectors() -> tuple[str, ...]:
     """Names of the redaction detectors installed in this environment."""
-    names = {entry.name for entry in entry_points(group=REDACTION_DETECTORS_ENTRY_POINT_GROUP)}
-    return tuple(sorted(names))
+    found = select(REDACTION_DETECTORS_ENTRY_POINT_GROUP)
+    return tuple(sorted({entry.name for entry in found}))
 
 
 def load_detectors(names: Sequence[str]) -> tuple[BoundDetector, ...]:
@@ -349,13 +356,33 @@ def load_detectors(names: Sequence[str]) -> tuple[BoundDetector, ...]:
     Raises:
         DetectorNotInstalledError: a name has no entry point.
         DetectorWithoutFindError: the loaded object has no ``find`` method.
+        DuplicatePluginError: two distributions claim the name.
+        PluginLoadError: importing the detector failed.
+        PluginIncompatibleError: it declares an API this version does not support.
     """
     loaded: list[BoundDetector] = []
     for name in names:
-        found = list(entry_points(group=REDACTION_DETECTORS_ENTRY_POINT_GROUP, name=name))
+        found = select(REDACTION_DETECTORS_ENTRY_POINT_GROUP, name)
         if not found:
             raise DetectorNotInstalledError(name)
-        obj = found[0].load()
+        if len(found) > 1:
+            raise DuplicatePluginError(
+                f"redaction detector '{name}' is provided by both {owners_of(found)}"
+            )
+        entry = found[0]
+        try:
+            obj = entry.load()
+        except Exception as error:
+            raise PluginLoadError(
+                f"redaction detector '{name}' from {distribution_name(entry)} failed to load: "
+                f"{type(error).__name__}: {error}"
+            ) from error
+        check_api(
+            obj,
+            group=REDACTION_DETECTORS_ENTRY_POINT_GROUP,
+            name=name,
+            distribution=distribution_name(entry),
+        )
         if isinstance(obj, type):
             obj = obj()
         find = getattr(obj, "find", None)

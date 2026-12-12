@@ -305,11 +305,9 @@ def test_several_label_files_need_a_rubric_and_none_is_an_error(tmp_path: Path) 
 
 
 def test_a_warning_is_printed_and_labeling_continues(tmp_path: Path) -> None:
-    manifest = _MANIFEST.replace(
-        "entrypoint: app.main:run\n", "entrypoint: app.main:run\n  adapter: custom\n"
-    )
+    manifest = _MANIFEST + "integrations:\n  aws: {region: eu-west-1}\n"
     root = _project(tmp_path, _labels(("one", "true")), manifest=manifest)
     result = runner.invoke(app, ["judge", "label", RUBRIC, "--project", str(root), "--no-color"])
     assert result.exit_code == 0, result.output
-    assert "custom" in result.output
+    assert "has no provider plugin installed" in result.output
     assert "every example has a verdict" in result.output

@@ -21,6 +21,7 @@ yet: the `web_page`, `email`, `memory` and
 - Failures found in every trial without an expectation: [`docs/reference/detectors.md`](docs/reference/detectors.md)
 - Rubrics scored by an LLM judge: [`docs/reference/judges.md`](docs/reference/judges.md)
 - How to write, label and calibrate a judge: [`docs/guides/judges.md`](docs/guides/judges.md)
+- Plugins for evaluators and adapters: [`docs/guides/plugins.md`](docs/guides/plugins.md)
 - Editor autocomplete for AgentTrust files: [`docs/guides/ide-autocomplete.md`](docs/guides/ide-autocomplete.md)
 - Gates in CI: [`docs/guides/ci-gate.md`](docs/guides/ci-gate.md)
 - The detection benchmark and its hold-out: [`docs/guides/detection-benchmark.md`](docs/guides/detection-benchmark.md)

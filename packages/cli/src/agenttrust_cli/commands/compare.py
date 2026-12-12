@@ -20,6 +20,7 @@ from agenttrust_core.errors import (
     CompareError,
     CorruptRecordError,
     InvalidObjectKeyError,
+    PluginError,
     RunNotFoundError,
     TagNotFoundError,
 )
@@ -91,6 +92,8 @@ def compare(
             components = load_components(result.project)
         except ComponentUnavailableError as error:
             raise fail(errors, str(error)) from None
+        except PluginError as error:
+            raise fail(errors, text("plugins.load_failed", detail=error)) from None
         budget = result.project.manifest.defaults.budget_usd
     try:
         options = CompareOptions(

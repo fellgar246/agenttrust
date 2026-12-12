@@ -39,6 +39,7 @@ from agenttrust_core.errors import (
     GateOverrideAlreadyExistsError,
     HarnessError,
     InvalidObjectKeyError,
+    PluginError,
     RunNotFoundError,
     TagNotFoundError,
 )
@@ -364,6 +365,8 @@ def _fresh_baseline(
         components = load_components(project)
     except ComponentUnavailableError as error:
         raise fail(errors, str(error)) from None
+    except PluginError as error:
+        raise fail(errors, text("plugins.load_failed", detail=error)) from None
     source = resolve_run_ref(store, ref)
     return fresh_baseline(
         store,

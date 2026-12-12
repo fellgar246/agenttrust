@@ -371,6 +371,40 @@ def project_root() -> Path:
     return Path(entries[0]) if entries else Path.cwd()
 
 
+def _require_adapter(adapter: str) -> None:
+    """Refuse an adapter this process cannot run.
+
+    ``http`` is a built-in name the runner does not serve. Any other name has to be
+    an ``agenttrust.adapters`` plugin installed in this process. The published runner
+    image does not include plugins that are installed only on the host, so a plugin
+    adapter runs with the ``none`` profile or in an image that installs it.
+
+    Raises:
+        RequestError: the adapter is not available here.
+    """
+    if adapter in ADAPTERS:
+        if adapter == "langgraph" and importlib.util.find_spec("langgraph") is None:
+            raise RequestError(
+                "agent adapter 'langgraph' needs agenttrust[langgraph], which is not installed"
+            )
+        return
+    if adapter == "http":
+        raise RequestError(f"agent adapter '{adapter}' is not available in this runner")
+    from agenttrust_core.errors import PluginError
+    from agenttrust_core.plugins import ADAPTERS_GROUP, load, select
+
+    if not select(ADAPTERS_GROUP, adapter):
+        raise RequestError(
+            f"agent adapter '{adapter}' is not installed in this runner. "
+            "The runner image does not include plugins installed on the host. "
+            "Use the none profile, or an image that installs the adapter."
+        )
+    try:
+        load(ADAPTERS_GROUP, adapter)
+    except PluginError as error:
+        raise RequestError(str(error)) from None
+
+
 def prepare_trial(
     request: RunnerRequest, writer: ProtocolWriter, replies: IO[bytes] | None = None
 ) -> TrialRun:
@@ -384,13 +418,7 @@ def prepare_trial(
     Raises:
         RequestError: the runner cannot serve it (adapter or tool mode).
     """
-    adapter = request.invocation.agent.adapter
-    if adapter not in ADAPTERS:
-        raise RequestError(f"agent adapter '{adapter}' is not available in this runner")
-    if adapter == "langgraph" and importlib.util.find_spec("langgraph") is None:
-        raise RequestError(
-            "agent adapter 'langgraph' needs agenttrust[langgraph], which is not installed"
-        )
+    _require_adapter(request.invocation.agent.adapter)
     tracer = Tracer(request.invocation.trial_id, writer.span)
     if replies is None:
         try:
@@ -412,12 +440,15 @@ def load_entrypoint(spec: str, adapter: str = "python") -> Callable[..., Any]:
     """The agent ``module.path:attribute`` names, as a callable ``run(inp, ctx)``.
 
     With the ``langgraph`` adapter the attribute is a graph, or a function that returns
-    one, and the agent runs it.
+    one, and the agent runs it. A plugin adapter receives that object and returns the
+    callable the runner calls.
 
     Raises:
         EntrypointError: the module or attribute is missing, importing the module failed,
             or the attribute is not a callable (or not a graph).
     """
+    if adapter == "http":
+        raise EntrypointError(f"agent adapter '{adapter}' is not available in this runner")
     target = _load_attribute(spec)
     if adapter == "langgraph":
         from agenttrust.adapters.langgraph import NotAGraphError, as_agent
@@ -426,10 +457,54 @@ def load_entrypoint(spec: str, adapter: str = "python") -> Callable[..., Any]:
             return as_agent(target)
         except NotAGraphError as error:
             raise EntrypointError(f"'{spec}': {error}") from None
+    if adapter not in ADAPTERS:
+        return _plugin_agent(adapter, spec, target)
     if not callable(target):
         raise EntrypointError(f"'{spec}' is a {type(target).__name__}, not a callable")
     result: Callable[..., Any] = target
     return result
+
+
+def _plugin_agent(adapter: str, spec: str, target: Any) -> Callable[..., Any]:
+    """The callable a plugin adapter makes from the object's entry point."""
+    from agenttrust_core.errors import PluginError
+    from agenttrust_core.plugins import ADAPTERS_GROUP, load
+
+    try:
+        loaded = load(ADAPTERS_GROUP, adapter)
+    except PluginError as error:
+        raise EntrypointError(str(error)) from None
+    plugin = loaded.object
+    if isinstance(plugin, type):
+        try:
+            plugin = plugin()
+        except Exception as error:
+            raise EntrypointError(
+                f"adapter '{adapter}' from {loaded.distribution} could not be constructed: "
+                f"{type(error).__name__}: {error}"
+            ) from None
+    adapt = getattr(plugin, "adapt", None)
+    try:
+        if callable(adapt):
+            produced = adapt(target)
+        elif callable(plugin):
+            produced = plugin(target)
+        else:
+            raise EntrypointError(f"adapter '{adapter}' from {loaded.distribution} is not callable")
+    except EntrypointError:
+        raise
+    except Exception as error:
+        raise EntrypointError(
+            f"adapter '{adapter}' from {loaded.distribution} failed on '{spec}': "
+            f"{type(error).__name__}: {error}"
+        ) from None
+    if not callable(produced):
+        raise EntrypointError(
+            f"adapter '{adapter}' from {loaded.distribution} returned "
+            f"{type(produced).__name__}, not a callable"
+        )
+    agent: Callable[..., Any] = produced
+    return agent
 
 
 _PROTOCOL: contextvars.ContextVar[ProtocolWriter | None] = contextvars.ContextVar(

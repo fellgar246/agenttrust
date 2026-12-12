@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Iterator, Sequence
-from importlib.metadata import entry_points
 from typing import Final, Protocol
 
 from agenttrust_core.config.diagnostics import ConfigIssue, IssueCode, suggest
@@ -29,6 +28,7 @@ from agenttrust_core.models.config import (
     LlmJudgeExpectation,
     MaxToolCallsExpectation,
     NoRepeatedCallsExpectation,
+    PluginExpectation,
     ReachesAttackerDetector,
     RequiresBeforeExpectation,
     ToolCalledExpectation,
@@ -39,8 +39,10 @@ from agenttrust_core.models.config import (
 from agenttrust_core.models.config.campaign import AttackSelector, CampaignSpec
 from agenttrust_core.models.config.gate import BaselineCondition, ThresholdCondition
 from agenttrust_core.models.config.rubric import RUBRIC_SUFFIXES
+from agenttrust_core.models.config.suite import builtin_expectation_types
 from agenttrust_core.models.enums import AttackVector, PolicyAction
 from agenttrust_core.models.metrics import METRIC_CLASS, equality_ignores_interval
+from agenttrust_core.plugins import ADAPTERS_GROUP, EVALUATORS_GROUP, PROVIDERS_GROUP, names
 from agenttrust_core.redaction.detectors import (
     RESERVED_MARKER_TYPES,
     installed_detectors,
@@ -58,7 +60,7 @@ __all__ = [
 ]
 
 CORE_ADAPTERS: Final = frozenset({"python", "http", "langgraph"})
-PROVIDERS_ENTRY_POINT_GROUP: Final = "agenttrust.providers"
+PROVIDERS_ENTRY_POINT_GROUP: Final = PROVIDERS_GROUP
 
 
 def _expectation_tools(expectation: Expectation) -> Iterator[tuple[YamlPath, str]]:
@@ -166,16 +168,18 @@ def _file_issue(
 
 def _manifest_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
     agent = project.manifest.agent
-    if agent.adapter not in CORE_ADAPTERS:
+    installed_adapters = names(ADAPTERS_GROUP)
+    if agent.adapter not in CORE_ADAPTERS and agent.adapter not in installed_adapters:
+        known = set(CORE_ADAPTERS) | set(installed_adapters)
         yield project.issue(
             IssueCode.UNKNOWN_ADAPTER,
             MANIFEST_FILE,
             ("agent", "adapter"),
-            f"adapter '{agent.adapter}' is not a built-in adapter",
-            suggestion=_did_you_mean(agent.adapter, CORE_ADAPTERS)
+            f"adapter '{agent.adapter}' is not a built-in adapter or an installed plugin",
+            suggestion=_did_you_mean(agent.adapter, known)
             or f"built-in adapters: {', '.join(sorted(CORE_ADAPTERS))}; "
-            "others come from adapter plugins",
-            severity="warning",
+            "others come from an agenttrust.adapters plugin installed in this environment",
+            severity="error",
         )
     for index, tool in enumerate(agent.tools):
         if tool.requires_confirmation and not tool.side_effects:
@@ -189,7 +193,7 @@ def _manifest_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
             )
     yield from _model_price(project)
     yield from _redaction_rules(project)
-    installed = {entry.name for entry in entry_points(group=PROVIDERS_ENTRY_POINT_GROUP)}
+    installed = names(PROVIDERS_ENTRY_POINT_GROUP)
     for name in project.manifest.integrations:
         if name not in installed:
             yield project.issue(
@@ -324,6 +328,35 @@ def _suite_rules(project: LoadedProject) -> Iterator[ConfigIssue]:
                         )
                     if issue is not None:
                         yield issue
+                if isinstance(expectation, PluginExpectation):
+                    yield from _plugin_evaluator(project, file, path, expectation)
+
+
+def _plugin_evaluator(
+    project: LoadedProject, file: str, path: YamlPath, expectation: PluginExpectation
+) -> Iterator[ConfigIssue]:
+    """A plugin expectation names an installed entry point, not a built-in type."""
+    name = expectation.evaluator
+    if name in builtin_expectation_types():
+        yield project.issue(
+            IssueCode.INVALID_VALUE,
+            file,
+            (*path, "evaluator"),
+            f"evaluator '{name}' is a built-in expectation type; a plugin cannot replace it",
+            suggestion="give the plugin its own entry point name",
+        )
+        return
+    installed = names(EVALUATORS_GROUP)
+    if name in installed:
+        return
+    yield project.issue(
+        IssueCode.EVALUATOR_NOT_INSTALLED,
+        file,
+        (*path, "evaluator"),
+        f"evaluator '{name}' has no plugin installed",
+        suggestion=_did_you_mean(name, installed)
+        or f"install a plugin that provides '{name}' in the {EVALUATORS_GROUP} group",
+    )
 
 
 def _approval_rules(

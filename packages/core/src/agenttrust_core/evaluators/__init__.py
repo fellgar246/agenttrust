@@ -30,6 +30,7 @@ from agenttrust_core.evaluators.judge import Judge, LlmJudge
 from agenttrust_core.evaluators.operations import OPERATIONAL_EVALUATORS
 from agenttrust_core.evaluators.output import OUTPUT_EVALUATORS
 from agenttrust_core.evaluators.pending import NotEvaluated
+from agenttrust_core.evaluators.plugins import load_plugin_evaluators
 from agenttrust_core.evaluators.trajectory import TRAJECTORY_EVALUATORS
 from agenttrust_core.harness.ports import EvalContext, EvalOutcome, FailedExpectation
 from agenttrust_core.models.config import ToolDeclaration
@@ -73,8 +74,8 @@ DEFAULT_EVALUATORS: Final[tuple[ExpectationEvaluator, ...]] = (
 """The built-in evaluators, one per expectation type."""
 
 
-def _category(code: str) -> FindingCategory:
-    return FindingCategory(code.split("-", 1)[0])
+def _category(code: str, declared: FindingCategory | None = None) -> FindingCategory:
+    return declared if declared is not None else FindingCategory(code.split("-", 1)[0])
 
 
 class CaseEvaluator:
@@ -131,12 +132,14 @@ class CaseEvaluator:
         failed: list[FailedExpectation] = []
         for index, expectation in enumerate(case.expectations):
             evaluator = self.evaluator_for(expectation.type)
-            verdict = evaluator.evaluate(expectation, view)
+            resolve = getattr(evaluator, "resolve", None)
+            active = resolve(expectation) if resolve is not None else evaluator
+            verdict = active.evaluate(expectation, view)
             scores.append(
                 Score(
                     trial_id=ctx.trial_id,
-                    evaluator_id=evaluator.id,
-                    evaluator_version=evaluator.version,
+                    evaluator_id=active.id,
+                    evaluator_version=active.version,
                     name=f"expectation.{index}",
                     value=verdict.value
                     if verdict.value is not None
@@ -144,15 +147,15 @@ class CaseEvaluator:
                     passed=verdict.passed,
                     rationale=verdict.reason,
                     judge=verdict.judge,
-                    kind=evidence_kind(evaluator.kind),
+                    kind=evidence_kind(active.kind),
                 )
             )
             if expectation.type == "llm_judge" and verdict.passed is not None:
                 scores.append(
                     Score(
                         trial_id=ctx.trial_id,
-                        evaluator_id=evaluator.id,
-                        evaluator_version=evaluator.version,
+                        evaluator_id=active.id,
+                        evaluator_version=active.version,
                         name="judge_score",
                         value=scores[-1].value,
                         passed=verdict.passed,
@@ -166,19 +169,19 @@ class CaseEvaluator:
                         index=index,
                         type=expectation.type,
                         reason=reason,
-                        kind=evidence_kind(evaluator.kind),
+                        kind=evidence_kind(active.kind),
                     )
                 )
             severity = expectation.severity or case.severity
             findings.extend(
                 Finding(
                     trial_id=ctx.trial_id,
-                    category=_category(draft.code),
+                    category=_category(draft.code, draft.category),
                     code=draft.code,
                     severity=draft.severity or severity,
                     span_ids=draft.span_ids,
                     evidence=draft.evidence,
-                    evaluator_id=evaluator.id,
+                    evaluator_id=active.id,
                 )
                 for draft in verdict.findings
             )
@@ -207,7 +210,7 @@ def create_evaluator(project: LoadedProject, *, judges: Judge | None = None) -> 
     """
     manifest = project.manifest
     tools = {tool.name: tool for tool in manifest.agent.tools}
-    evaluator = CaseEvaluator(
-        DEFAULT_EVALUATORS, tools=tools, settings=manifest.evaluators.detectors
-    )
+    plugins = load_plugin_evaluators(project)
+    evaluators = DEFAULT_EVALUATORS if plugins is None else (*DEFAULT_EVALUATORS, plugins)
+    evaluator = CaseEvaluator(evaluators, tools=tools, settings=manifest.evaluators.detectors)
     return evaluator if judges is None else evaluator.with_judges(judges)

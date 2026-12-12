@@ -15,7 +15,7 @@ from pydantic import JsonValue
 from agenttrust_core.config import LoadOptions, load_project_or_raise
 from agenttrust_core.config.project import LoadedProject
 from agenttrust_core.errors import DuplicatePluginError, PluginLoadError
-from agenttrust_core.providers import Providers, factory
+from agenttrust_core.providers import Providers
 from agenttrust_core.providers.local import (
     EnvSecretStore,
     InMemoryJobQueue,
@@ -55,11 +55,14 @@ class _Entry:
 def installed(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[_Entry]]:
     plugins: dict[str, list[_Entry]] = {}
 
-    def entry_points(*, group: str, name: str) -> list[_Entry]:
-        assert group == "agenttrust.providers"
+    def entry_points(*, group: str, name: str | None = None) -> list[_Entry]:
+        if group != "agenttrust.providers":
+            return []
+        if name is None:
+            return [entry for found in plugins.values() for entry in found]
         return plugins.get(name, [])
 
-    monkeypatch.setattr(factory, "entry_points", entry_points)
+    monkeypatch.setattr("agenttrust_core.plugins.entry_points", entry_points)
     return plugins
 
 

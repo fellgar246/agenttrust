@@ -33,7 +33,7 @@ from agenttrust_cli.components import Component, ComponentUnavailableError
 from agenttrust_cli.publish import PublishCheck
 from agenttrust_core.benchmark.publish import PACKAGED_RESULTS
 from agenttrust_core.config.project import LoadedProject
-from agenttrust_core.errors import ObjectNotFoundError
+from agenttrust_core.errors import ObjectNotFoundError, PluginLoadError
 from agenttrust_core.evaluators import create_evaluator
 from agenttrust_core.harness import HarnessComponents
 from agenttrust_core.models.domain import BenchmarkResult, Trial, TrialRecord
@@ -487,6 +487,19 @@ def test_a_missing_component_exits_2(project: Path, monkeypatch: pytest.MonkeyPa
     result = invoke("benchmark", "run", "--project", str(project), "--no-color")
     assert result.exit_code == 2
     assert "agenttrust_missing_sandbox" in result.stderr
+
+
+def test_a_plugin_that_fails_to_load_exits_2(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(loaded: LoadedProject) -> HarnessComponents:
+        raise PluginLoadError("plugin 'checks' from sample-evaluator failed to load: ImportError")
+
+    monkeypatch.setattr(command, "load_components", broken)
+    result = invoke("benchmark", "run", "--project", str(project), "--no-color")
+    assert result.exit_code == 2
+    assert "plugin 'checks' from sample-evaluator failed to load" in result.stderr
+    assert "Traceback" not in result.output
 
 
 def test_an_unwritable_store_exits_2(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:

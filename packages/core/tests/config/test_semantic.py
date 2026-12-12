@@ -16,7 +16,6 @@ from agenttrust_core.config import (
     load_project,
     register_semantic_check,
     registered_semantic_checks,
-    semantic,
     unregister_semantic_check,
 )
 
@@ -528,10 +527,10 @@ def test_manifest_warnings(make_project: ProjectFactory) -> None:
         + "integrations:\n  aws: {region: eu-west-1}\n"
     )
     result = load_project(make_project({"agenttrust.yaml": manifest}), LoadOptions(environ={}))
-    assert result.ok
+    assert not result.ok
     found = {(i.code, i.severity, i.path) for i in result.issues}
     assert found == {
-        ("CFG-W03", "warning", "agent.adapter"),
+        ("CFG-W03", "error", "agent.adapter"),
         ("CFG-005", "warning", "agent.tools[0].requires_confirmation"),
         ("CFG-W02", "warning", "integrations.aws"),
     }
@@ -642,7 +641,7 @@ def test_installed_provider_plugin_has_no_warning(
     class _EntryPoint:
         name = "aws"
 
-    monkeypatch.setattr(semantic, "entry_points", lambda group: [_EntryPoint()])
+    monkeypatch.setattr("agenttrust_core.plugins.entry_points", lambda *, group: [_EntryPoint()])
     root = make_project(
         {"agenttrust.yaml": MANIFEST + "integrations:\n  aws: {region: eu-west-1}\n"}
     )

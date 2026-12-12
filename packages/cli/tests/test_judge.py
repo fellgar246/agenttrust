@@ -154,14 +154,12 @@ def test_constant_labels_print_an_undefined_kappa(
 def test_a_warning_does_not_stop_calibration(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    manifest = _MANIFEST.replace(
-        "entrypoint: app.main:run", "adapter: custom\n  entrypoint: app.main:run"
-    )
+    manifest = _MANIFEST + "integrations:\n  aws: {region: eu-west-1}\n"
     root = _project(tmp_path, _labels([("yes", True), ("no", False)]), manifest=manifest)
     _use(monkeypatch, FakeModelProvider(_matching))
     result = runner.invoke(app, ["judge", "calibrate", RUBRIC, "--project", str(root)])
     assert result.exit_code == 0, result.output
-    assert "not a built-in adapter" in result.output
+    assert "has no provider plugin installed" in result.output
     assert "kappa 1.000" in result.output
 
 

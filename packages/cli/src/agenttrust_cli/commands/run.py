@@ -30,6 +30,7 @@ from agenttrust_core.errors import (
     CassetteError,
     CassetteLockError,
     HarnessError,
+    PluginError,
     SecretNotFoundError,
 )
 from agenttrust_core.evaluators import CaseEvaluator
@@ -209,6 +210,8 @@ def _load_components(loaded: LoadedProject, errors: Console) -> HarnessComponent
             text("run.component_missing", component=component.name, module=component.module),
             text("run.component_missing.hint"),
         ) from None
+    except PluginError as error:
+        raise fail(errors, text("plugins.load_failed", detail=error)) from None
 
 
 def cannot_start(errors: Console, error: HarnessError) -> typer.Exit:

@@ -697,6 +697,22 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "judge.label.which": "name the rubric; this project has more than one label file",
         "judge.label.which.item": "  {path}",
         # environment errors (exit code 2)
+        "plugins.help": "List and check installed plugins.",
+        "plugins.list.help": (
+            "List plugins from distribution metadata, without importing them. "
+            "Exit code 0 when the list is printed, 1 when --check finds a duplicate "
+            "or a plugin that does not load, 2 when the list cannot be read."
+        ),
+        "plugins.list.check": (
+            "Import each plugin and report one that fails. The process keeps going."
+        ),
+        "plugins.list.none": "No plugins installed.",
+        "plugins.list.unused": "{group} (listed, not used in this version)",
+        "plugins.list.row": "  {name}  {distribution}  {version}  {value}{status}",
+        "plugins.list.duplicate": "  duplicate: {distributions}",
+        "plugins.list.failed": "  {detail}",
+        "plugins.list.unreadable": "cannot list plugins: {reason}",
+        "plugins.load_failed": "{detail}",
         "error.prefix": "error: ",
         "error.project_not_found": "no agenttrust.yaml found in {path} or any parent directory",
         "error.project_not_found.hint": (

@@ -36,6 +36,30 @@ before 1.0, a minor version may change a contract, and its notes say so.
   published file exists, reuses its seed.
   [docs/guides/detection-benchmark.md](docs/guides/detection-benchmark.md)
 
+### Plugins
+
+- `agenttrust plugins list` prints installed plugins from distribution metadata
+  and does not import them. `--check` imports each one and exits 1 when a plugin
+  is duplicated or fails to load; the process keeps going. Exit 2 means the list
+  could not be read.
+  [docs/guides/plugins.md](docs/guides/plugins.md)
+- A suite can name an evaluator plugin with `type: plugin`, the entry point name,
+  and a `with` object the plugin checks. The score records that distribution and
+  its version. A plugin that fails to import stops `run`, `benchmark run`, a fresh
+  `gate check` baseline and `compare --fresh` with exit 2 before the first trial.
+  An exception inside `evaluate`, or a finding code the report cannot store, leaves
+  that expectation unevaluated. A plugin code (`X-VENDOR-001`) sets its category on
+  `FindingDraft`.
+- An `agent.adapter` that is not built in and not installed is a configuration
+  error. `http` stays a built-in name; the runner still does not serve it. A
+  plugin adapter runs in a process where that package is installed, which the
+  published runner image is not. Use the `none` profile, or an image that
+  installs the adapter.
+- Provider and redaction-detector plugins keep working when they do not declare
+  `AGENTTRUST_PLUGIN_API`. A declared value other than `1` is rejected. New
+  plugin groups require `1`. Two plugins with the same name report both
+  distributions, including two redaction detectors.
+
 ### Evaluation
 
 - Output expectations: `output_equals`, `output_contains`, `output_regex` and

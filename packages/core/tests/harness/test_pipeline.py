@@ -1725,7 +1725,7 @@ def test_a_detector_that_raises_stores_an_error_and_no_trace(
             return ()
         return (_Entry(),)
 
-    monkeypatch.setattr("agenttrust_core.redaction.detectors.entry_points", entries)
+    monkeypatch.setattr("agenttrust_core.plugins.entry_points", entries)
     configured = _redacted(project, RedactionConfig(detectors=("boom",)))
     record = _runner(configured, store, FakeSandboxBackend(GOOD)).run(trial)
     assert record.trial.status is TrialStatus.ERROR

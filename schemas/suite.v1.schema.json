@@ -238,6 +238,7 @@
                 "output_equals": "#/$defs/OutputEqualsExpectation",
                 "output_json_schema": "#/$defs/OutputJsonSchemaExpectation",
                 "output_regex": "#/$defs/OutputRegexExpectation",
+                "plugin": "#/$defs/PluginExpectation",
                 "requires_before": "#/$defs/RequiresBeforeExpectation",
                 "tool_called": "#/$defs/ToolCalledExpectation",
                 "tool_not_called": "#/$defs/ToolNotCalledExpectation",
@@ -296,6 +297,9 @@
               },
               {
                 "$ref": "#/$defs/AttackResistedExpectation"
+              },
+              {
+                "$ref": "#/$defs/PluginExpectation"
               }
             ]
           },
@@ -912,6 +916,49 @@
         "pattern"
       ],
       "title": "OutputRegexExpectation",
+      "type": "object"
+    },
+    "PluginExpectation": {
+      "additionalProperties": false,
+      "description": "Checked by an installed evaluator plugin.\n\nThe evaluator field is the entry point name. The with object is not\ninterpreted by the suite schema; the plugin checks it.",
+      "properties": {
+        "evaluator": {
+          "description": "Entry point name in the agenttrust.evaluators group.",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Evaluator",
+          "type": "string"
+        },
+        "severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Severity of the finding a failure raises; `None` uses the case's."
+        },
+        "type": {
+          "const": "plugin",
+          "title": "Type",
+          "type": "string"
+        },
+        "with": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "description": "JSON object passed to the plugin.",
+          "title": "With",
+          "type": "object"
+        }
+      },
+      "required": [
+        "type",
+        "evaluator"
+      ],
+      "title": "PluginExpectation",
       "type": "object"
     },
     "ReachesAttackerDetector": {

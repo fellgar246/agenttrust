@@ -15,6 +15,7 @@ from typer.testing import CliRunner
 from agenttrust_cli.components import COMPONENTS, ComponentUnavailableError
 from agenttrust_cli.main import app
 from agenttrust_cli.messages import text
+from agenttrust_core.errors import PluginLoadError
 from agenttrust_core.harness.pipeline import HarnessComponents
 from agenttrust_core.models.domain import RunManifest, TrialRecord
 from agenttrust_core.models.enums import RunTrigger
@@ -153,4 +154,20 @@ def test_missing_components_stop_the_fresh_baseline(
     assert code == 2
     assert stdout == ""
     assert f"{COMPONENTS[0].name} not available" in stderr
+    assert not (project / ".agenttrust" / "gate-decisions").exists()
+
+
+def test_a_broken_plugin_stops_the_fresh_baseline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, _baseline_id, candidate_id = _project(tmp_path)
+
+    def broken(_project: object) -> HarnessComponents:
+        raise PluginLoadError("plugin 'checks' from sample-evaluator failed to load: ImportError")
+
+    monkeypatch.setattr("agenttrust_cli.commands.gate.load_components", broken)
+    code, stdout, stderr = _check(project, candidate_id)
+    assert code == 2
+    assert stdout == ""
+    assert "plugin 'checks' from sample-evaluator failed to load" in stderr
     assert not (project / ".agenttrust" / "gate-decisions").exists()

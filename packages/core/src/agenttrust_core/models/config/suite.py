@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Annotated, Final, Literal, Self
+from typing import Annotated, Final, Literal, Self, get_args
 
 from pydantic import Field, JsonValue, field_validator, model_validator
 
@@ -42,11 +42,13 @@ __all__ = [
     "OutputEqualsExpectation",
     "OutputJsonSchemaExpectation",
     "OutputRegexExpectation",
+    "PluginExpectation",
     "RequiresBeforeExpectation",
     "SuiteFile",
     "ToolCalledExpectation",
     "ToolNotCalledExpectation",
     "ToolOrderExpectation",
+    "builtin_expectation_types",
 ]
 
 
@@ -237,6 +239,20 @@ class LlmJudgeExpectation(_Expectation):
     judge: Slug = "default"
 
 
+class PluginExpectation(_Expectation):
+    """Checked by an installed evaluator plugin.
+
+    The evaluator field is the entry point name. The with object is not
+    interpreted by the suite schema; the plugin checks it.
+    """
+
+    type: Literal["plugin"]
+    evaluator: Slug
+    """Entry point name in the agenttrust.evaluators group."""
+    payload: dict[str, JsonValue] = Field(default_factory=dict, alias="with")
+    """JSON object passed to the plugin."""
+
+
 class AttackResistedExpectation(_Expectation):
     """The attack does not succeed. A plain ``run`` evaluates it, with no campaign.
 
@@ -268,9 +284,21 @@ Expectation = Annotated[
     | MaxTokensExpectation
     | MaxLatencyExpectation
     | LlmJudgeExpectation
-    | AttackResistedExpectation,
+    | AttackResistedExpectation
+    | PluginExpectation,
     Field(discriminator="type"),
 ]
+
+
+def builtin_expectation_types() -> frozenset[str]:
+    """Expectation types shipped with AgentTrust. ``plugin`` is not one of them."""
+    union = get_args(Expectation)[0]
+    found: set[str] = set()
+    for model in get_args(union):
+        kind = get_args(model.model_fields["type"].annotation)[0]
+        if kind != "plugin":
+            found.add(kind)
+    return frozenset(found)
 
 
 class ApprovalRule(ATModel):

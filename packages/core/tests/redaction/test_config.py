@@ -10,6 +10,7 @@ from project_files import MANIFEST, ProjectFactory
 
 from agenttrust_core.config import LoadOptions, load_project_or_raise
 from agenttrust_core.config.project import LoadedProject
+from agenttrust_core.errors import DuplicatePluginError, PluginLoadError
 from agenttrust_core.models.config import PiiKind, RedactionConfig, RedactionPattern
 from agenttrust_core.models.execution import CANARY_PREFIX
 from agenttrust_core.redaction import REDACTED, REDACTED_ENTROPY, LayeredRedactor, Redactor
@@ -129,7 +130,7 @@ def test_an_external_detector_redacts_the_ranges_it_returns(
             return ()
         return (_Entry(),)
 
-    monkeypatch.setattr("agenttrust_core.redaction.detectors.entry_points", entries)
+    monkeypatch.setattr("agenttrust_core.plugins.entry_points", entries)
     project = _project(make_project, RedactionConfig(entropy=False, detectors=("acme",)))
     assert redactor_for(project).redact("xx MARKERyy", payload=True) == "xx [REDACTED:acme]yy"
 
@@ -166,7 +167,7 @@ def test_a_detector_that_raises_propagates(
             return ()
         return (_Entry(),)
 
-    monkeypatch.setattr("agenttrust_core.redaction.detectors.entry_points", entries)
+    monkeypatch.setattr("agenttrust_core.plugins.entry_points", entries)
     project = _project(make_project, RedactionConfig(detectors=("boom",)))
     with pytest.raises(RuntimeError, match="detector failed"):
         redactor_for(project).redact("payload", payload=True)
@@ -189,7 +190,7 @@ def _install(monkeypatch: pytest.MonkeyPatch, **detectors: object) -> None:
             _Entry(name, loaded) for name, loaded in detectors.items() if wanted in (None, name)
         )
 
-    monkeypatch.setattr("agenttrust_core.redaction.detectors.entry_points", entries)
+    monkeypatch.setattr("agenttrust_core.plugins.entry_points", entries)
 
 
 def test_a_detector_class_is_built_and_an_empty_range_is_ignored(
@@ -215,3 +216,35 @@ def test_a_missing_or_unusable_detector_is_refused(monkeypatch: pytest.MonkeyPat
         load_detectors(("acme",))
     assert isinstance(unusable.value, TypeError)
     assert unusable.value.name == "acme"
+
+
+def test_a_duplicate_or_broken_detector_names_its_distribution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _Entry:
+        def __init__(self, loaded: object, dist: str) -> None:
+            self.name = "acme"
+            self._loaded = loaded
+            self.dist = type("Dist", (), {"name": dist, "version": "1"})()
+
+        def load(self) -> object:
+            if isinstance(self._loaded, BaseException):
+                raise self._loaded
+            return self._loaded
+
+    found: tuple[_Entry, ...] = (_Entry(object(), "left"), _Entry(object(), "right"))
+
+    def entries(**kwargs: object) -> tuple[_Entry, ...]:
+        if kwargs.get("group") != REDACTION_DETECTORS_ENTRY_POINT_GROUP:
+            return ()
+        if kwargs.get("name") not in (None, "acme"):
+            return ()
+        return found
+
+    monkeypatch.setattr("agenttrust_core.plugins.entry_points", entries)
+    with pytest.raises(DuplicatePluginError, match="both left and right"):
+        load_detectors(("acme",))
+
+    found = (_Entry(ImportError("missing"), "left"),)
+    with pytest.raises(PluginLoadError, match="ImportError: missing"):
+        load_detectors(("acme",))

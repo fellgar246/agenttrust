@@ -19,7 +19,7 @@ from agenttrust_core.models.base import ATModel
 from agenttrust_core.models.config import ToolDeclaration
 from agenttrust_core.models.config.suite import Expectation
 from agenttrust_core.models.domain import JudgeUsage, TestCase
-from agenttrust_core.models.enums import Severity
+from agenttrust_core.models.enums import FindingCategory, Severity
 from agenttrust_core.models.execution import AgentResult
 from agenttrust_core.models.trajectory import Trajectory
 
@@ -91,6 +91,8 @@ class FindingDraft(ATModel):
     """``None``: the expectation's severity, or the case's."""
     span_ids: tuple[str, ...] = ()
     evidence: JsonValue = None
+    category: FindingCategory | None = None
+    """Required for a plugin code (``X-<VENDOR>-001``). A taxonomy code takes it from its prefix."""
 
 
 class Verdict(ATModel):
