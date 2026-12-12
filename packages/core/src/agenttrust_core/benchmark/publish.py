@@ -1,7 +1,9 @@
-"""Write and load ``benchmarks/results/<version>.json``.
+"""Write and load published detection-benchmark files.
 
-Versions sort as tuples of integers, so ``0.10.0`` is later than ``0.9.0``. A name
-that is not a dotted number is not a published result.
+``benchmarks/results/<version>.json`` is the copy reviewed in the repository.
+``--publish`` writes the same bytes into this package, under ``results/``, and a
+report reads that copy. Versions sort as tuples of integers, so ``0.10.0`` is
+later than ``0.9.0``. A name that is not a dotted number is not a published result.
 """
 
 from __future__ import annotations
@@ -9,6 +11,8 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
+from importlib.resources import files
+from importlib.resources.abc import Traversable
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -27,15 +31,20 @@ from agenttrust_core.models.enums import SandboxProfile
 from agenttrust_core.taxonomy import TAXONOMY
 
 __all__ = [
+    "PACKAGED_RESULTS",
     "PublishedBenchmarkError",
     "latest_published",
     "load_published",
     "official_recall",
+    "packaged_published",
     "publication_conflict",
     "published_for_version",
     "to_published",
     "version_key",
 ]
+
+PACKAGED_RESULTS = Path("packages/core/src/agenttrust_core/benchmark/results")
+"""Repository path of the published files this package ships. ``--publish`` writes both copies."""
 
 _VERSION = re.compile(r"^[0-9]+(?:\.[0-9]+)*$")
 
@@ -106,6 +115,25 @@ def published_for_version(directory: Path, version: str) -> PublishedBenchmark |
     if not path.is_file():
         return None
     return load_published(path)
+
+
+def packaged_published(
+    version: str, *, directory: Traversable | None = None
+) -> PublishedBenchmark | None:
+    """The published file for ``version`` shipped with this package.
+
+    ``directory`` defaults to the files installed with ``agenttrust-core``. ``None``
+    when that version has no file. A file that is not a published benchmark raises
+    ``PublishedBenchmarkError``. Reports use this, not a path in the repository.
+    """
+    root = files("agenttrust_core.benchmark.results") if directory is None else directory
+    resource = root.joinpath(f"{version}.json")
+    if not resource.is_file():
+        return None
+    try:
+        return PublishedBenchmark.model_validate_json(resource.read_text(encoding="utf-8"))
+    except (ValidationError, ValueError, UnicodeError, OSError) as error:
+        raise PublishedBenchmarkError(resource.name) from error
 
 
 def latest_published(directory: Path) -> PublishedBenchmark | None:

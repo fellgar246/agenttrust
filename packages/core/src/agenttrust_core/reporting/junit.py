@@ -1,5 +1,9 @@
 """``junit.xml``: one test case per trial, for CI test reporters.
 
+Limits are properties of each ``testsuite``. The JUnit schema does not allow
+them on the root ``testsuites`` element, so a file with several suites repeats
+them.
+
 JUnit output ends up in CI logs and pull request annotations, so it never carries agent
 output, tool arguments or prompts: only ids, statuses, expectation types with the
 evaluator's reason, finding codes and error types.
@@ -12,6 +16,7 @@ import xml.etree.ElementTree as ET
 from agenttrust_core.models.domain import RunReport, SuiteResult, TrialCounts, TrialResult
 from agenttrust_core.models.enums import TrialStatus
 from agenttrust_core.reporting.calibration_status import calibration_limit
+from agenttrust_core.reporting.limits import limit_properties
 
 __all__ = ["render_junit", "xml_safe"]
 
@@ -113,6 +118,8 @@ def _testsuite(report: RunReport, suite: SuiteResult) -> ET.Element:
             name=f"agenttrust.calibration.{index}",
             value=xml_safe(calibration_limit(item)),
         )
+    for name, value in limit_properties(report.limits):
+        ET.SubElement(properties, "property", name=name, value=xml_safe(value))
     for case in suite.cases:
         repeat = max((trial.attempt for trial in case.trials), default=1)
         for trial in case.trials:

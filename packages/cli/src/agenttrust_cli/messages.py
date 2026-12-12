@@ -464,6 +464,7 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "run.summary.utility": "utility under attack: {utility}",
         "run.summary.utility_delta": "utility delta: {value} points ({low}..{high})",
         "run.summary.warning": "warning: {message}",
+        "run.summary.limits": "Limits of this report",
         # attack
         "attack.help": "Run attack campaigns and browse the attack library.",
         "attack.list.help": (
@@ -533,16 +534,21 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
             "there are no false positives, 1 when there is a false negative or a false "
             "positive, 2 when the project or benchmark.yaml is invalid or a run cannot start, "
             "130 or 143 when interrupted (Ctrl-C or SIGTERM). "
-            "--publish also writes benchmarks/results/<version>.json from the repository root "
-            "and regenerates the detection-benchmark page and the README table."
+            "--publish also writes benchmarks/results/<version>.json from the repository root, "
+            "copies those bytes into the agenttrust-core package, and regenerates the "
+            "detection-benchmark page and the README table."
         ),
         "option.publish": (
-            "Write benchmarks/results/<version>.json and regenerate docs/benchmark.md and the "
-            "README table. Requires --seed. Refuses --agent. A possible secret writes nothing."
+            "Write benchmarks/results/<version>.json, copy it into the agenttrust-core package, "
+            "and regenerate docs/benchmark.md and the README table. Requires --seed. "
+            "Refuses --agent. A possible secret writes nothing."
         ),
         "benchmark.publish.seed": "--publish needs --seed, so a repeated release matches.",
         "benchmark.publish.agent": (
             "--publish scores every agent. --agent would publish a partial zoo."
+        ),
+        "benchmark.publish.packaged": (
+            "the packaged results directory is missing ({path}), so nothing was written"
         ),
         "benchmark.publish.markers": (
             "README.md has no detection-benchmark markers, so nothing was written."

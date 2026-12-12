@@ -60,6 +60,7 @@ from agenttrust_core.benchmark.page import (
     splice_readme,
 )
 from agenttrust_core.benchmark.publish import (
+    PACKAGED_RESULTS,
     PublishedBenchmarkError,
     publication_conflict,
     to_published,
@@ -446,15 +447,23 @@ def _publish_release(
     page = render_page(published)
     readme = root / "README.md"
     docs = root / "docs" / "benchmark.md"
+    packaged = root / PACKAGED_RESULTS / destination.name
+    if not packaged.parent.is_dir():
+        raise fail(
+            errors,
+            text("benchmark.publish.packaged", path=display_path(packaged.parent)),
+        )
     try:
         readme_text = splice_readme(readme.read_text(encoding="utf-8"), render_readme(published))
     except ValueError:
         raise fail(errors, text("benchmark.publish.markers")) from None
     refuse_secrets(check, data, destination, errors)
+    refuse_secrets(check, data, packaged, errors)
     refuse_secrets(check, page, docs, errors)
     refuse_secrets(check, readme_text, readme, errors)
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_bytes(data)
+    packaged.write_bytes(data)
     docs.parent.mkdir(parents=True, exist_ok=True)
     docs.write_text(page, encoding="utf-8")
     readme.write_text(readme_text, encoding="utf-8")

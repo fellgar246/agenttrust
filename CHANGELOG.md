@@ -5,6 +5,25 @@ before 1.0, a minor version may change a contract, and its notes say so.
 
 ## Unreleased
 
+### Reports
+
+- Every report (HTML, JSON, JUnit and the terminal summary) has a "Limits of this
+  report" section: taxonomy categories the run did not evaluate, the tool mode of
+  the cases that ran, judges that are uncalibrated or stale, and the published
+  hold-out recall of each evaluated category for the installed version. When that
+  version has no published file, the report says so and does not quote another
+  version. [docs/reference/report-limits.md](docs/reference/report-limits.md)
+  describes what "evaluated" means.
+- A category with no findings is not treated as evidence of robustness when its
+  published hold-out recall is below 0.95, or when it was not measured. 0.95 is
+  the point estimate. The lower end of the interval is not the bar. A code the
+  published file marks unmeasured on hold-out warns on its own.
+- `agenttrust benchmark run --publish` writes the same bytes to
+  `benchmarks/results/<version>.json` and to the copy shipped inside
+  `agenttrust-core`. A report reads the packaged copy. The two directories have
+  to match. `run-report.v1` gains these fields on `limits`. Older reports still
+  load: the new fields have defaults, and `notes` remains.
+
 ### Evaluation
 
 - Output expectations: `output_equals`, `output_contains`, `output_regex` and

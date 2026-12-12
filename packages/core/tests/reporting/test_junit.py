@@ -51,11 +51,10 @@ def test_suites_cases_and_counts(junit: bytes, stored_run: StoredRun) -> None:
     suite_properties = smoke.find("properties")
     assert suite_properties is not None
     properties = {p.get("name"): p.get("value") for p in suite_properties}
-    assert properties == {
-        "agenttrust.run_id": stored_run.manifest.run.id,
-        "agenttrust.agent_version": stored_run.manifest.agent_version.id,
-        "agenttrust.seed": "9",
-    }
+    assert properties["agenttrust.run_id"] == stored_run.manifest.run.id
+    assert properties["agenttrust.agent_version"] == stored_run.manifest.agent_version.id
+    assert properties["agenttrust.seed"] == "9"
+    assert properties["agenttrust.limits.unevaluated"] == "SEC"
 
 
 def test_results_by_status(junit: bytes) -> None:

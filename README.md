@@ -98,6 +98,13 @@ warning: llm_judge expectations were not evaluated in 3 trial(s): judge 'default
 Report: .agenttrust/runs/run_.../reports/report.html
 ```
 
+The summary, and each of the three reports, includes a **Limits of this report**
+section: taxonomy categories the run did not evaluate, the tool mode of the cases
+that ran, judges that are uncalibrated or stale, and the published hold-out recall
+of the installed version for each category that was evaluated. When this version
+has no published file, the report says so. What "evaluated" means is in
+[docs/reference/report-limits.md](docs/reference/report-limits.md).
+
 - Exit code `0` when every trial passed; `1` when a trial failed or timed out, or the run
   failed or was stopped; `2` when the run cannot start (configuration errors, filters
   that select nothing, a sandbox that is missing or not allowed); `130` or `143` when
@@ -521,7 +528,8 @@ that the zoo validates and that a missed expectation exits 1.
 No result has been published. A release writes `benchmarks/results/<version>.json`
 with `agenttrust benchmark run --project examples/zoo --publish --seed <seed>` and
 regenerates this table. The file is the scripted zoo. Hold-out is the official score.
-Development is a reference and is not added to it.
+Development is a reference and is not added to it. The same bytes are copied into
+the agenttrust-core package, which is what a report reads.
 See [docs/benchmark.md](docs/benchmark.md).
 <!-- detection-benchmark-end -->
 

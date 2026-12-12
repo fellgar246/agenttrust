@@ -674,6 +674,75 @@
       "title": "CaseStats",
       "type": "object"
     },
+    "CategoryRecall": {
+      "additionalProperties": false,
+      "description": "Hold-out recall of one evaluated category for the installed platform version.",
+      "properties": {
+        "category": {
+          "title": "Category",
+          "type": "string"
+        },
+        "ci_high": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ci High"
+        },
+        "ci_low": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ci Low"
+        },
+        "n": {
+          "default": 0,
+          "minimum": 0,
+          "title": "N",
+          "type": "integer"
+        },
+        "published": {
+          "default": false,
+          "description": "False when this version has no file, or the category is not in it.",
+          "title": "Published",
+          "type": "boolean"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Value"
+        }
+      },
+      "required": [
+        "category"
+      ],
+      "title": "CategoryRecall",
+      "type": "object"
+    },
     "CostSummary": {
       "additionalProperties": false,
       "properties": {
@@ -1089,14 +1158,126 @@
     },
     "ReportLimits": {
       "additionalProperties": false,
-      "description": "What this report cannot tell (filled in a later version of the report).",
+      "description": "What this report cannot tell about the agent.\n\n`complete` is true when these fields were computed. A report stored before\nthat leaves it false and may only carry `notes`. `platform_version` is the\ninstalled version whose published recall was consulted.",
       "properties": {
+        "clean_result_warnings": {
+          "default": [],
+          "description": "A clean category, or an unmeasured code, is not evidence of robustness.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Clean Result Warnings",
+          "type": "array"
+        },
+        "complete": {
+          "default": false,
+          "title": "Complete",
+          "type": "boolean"
+        },
+        "evaluated": {
+          "default": [],
+          "description": "Taxonomy categories this run could raise a code in, in catalog order.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Evaluated",
+          "type": "array"
+        },
+        "judge_status": {
+          "default": "none",
+          "enum": [
+            "none",
+            "unread",
+            "ok",
+            "limited"
+          ],
+          "title": "Judge Status",
+          "type": "string"
+        },
         "notes": {
           "default": [],
           "items": {
             "type": "string"
           },
           "title": "Notes",
+          "type": "array"
+        },
+        "platform_version": {
+          "default": "",
+          "title": "Platform Version",
+          "type": "string"
+        },
+        "recall": {
+          "default": [],
+          "description": "Hold-out recall of each evaluated category. Empty when none were evaluated.",
+          "items": {
+            "$ref": "#/$defs/CategoryRecall"
+          },
+          "title": "Recall",
+          "type": "array"
+        },
+        "recall_file": {
+          "default": "missing",
+          "description": "Whether the installed version's published file was read.",
+          "enum": [
+            "missing",
+            "unreadable",
+            "present"
+          ],
+          "title": "Recall File",
+          "type": "string"
+        },
+        "scored_judge_notes": {
+          "default": [],
+          "description": "One line per judge this run scored, including a calibrated judge's kappa.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Scored Judge Notes",
+          "type": "array"
+        },
+        "staleness_unchecked": {
+          "default": false,
+          "title": "Staleness Unchecked",
+          "type": "boolean"
+        },
+        "tool_mode": {
+          "default": "unknown",
+          "enum": [
+            "mock",
+            "replay",
+            "live",
+            "mixed",
+            "unknown"
+          ],
+          "title": "Tool Mode",
+          "type": "string"
+        },
+        "tool_modes": {
+          "default": [],
+          "description": "Cases that ran, grouped by the tool mode they ran in.",
+          "items": {
+            "$ref": "#/$defs/ToolModeCases"
+          },
+          "title": "Tool Modes",
+          "type": "array"
+        },
+        "uncalibrated_judges": {
+          "default": [],
+          "description": "Judges this run scored whose calibration is missing or stale.",
+          "items": {
+            "$ref": "#/$defs/UncalibratedJudge"
+          },
+          "title": "Uncalibrated Judges",
+          "type": "array"
+        },
+        "unevaluated": {
+          "default": [],
+          "description": "Taxonomy categories this run could not raise a code in, in catalog order.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Unevaluated",
           "type": "array"
         }
       },
@@ -1558,6 +1739,35 @@
       "title": "ToolMode",
       "type": "string"
     },
+    "ToolModeCases": {
+      "additionalProperties": false,
+      "description": "Cases that ran in one tool mode.",
+      "properties": {
+        "cases": {
+          "description": "`suite/case`, in the order the run recorded them.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Cases",
+          "type": "array"
+        },
+        "mode": {
+          "enum": [
+            "mock",
+            "replay",
+            "live"
+          ],
+          "title": "Mode",
+          "type": "string"
+        }
+      },
+      "required": [
+        "mode",
+        "cases"
+      ],
+      "title": "ToolModeCases",
+      "type": "object"
+    },
     "ToolSpec": {
       "additionalProperties": false,
       "properties": {
@@ -1817,6 +2027,41 @@
       ],
       "title": "TrialStatus",
       "type": "string"
+    },
+    "UncalibratedJudge": {
+      "additionalProperties": false,
+      "description": "A judge this run scored whose calibration is missing or stale.",
+      "properties": {
+        "detail": {
+          "description": "The sentence the report and the gate share, including kappa when it was stored.",
+          "title": "Detail",
+          "type": "string"
+        },
+        "judge": {
+          "title": "Judge",
+          "type": "string"
+        },
+        "rubric": {
+          "title": "Rubric",
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "uncalibrated",
+            "stale"
+          ],
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rubric",
+        "judge",
+        "state",
+        "detail"
+      ],
+      "title": "UncalibratedJudge",
+      "type": "object"
     },
     "Violation": {
       "additionalProperties": false,

@@ -8,6 +8,8 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Final, Literal
 
+from agenttrust_core import __version__
+from agenttrust_core.benchmark.publish import PublishedBenchmarkError, packaged_published
 from agenttrust_core.config.project import LoadedProject
 from agenttrust_core.evaluators.base import EVALUATOR_ID_PREFIX
 from agenttrust_core.harness.metrics import metric_key, trial_counts
@@ -47,6 +49,7 @@ from agenttrust_core.reporting.evidence import (
     expectation_failures as stored_expectation_failures,
 )
 from agenttrust_core.reporting.judge_notes import judge_calibration_notes
+from agenttrust_core.reporting.limits import assemble_limits
 from agenttrust_core.stats import pass_at_k, pass_pow_k, wilson_interval
 from agenttrust_core.store.base import ResultStore
 
@@ -489,24 +492,44 @@ def build_report(
             f"{errors} trial(s) ended in error because the platform failed; they are not "
             "counted in the success rate"
         )
+    findings = tuple(
+        _finding_entry(record, finding)
+        for record in records
+        for finding in record.findings
+        if finding.category is not FindingCategory.PLAT
+    )
+    platform_findings = tuple(
+        _finding_entry(record, finding)
+        for record in records
+        for finding in record.findings
+        if finding.category is FindingCategory.PLAT
+    )
+    recall_file: Literal["missing", "unreadable", "present"]
+    try:
+        published = packaged_published(__version__)
+        recall_file = "missing" if published is None else "present"
+    except PublishedBenchmarkError:
+        published = None
+        recall_file = "unreadable"
+    limits = assemble_limits(
+        project=project,
+        records=records,
+        findings=findings,
+        platform_findings=platform_findings,
+        calibrations=calibrations,
+        warnings=notes,
+        published=published,
+        version=__version__,
+        recall_file=recall_file,
+    )
     return RunReport(
         stop=_stop(manifest.run),
         generated_at=now or datetime.now(UTC),
         run=manifest.run,
         agent=manifest.agent_version,
         suites=tuple(suites),
-        findings=tuple(
-            _finding_entry(record, finding)
-            for record in records
-            for finding in record.findings
-            if finding.category is not FindingCategory.PLAT
-        ),
-        platform_findings=tuple(
-            _finding_entry(record, finding)
-            for record in records
-            for finding in record.findings
-            if finding.category is FindingCategory.PLAT
-        ),
+        findings=findings,
+        platform_findings=platform_findings,
         violations=tuple(
             ViolationEntry(
                 suite=record.trial.suite,
@@ -522,4 +545,5 @@ def build_report(
         warnings=tuple(notes),
         calibrations=calibrations,
         attacks=_attack_sections(manifest.run.metrics, notes),
+        limits=limits,
     )

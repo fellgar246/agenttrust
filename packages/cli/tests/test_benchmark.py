@@ -31,6 +31,7 @@ from agenttrust_cli.commands import benchmark as command
 from agenttrust_cli.commands.run import RUN_LOG
 from agenttrust_cli.components import Component, ComponentUnavailableError
 from agenttrust_cli.publish import PublishCheck
+from agenttrust_core.benchmark.publish import PACKAGED_RESULTS
 from agenttrust_core.config.project import LoadedProject
 from agenttrust_core.errors import ObjectNotFoundError
 from agenttrust_core.evaluators import create_evaluator
@@ -636,9 +637,15 @@ _MARKERS = (
 
 
 def _publication_repo(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, readme: str = _MARKERS
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    readme: str = _MARKERS,
+    *,
+    packaged: bool = True,
 ) -> Path:
     (tmp_path / "README.md").write_text(readme, encoding="utf-8")
+    if packaged:
+        (tmp_path / PACKAGED_RESULTS).mkdir(parents=True)
     monkeypatch.chdir(tmp_path)
     return tmp_path
 
@@ -672,6 +679,8 @@ def test_publish_writes_the_version_file_and_regenerates_the_page(
     assert document["seed"] == 7
     assert "started_at" not in document
     assert "run_id" not in destination.read_text(encoding="utf-8")
+    packaged = repo / PACKAGED_RESULTS / destination.name
+    assert packaged.read_bytes() == destination.read_bytes()
     page = (repo / "docs" / "benchmark.md").read_text(encoding="utf-8")
     assert "platform `" + agenttrust_core.__version__ + "`" in page
     assert f"sandbox profile `{document['sandbox_profile']}`" in page
@@ -772,8 +781,24 @@ def test_publish_writes_nothing_when_the_result_holds_a_secret(
     assert "possible secret" in result.stderr
     assert not (repo / "benchmarks").exists()
     assert not (repo / "docs").exists()
+    assert not list((repo / PACKAGED_RESULTS).glob("*.json"))
     assert (repo / "README.md").read_text(encoding="utf-8") == _MARKERS
     assert _benchmark_file(project).is_file()
+
+
+def test_publish_writes_nothing_when_the_package_directory_is_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _publication_repo(tmp_path, monkeypatch, packaged=False)
+    project = _zoo(tmp_path, BENCH)
+    result = invoke(
+        "benchmark", "run", "--project", str(project), "--publish", "--seed", "7", "--no-color"
+    )
+    assert result.exit_code == 2, result.output
+    assert "packaged results directory is missing" in result.stderr
+    assert not (repo / "benchmarks").exists()
+    assert not (repo / "docs").exists()
+    assert (repo / "README.md").read_text(encoding="utf-8") == _MARKERS
 
 
 def test_publish_refuses_to_replace_a_different_zoo(

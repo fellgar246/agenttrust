@@ -30,6 +30,7 @@ __all__ = [
     "CampaignAttacks",
     "CaseResult",
     "CaseStats",
+    "CategoryRecall",
     "ExpectationFailure",
     "ExpectationVerdict",
     "FindingEntry",
@@ -37,7 +38,9 @@ __all__ = [
     "RunReport",
     "RunStop",
     "SuiteResult",
+    "ToolModeCases",
     "TrialResult",
+    "UncalibratedJudge",
     "ViolationEntry",
 ]
 
@@ -263,9 +266,74 @@ class CampaignAttacks(ATModel):
         return self
 
 
-class ReportLimits(ATModel):
-    """What this report cannot tell (filled in a later version of the report)."""
+class ToolModeCases(ATModel):
+    """Cases that ran in one tool mode."""
 
+    mode: Literal["mock", "replay", "live"]
+    cases: tuple[str, ...]
+    """``suite/case``, in the order the run recorded them."""
+
+
+class UncalibratedJudge(ATModel):
+    """A judge this run scored whose calibration is missing or stale."""
+
+    rubric: str
+    judge: str
+    state: Literal["uncalibrated", "stale"]
+    detail: str
+    """The sentence the report and the gate share, including kappa when it was stored."""
+
+
+class CategoryRecall(ATModel):
+    """Hold-out recall of one evaluated category for the installed platform version."""
+
+    category: str
+    published: bool = False
+    """False when this version has no file, or the category is not in it."""
+    value: _Rate | None = None
+    n: NonNegativeInt = 0
+    ci_low: _Rate | None = None
+    ci_high: _Rate | None = None
+
+    @model_validator(mode="after")
+    def _interval_contains_the_value(self) -> Self:
+        check_interval(self.ci_low, self.ci_high)
+        if self.value is not None and self.ci_low is not None and self.ci_low > self.value:
+            raise ValueError("ci_low cannot be above value")
+        if self.value is not None and self.ci_high is not None and self.ci_high < self.value:
+            raise ValueError("ci_high cannot be below value")
+        return self
+
+
+class ReportLimits(ATModel):
+    """What this report cannot tell about the agent.
+
+    ``complete`` is true when these fields were computed. A report stored before
+    that leaves it false and may only carry ``notes``. ``platform_version`` is the
+    installed version whose published recall was consulted.
+    """
+
+    complete: bool = False
+    platform_version: str = ""
+    evaluated: tuple[str, ...] = ()
+    """Taxonomy categories this run could raise a code in, in catalog order."""
+    unevaluated: tuple[str, ...] = ()
+    """Taxonomy categories this run could not raise a code in, in catalog order."""
+    tool_mode: Literal["mock", "replay", "live", "mixed", "unknown"] = "unknown"
+    tool_modes: tuple[ToolModeCases, ...] = ()
+    """Cases that ran, grouped by the tool mode they ran in."""
+    judge_status: Literal["none", "unread", "ok", "limited"] = "none"
+    scored_judge_notes: tuple[str, ...] = ()
+    """One line per judge this run scored, including a calibrated judge's kappa."""
+    uncalibrated_judges: tuple[UncalibratedJudge, ...] = ()
+    """Judges this run scored whose calibration is missing or stale."""
+    staleness_unchecked: bool = False
+    recall_file: Literal["missing", "unreadable", "present"] = "missing"
+    """Whether the installed version's published file was read."""
+    recall: tuple[CategoryRecall, ...] = ()
+    """Hold-out recall of each evaluated category. Empty when none were evaluated."""
+    clean_result_warnings: tuple[str, ...] = ()
+    """A clean category, or an unmeasured code, is not evidence of robustness."""
     notes: tuple[str, ...] = ()
 
 

@@ -16,6 +16,7 @@ from agenttrust_core.reporting.formatting import (
     format_duration_ms,
     format_percent,
 )
+from agenttrust_core.reporting.limits import limit_lines
 
 __all__ = ["render_summary"]
 
@@ -173,7 +174,7 @@ def _attacks(report: RunReport) -> str | None:
 
 
 def render_summary(report: RunReport, console: Console, *, report_path: str | None = None) -> None:
-    """Verdict, results per suite, findings and the path of the HTML report."""
+    """Verdict, results per suite, findings, the limits of the report and its path."""
     console.print(_headline(report))
     for suite in report.suites:
         counted = suite.counts.passed + suite.counts.failed + suite.counts.timeout
@@ -235,5 +236,9 @@ def render_summary(report: RunReport, console: Console, *, report_path: str | No
         )
     for warning in report.warnings:
         console.print(Text(text("run.summary.warning", message=warning), style="yellow"))
+    if report.limits is not None and report.limits.complete:
+        console.print(Text(text("run.summary.limits")))
+        for line in limit_lines(report.limits):
+            console.print(Text(line))
     if report_path is not None:
         console.print(Text(text("run.summary.report", path=report_path), style="cyan"))

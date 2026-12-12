@@ -43,14 +43,16 @@ uv run agenttrust benchmark run --project examples/zoo --publish --seed <seed>
 
 The file is the scripted zoo. Hold-out numbers are the official score. Development
 numbers are a reference and are not added to it. This page and the README table are
-regenerated from that file.
+regenerated from that file. The same bytes are copied into the agenttrust-core
+package, which is what a report reads for the installed version.
 """
 
 _EMPTY_README = """\
 No result has been published. A release writes `benchmarks/results/<version>.json`
 with `agenttrust benchmark run --project examples/zoo --publish --seed <seed>` and
 regenerates this table. The file is the scripted zoo. Hold-out is the official score.
-Development is a reference and is not added to it.
+Development is a reference and is not added to it. The same bytes are copied into
+the agenttrust-core package, which is what a report reads.
 See [docs/benchmark.md](docs/benchmark.md).
 """
 
@@ -91,7 +93,8 @@ def _document(published: PublishedBenchmark) -> str:
         _identity(published),
         "",
         "Hold-out is the official measurement. Development is a reference and is not "
-        "added to the official score.",
+        "added to the official score. A report reads the copy of this file shipped "
+        "in the agenttrust-core package.",
         "",
         "## Hold-out",
         "",
@@ -136,7 +139,8 @@ def _summary(published: PublishedBenchmark) -> str:
     parts = [
         _identity(published),
         "",
-        "Hold-out is the official score. Development is a reference and is not added to it.",
+        "Hold-out is the official score. Development is a reference and is not added to it. "
+        "A report reads the copy of this file shipped in the agenttrust-core package.",
         "",
         f"Overall recall: {_rate(published.recall.overall)}.",
         "",

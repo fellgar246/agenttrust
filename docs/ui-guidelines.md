@@ -342,7 +342,7 @@ Header with the verdict in `display` + `StatusBadge md`, and below it a conditio
 - Link to each false negative (zoo agent, case, expected finding).
 
 ### 6.9 Report limits
-A fixed section at the end of every report, reachable from the header of every view: categories not evaluated, tool mode, uncalibrated judges and published recall per category. Informative tone, not a warning, except when a clean result falls in an unmeasured or low-recall category.
+A fixed section at the end of every report, reachable from the header of every view: categories not evaluated, tool mode, uncalibrated judges and published recall per category. Informative tone, not a warning, except when a clean result falls in an unmeasured or low-recall category. Low recall means a published hold-out point estimate below 0.95. See [docs/reference/report-limits.md](reference/report-limits.md).
 
 ---
 

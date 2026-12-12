@@ -98,9 +98,15 @@ A release publishes one file per platform version. From the repository root:
 uv run agenttrust benchmark run --project examples/zoo --publish --seed <seed>
 ```
 
-That writes `benchmarks/results/<version>.json`, regenerates `docs/benchmark.md`,
+That writes `benchmarks/results/<version>.json`, copies the same bytes into
+`packages/core/src/agenttrust_core/benchmark/results/` (the copy shipped in
+`agenttrust-core`, which is what a report reads), regenerates `docs/benchmark.md`,
 and replaces the README block between the `detection-benchmark` markers. The
-version in the file name is the installed platform version. `--publish` needs
+version in the file name is the installed platform version. A report quotes that
+packaged file.
+[docs/reference/report-limits.md](../reference/report-limits.md) says which
+categories count as evaluated, and when a clean result is not evidence of
+robustness. `--publish` needs
 `--seed`, so a repeated release of the same zoo matches, and it refuses
 `--agent`, because a partial zoo must not become the published file.
 

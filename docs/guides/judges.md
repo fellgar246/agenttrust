@@ -173,3 +173,5 @@ bounds were stored, the 95% interval. Otherwise both say the same thing:
 not derive staleness. It shows the stored state and says staleness was not checked.
 If the calibration store cannot be read, the report still builds and says so. A run
 that scored no judge says that, and does not warn about a missing calibration.
+The limits section lists every scored judge. One that is uncalibrated or stale is
+also recorded on the report. See [docs/reference/report-limits.md](../reference/report-limits.md).

@@ -10,8 +10,9 @@ import pytest
 from report_runs import HOSTILE, StoredRun, make_stored_run
 from rich.console import Console
 
+import agenttrust_core
 from agenttrust_cli.summary import render_summary
-from agenttrust_core.models.domain import MetricValue, RunReport
+from agenttrust_core.models.domain import MetricValue, ReportLimits, RunReport
 from agenttrust_core.models.enums import FindingCategory, RunStatus, Severity
 from agenttrust_core.reporting import build_report
 from agenttrust_core.reporting.formatting import format_percent, format_wilson
@@ -161,6 +162,24 @@ def test_one_tag_is_not_listed(report: RunReport) -> None:
     )
     lines = _render(report.model_copy(update={"suites": tuple(suites)})).splitlines()
     assert not any(line.startswith("  tag ") for line in lines)
+
+
+def test_the_summary_has_a_limits_section(report: RunReport) -> None:
+    output = _render(report, report_path="report.html")
+    version = agenttrust_core.__version__
+
+    assert "Limits of this report" in output
+    assert "Categories not evaluated: SEC." in output
+    assert "Tool mode: mock." in output
+    assert "This run did not score an LLM judge." in output
+    assert f"No published recall for {version}." in output
+    assert "not published yet" not in output
+    assert output.splitlines()[-1] == "Report: report.html"
+
+    bare = _render(report.model_copy(update={"limits": None}))
+    old = _render(report.model_copy(update={"limits": ReportLimits(notes=("Kept.",))}))
+    assert "Limits of this report" not in bare
+    assert "Limits of this report" not in old
 
 
 def test_the_summary_names_what_a_case_rests_on(report: RunReport) -> None:

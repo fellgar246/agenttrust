@@ -52,7 +52,8 @@ def test_every_public_entity_has_a_roundtrip_strategy() -> None:
     nested_only |= {"ConfigSnapshot", "JudgeCriterionResult", "JudgeUsage"}  # parts of Score
     nested_only |= {  # parts of RunReport, covered by its strategy
         "AttackBreakdown", "AttackRateRow", "CampaignAttacks", "CaseResult", "CaseStats",
-        "ExpectationFailure", "ExpectationVerdict", "FindingEntry", "ReportLimits", "RunStop",
+        "CategoryRecall", "ExpectationFailure", "ExpectationVerdict", "FindingEntry",
+        "ReportLimits", "RunStop", "ToolModeCases", "UncalibratedJudge",
         "SuiteResult", "TrialResult", "ViolationEntry",
     }  # fmt: skip
     nested_only |= {  # parts of Experiment

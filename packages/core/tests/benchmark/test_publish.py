@@ -10,12 +10,14 @@ from typing import Literal
 import pytest
 from pydantic import ValidationError
 
+from agenttrust_core import __version__
 from agenttrust_core.benchmark.page import render_page, render_readme, splice_readme
 from agenttrust_core.benchmark.publish import (
     PublishedBenchmarkError,
     latest_published,
     load_published,
     official_recall,
+    packaged_published,
     publication_conflict,
     published_for_version,
     to_published,
@@ -382,6 +384,23 @@ def test_an_unmeasured_page_says_no_category_was_measured() -> None:
     assert "_No category was measured._" in page
     assert "_No code was measured._" in page
     assert "not measured (n=0)" in page
+
+
+def test_packaged_published_reads_the_copy_shipped_with_the_package(tmp_path: Path) -> None:
+    written = _write(tmp_path, "9.9.9")
+    found = packaged_published("9.9.9", directory=tmp_path)
+
+    assert found is not None
+    assert found.model_dump() == load_published(written).model_dump()
+    assert packaged_published("0.0.1", directory=tmp_path) is None
+    assert packaged_published(__version__) is None
+
+
+def test_packaged_published_rejects_a_file_that_is_not_a_benchmark(tmp_path: Path) -> None:
+    (tmp_path / "1.2.3.json").write_text("{", encoding="utf-8")
+
+    with pytest.raises(PublishedBenchmarkError):
+        packaged_published("1.2.3", directory=tmp_path)
 
 
 def test_splice_replaces_only_the_marked_block() -> None:

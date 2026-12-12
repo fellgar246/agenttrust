@@ -20,6 +20,19 @@ def test_the_page_and_the_readme_match_the_latest_published_file() -> None:
     assert splice_readme(readme, render_readme(published)) == readme
 
 
+def test_the_packaged_copy_matches_the_repository_results() -> None:
+    packaged = REPO / "packages/core/src/agenttrust_core/benchmark/results"
+    repository = {path.name: path.read_bytes() for path in RESULTS.glob("*.json")}
+    shipped = {path.name: path.read_bytes() for path in packaged.glob("*.json")}
+
+    assert (packaged / "__init__.py").is_file()
+    assert repository == shipped
+
+
 def test_the_pre_commit_hook_scans_published_results() -> None:
     config = (REPO / ".pre-commit-config.yaml").read_text(encoding="utf-8")
     assert "uv run --frozen agenttrust scan benchmarks/results" in config
+    assert (
+        "uv run --frozen agenttrust scan packages/core/src/agenttrust_core/benchmark/results"
+        in config
+    )

@@ -31,11 +31,6 @@ from agenttrust_core.models.domain import (
 )
 from agenttrust_core.models.enums import FindingCategory, RunStatus, Severity, TrialStatus
 from agenttrust_core.models.trajectory import Step, Trajectory
-from agenttrust_core.reporting.calibration_status import (
-    CALIBRATIONS_UNREAD,
-    NO_JUDGE_SCORED,
-    calibration_limit,
-)
 from agenttrust_core.reporting.evidence import evidence_sentence, kind_label
 from agenttrust_core.reporting.formatting import (
     format_count,
@@ -45,6 +40,7 @@ from agenttrust_core.reporting.formatting import (
     format_usd,
     format_wilson,
 )
+from agenttrust_core.reporting.limits import LimitsDetail, fallback_limit_notes, limits_detail
 from agenttrust_core.store.status import observed_status
 
 __all__ = [
@@ -273,6 +269,7 @@ class _View:
     violations: tuple[tuple[str, ...], ...]
     traces: tuple[_TraceView, ...]
     limits: tuple[str, ...]
+    limits_detail: LimitsDetail | None
     started: str
     generated: str
     version: str = __version__
@@ -434,22 +431,11 @@ def _verdict_lines(trial: TrialResult) -> tuple[_VerdictLine, ...]:
     )
 
 
-def _limit_notes(report: RunReport) -> tuple[str, ...]:
-    if report.limits is not None and report.limits.notes:
-        return report.limits.notes
-    notes = [
-        "Task metrics use a case bootstrap. pass@k, pass^k and the flaky rate use a "
-        "Wilson interval over cases. Counts have no interval.",
-        "The recall of the platform's detectors is not published yet, so a clean "
-        "result does not prove the absence of a failure.",
-    ]
-    if report.calibrations:
-        notes.extend(calibration_limit(item) for item in report.calibrations)
-    elif CALIBRATIONS_UNREAD in report.warnings:
-        notes.append(CALIBRATIONS_UNREAD)
-    else:
-        notes.append(NO_JUDGE_SCORED)
-    return tuple(notes)
+def _limit_view(report: RunReport) -> tuple[LimitsDetail | None, tuple[str, ...]]:
+    """Structured limits when this report computed them, and the notes under that section."""
+    if report.limits is not None and report.limits.complete:
+        return limits_detail(report.limits), report.limits.notes
+    return None, fallback_limit_notes(report)
 
 
 def _traces(report: RunReport, trajectories: Mapping[str, Trajectory]) -> tuple[_TraceView, ...]:
@@ -606,7 +592,7 @@ def _view(report: RunReport, trajectories: Mapping[str, Trajectory], now: dateti
         report.findings,
         key=lambda e: (_SEVERITY_ORDER.index(e.finding.severity), e.finding.code, e.case_id),
     )
-    limits = _limit_notes(report)
+    detail, limits = _limit_view(report)
     return _View(
         report=report,
         run_state=run_state,
@@ -662,6 +648,7 @@ def _view(report: RunReport, trajectories: Mapping[str, Trajectory], now: dateti
         ),
         traces=_traces(report, trajectories),
         limits=tuple(limits),
+        limits_detail=detail,
         started=_utc(report.run.started_at),
         generated=_utc(report.generated_at),
     )

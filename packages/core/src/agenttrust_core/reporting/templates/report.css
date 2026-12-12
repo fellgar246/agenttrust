@@ -237,6 +237,8 @@ a:focus-visible, summary:focus-visible { outline: 2px solid var(--focus-ring); o
 .report h1, .report h2, .report h3, .report p { margin: 0; }
 .report h2 { font-size: 18px; line-height: 24px; font-weight: 600; }
 .report h3 { font-size: 14px; line-height: 20px; font-weight: 600; }
+#limits h3 { margin-top: var(--space-4); }
+#limits p, #limits ul, #limits table { margin-top: var(--space-2); }
 .report__meta { color: var(--text-secondary); display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); }
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--space-4); }
 .kpi { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-1); padding: var(--space-4); display: grid; gap: var(--space-1); }
