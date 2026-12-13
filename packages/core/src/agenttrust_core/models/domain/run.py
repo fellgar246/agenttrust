@@ -15,6 +15,7 @@ from agenttrust_core.models.base import (
     Slug,
     UtcDatetime,
 )
+from agenttrust_core.models.config.quarantine import QuarantineEntry
 from agenttrust_core.models.domain._common import NonEmptyStr, NonNegativeInt, check_interval
 from agenttrust_core.models.domain.agent import AgentVersionId, SuiteVersionRef
 from agenttrust_core.models.enums import (
@@ -104,6 +105,8 @@ class RunSelection(ATModel):
 
 class Run(ATModel):
     id: RunId
+    quarantine: tuple[QuarantineEntry, ...] = ()
+    """Quarantine entries for this agent version when the run started."""
     project: Slug
     agent_version_id: AgentVersionId
     suite_versions: tuple[SuiteVersionRef, ...] = ()

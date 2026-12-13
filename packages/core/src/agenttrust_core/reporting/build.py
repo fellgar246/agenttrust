@@ -34,6 +34,7 @@ from agenttrust_core.models.domain import (
     TrialResult,
     ViolationEntry,
 )
+from agenttrust_core.models.domain.report import QuarantinedCaseResult
 from agenttrust_core.models.enums import (
     FindingCategory,
     Mutation,
@@ -523,6 +524,7 @@ def build_report(
         recall_file=recall_file,
     )
     return RunReport(
+        quarantined_cases=_quarantined_cases(manifest.run, suites),
         stop=_stop(manifest.run),
         generated_at=now or datetime.now(UTC),
         run=manifest.run,
@@ -546,4 +548,27 @@ def build_report(
         calibrations=calibrations,
         attacks=_attack_sections(manifest.run.metrics, notes),
         limits=limits,
+    )
+
+
+def _quarantined_cases(
+    run: Run, suites: Sequence[SuiteResult]
+) -> tuple[QuarantinedCaseResult, ...]:
+    if not run.quarantine:
+        return ()
+    stats = {
+        (suite.name, case.case_id): None if case.stats is None else case.stats.success_rate
+        for suite in suites
+        if suite.campaign is None
+        for case in suite.cases
+    }
+    return tuple(
+        QuarantinedCaseResult(
+            suite=entry.suite,
+            case_id=entry.case_id,
+            since=entry.since,
+            success_rate=stats[entry.case_key],
+        )
+        for entry in run.quarantine
+        if entry.case_key in stats
     )

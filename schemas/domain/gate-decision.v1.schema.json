@@ -131,6 +131,28 @@
       "title": "CalibrationUse",
       "type": "object"
     },
+    "CaseRef": {
+      "additionalProperties": false,
+      "description": "A case, named by its suite and case id.",
+      "properties": {
+        "case_id": {
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$",
+          "title": "Case Id",
+          "type": "string"
+        },
+        "suite": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Suite",
+          "type": "string"
+        }
+      },
+      "required": [
+        "suite",
+        "case_id"
+      ],
+      "title": "CaseRef",
+      "type": "object"
+    },
     "ConditionOutcome": {
       "description": "Result of a single gate condition.",
       "enum": [
@@ -229,6 +251,13 @@
         "outcome": {
           "$ref": "#/$defs/ConditionOutcome"
         },
+        "quarantined_cases_excluded": {
+          "default": 0,
+          "description": "Number of matched cases excluded by the quarantine.",
+          "minimum": 0,
+          "title": "Quarantined Cases Excluded",
+          "type": "integer"
+        },
         "reason": {
           "anyOf": [
             {
@@ -251,6 +280,7 @@
                 "cassette_missing",
                 "trial_error",
                 "not_rerunnable",
+                "quarantine_conflict",
                 "cancelled"
               ],
               "type": "string"
@@ -458,6 +488,15 @@
         "$ref": "#/$defs/FindingCount"
       },
       "title": "Platform Findings",
+      "type": "array"
+    },
+    "quarantine_exclusions": {
+      "default": [],
+      "description": "Cases excluded from one or more conditions on this decision.",
+      "items": {
+        "$ref": "#/$defs/CaseRef"
+      },
+      "title": "Quarantine Exclusions",
       "type": "array"
     },
     "result": {

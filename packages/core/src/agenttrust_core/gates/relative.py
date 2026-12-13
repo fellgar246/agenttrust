@@ -25,8 +25,13 @@ from agenttrust_core.gates.rules import (
     expected_text,
     no_data_reason,
 )
-from agenttrust_core.gates.selection import recorded_campaign
+from agenttrust_core.gates.selection import (
+    QUARANTINE_NO_CASES,
+    excludes_quarantine,
+    recorded_campaign,
+)
 from agenttrust_core.models.config.gate import BaselineCondition, GateFile
+from agenttrust_core.models.config.quarantine import CaseKey
 from agenttrust_core.models.domain import (
     ConditionResult,
     Experiment,
@@ -59,6 +64,7 @@ class BaselineView:
     candidate_trials: tuple[TrialRecord, ...]
     severities: Mapping[_CaseKey, Severity]
     warnings: tuple[str, ...]
+    critical_cases: frozenset[CaseKey] = frozenset()
 
 
 def prepare_baseline(
@@ -103,13 +109,23 @@ def prepare_baseline(
         warnings = stored_baseline_warnings(
             baseline, candidate, max_age_days=gate.max_baseline_age_days
         )
+    severities = suite_severities(store, (candidate, baseline))
+    critical: set[CaseKey] = set()
+    if candidate.run.quarantine:
+        critical = {
+            key
+            for manifest in (candidate, baseline)
+            for key, severity in suite_severities(store, (manifest,)).items()
+            if severity is Severity.CRITICAL
+        }
     return BaselineView(
         experiment=experiment,
         baseline=baseline,
         candidate=candidate,
         baseline_trials=baseline_trials,
         candidate_trials=tuple(candidate_trials),
-        severities=suite_severities(store, (candidate, baseline)),
+        severities=severities,
+        critical_cases=frozenset(critical),
         warnings=warnings,
     )
 
@@ -121,6 +137,7 @@ def evaluate_relative(
     decision_mode: _Mode,
     resamples: int,
     permutations: int,
+    excluded: tuple[CaseKey, ...] = (),
 ) -> ConditionResult:
     """One ``compare: baseline`` condition. ``observed`` is the regression, not the rate."""
     expected = expected_text(condition)
@@ -131,13 +148,19 @@ def evaluate_relative(
             f"condition '{condition.id}' compares '{condition.metric}' against the baseline, "
             "but that metric has no declared direction"
         )
-    diff = _diff_for(condition, view, resamples=resamples, permutations=permutations)
+    diff = _diff_for(
+        condition, view, resamples=resamples, permutations=permutations, excluded=excluded
+    )
     if diff is None:
         return ConditionResult(
             id=condition.id,
             expected=expected,
             outcome=ConditionOutcome.SKIPPED,
-            reason=no_data_reason(condition.metric),
+            reason=(
+                QUARANTINE_NO_CASES
+                if excluded and len(excluded) == len(_keys(condition, view))
+                else no_data_reason(condition.metric)
+            ),
             evidence_refs=evidence,
         )
     regression, low, high = _regression(diff, direction)
@@ -275,15 +298,24 @@ def _reusable(
     return None
 
 
+def relative_exclusions(condition: BaselineCondition, view: BaselineView) -> tuple[CaseKey, ...]:
+    entries = view.candidate.run.quarantine
+    if not entries or not excludes_quarantine(condition):
+        return ()
+    keys = {entry.case_key for entry in entries} - view.critical_cases
+    return tuple(sorted(keys.intersection(_keys(condition, view))))
+
+
 def _diff_for(
     condition: BaselineCondition,
     view: BaselineView,
     *,
     resamples: int,
     permutations: int,
+    excluded: tuple[CaseKey, ...],
 ) -> MetricDiff | None:
-    keys = _keys(condition, view)
-    if keys is None:
+    keys = tuple(key for key in _keys(condition, view) if key not in excluded)
+    if not keys:
         return None
     confidence = 1.0 - condition.significance
     experiment = view.experiment
@@ -298,7 +330,7 @@ def _diff_for(
         and experiment.method.resamples == resamples
         and experiment.method.permutations == permutations
     )
-    if filtered or not same_settings:
+    if filtered or excluded or not same_settings:
         diffs, _notes = metric_diffs(
             view.baseline_trials,
             view.candidate_trials,
@@ -313,7 +345,7 @@ def _diff_for(
     return _lookup(diffs, condition.metric, condition.severity)
 
 
-def _keys(condition: BaselineCondition, view: BaselineView) -> tuple[_CaseKey, ...] | None:
+def _keys(condition: BaselineCondition, view: BaselineView) -> tuple[_CaseKey, ...]:
     campaigns = _campaigns(view.candidate_trials)
     chosen: list[_CaseKey] = []
     for ref in view.experiment.comparisons[0].alignment.paired_cases:
@@ -327,8 +359,6 @@ def _keys(condition: BaselineCondition, view: BaselineView) -> tuple[_CaseKey, .
         if condition.campaign is not None and campaigns.get(key) != condition.campaign:
             continue
         chosen.append(key)
-    if not chosen:
-        return None
     return tuple(chosen)
 
 

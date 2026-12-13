@@ -5,6 +5,21 @@ before 1.0, a minor version may change a contract, and its notes say so.
 
 ## Unreleased
 
+### Case quarantine
+
+- `agenttrust quarantine update` writes versioned case evidence from local run
+  history. New runs snapshot the entries for their agent version. Reports show
+  quarantined cases, and gates exclude them from clean quality conditions unless
+  the case is critical.
+- **Contract:** `manifest.v1` gains the optional `quarantine` path, and
+  `quarantine.v1` defines the versioned file referenced by that path.
+- **Contract:** `run-manifest.v1` and `run-report.v1` gain the optional
+  `Run.quarantine` snapshot. `run-report.v1` also gains the optional
+  `quarantined_cases` section.
+- **Contract:** `gate-decision.v1` gains optional `quarantine_exclusions` and
+  `quarantined_cases_excluded` per condition. `rerun_stop` can be
+  `quarantine_conflict` when an adaptive round would include a quarantined case.
+
 ### Gates
 
 - `gate check` can add trials when `on_inconclusive.action` is `rerun` (the default)

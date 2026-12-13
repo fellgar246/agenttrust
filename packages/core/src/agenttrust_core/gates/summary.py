@@ -27,6 +27,8 @@ def render_text(decision: GateDecision) -> str:
             f"extension {decision.extension_run_id} "
             f"trials {decision.extra_trials} cost {decision.extra_cost_usd}"
         )
+    if decision.quarantine_exclusions:
+        lines.append(_quarantine_line(decision))
     lines.extend(_calibration_line(item) for item in decision.calibrations)
     return "\n".join(lines) + "\n"
 
@@ -111,6 +113,14 @@ def render_gate_junit(decision: GateDecision) -> str:
             skipped += 1
             message = condition.reason or condition.outcome.value
             ET.SubElement(case, "skipped", message=xml_safe(message))
+    if decision.quarantine_exclusions:
+        details = [_quarantine_line(decision)]
+        details.extend(
+            f"{condition.id}: {_exclusion_count(condition)}"
+            for condition in decision.conditions
+            if condition.quarantined_cases_excluded
+        )
+        ET.SubElement(suite, "system-out").text = xml_safe("\n".join(details))
     suite.set("tests", str(len(decision.conditions)))
     suite.set("failures", str(failures))
     suite.set("errors", "0")
@@ -126,14 +136,19 @@ def _condition_line(condition: ConditionResult) -> str:
         f"observed {_number(condition.observed)} ci {_interval(condition)} "
         f"expected {condition.expected}"
     )
+    if condition.quarantined_cases_excluded:
+        line = f"{line} ({_exclusion_count(condition)})"
     if condition.reason:
         return f"{line} {condition.reason}"
     return line
 
 
 def _row(condition: ConditionResult) -> str:
+    label = condition.id
+    if condition.quarantined_cases_excluded:
+        label = f"{label} ({_exclusion_count(condition)})"
     cells = (
-        _cell(condition.id),
+        _cell(label),
         condition.outcome.value,
         _number(condition.observed),
         _interval(condition),
@@ -147,6 +162,16 @@ def _failure(case: ET.Element, condition: ConditionResult) -> None:
     message = xml_safe(f"expected {condition.expected}, observed {observed}")
     failure = ET.SubElement(case, "failure", type=condition.outcome.value, message=message)
     failure.text = xml_safe(condition.reason or message)
+
+
+def _quarantine_line(decision: GateDecision) -> str:
+    return "Quarantine exclusions: " + ", ".join(
+        f"{case.suite}/{case.case_id}" for case in decision.quarantine_exclusions
+    )
+
+
+def _exclusion_count(condition: ConditionResult) -> str:
+    return f"{condition.quarantined_cases_excluded} quarantined case(s) excluded"
 
 
 def _skipped_first(condition: ConditionResult) -> int:

@@ -42,7 +42,13 @@ def resolve_mode(*, strict_env: bool, lenient_env: bool) -> ResolveMode:
     return ResolveMode.STRICT if strict else ResolveMode.LENIENT
 
 
-def open_project(start: Path | None, mode: ResolveMode, errors: Console) -> tuple[Path, LoadResult]:
+def open_project(
+    start: Path | None,
+    mode: ResolveMode,
+    errors: Console,
+    *,
+    allow_missing_quarantine: bool = False,
+) -> tuple[Path, LoadResult]:
     """Find the project from ``start`` (default: the current directory) and load it.
 
     The secrets of a loaded project are added to the CLI redactor. A missing or
@@ -51,7 +57,14 @@ def open_project(start: Path | None, mode: ResolveMode, errors: Console) -> tupl
     start = start if start is not None else Path.cwd()
     try:
         root = find_project_root(start)
-        result = load_project(root, LoadOptions(resolve=mode, builtin_attacks=builtin_attacks()))
+        result = load_project(
+            root,
+            LoadOptions(
+                resolve=mode,
+                builtin_attacks=builtin_attacks(),
+                allow_missing_quarantine=allow_missing_quarantine,
+            ),
+        )
     except ProjectNotFoundError:
         raise fail(
             errors,

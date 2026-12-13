@@ -529,6 +529,12 @@ def test_rerun_edges(
     monkeypatch.setattr(extension_module, "_wilson_inconclusive", lambda *_args: True)
     found = extension_module._active(attack_project, ("release",), run_id, attacked, severities)
     assert found[0].stop == "not_rerunnable"
+    # A campaign condition is never rerun, so a quarantined case does not change why.
+    quarantined = frozenset({(attacked[0].trial.suite, attacked[0].trial.test_case_id)})
+    found = extension_module._active(
+        attack_project, ("release",), run_id, attacked, severities, quarantined
+    )
+    assert found[0].stop == "not_rerunnable"
     monkeypatch.setattr(extension_module, "_wilson_inconclusive", real_wilson)
     from agenttrust_core.models.config.gate import ZeroToleranceCondition
 

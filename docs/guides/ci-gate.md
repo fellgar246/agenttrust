@@ -92,6 +92,44 @@ span:<trial id>/<goal span id>
 `gate check --format json` and the stored decision include these references. The
 Markdown summary and the JUnit file do not.
 
+## Quarantine unstable cases
+
+Set `quarantine: quarantine.yaml` in `agenttrust.yaml`, then run
+`agenttrust quarantine update` where the project has run history. The command
+creates the file if needed. Review and commit it with the project so CI can use
+it with an empty local result store. The file records the agent configuration
+hash, suite, case, entry time, reason, and evidence run IDs and success rates.
+New entries print commands for inspecting their evidence. Use the update command
+to manage the file. `agenttrust validate` checks the referenced file and its format.
+
+The update uses completed clean suite trials for the current agent configuration.
+It skips runs that stopped early, model replay, fresh baselines, and adaptive
+extensions. A run with no counted trials for the case does not advance its
+window. Each observation is the case's success rate in one run, over its
+passed, failed, and timed-out trials. Above 90% is a pass, below 10% a failure,
+and from 10% to 90% inclusive a mixed result. The last three observations put
+the case in quarantine when one of them is mixed or when they alternate (pass,
+failure, pass or failure, pass, failure). A single change of direction, such as
+pass, pass, failure, is a regression or a fix and stays visible to the gate. The
+entry reason states the pooled trials across the three runs. Three further
+observations all below 10% or all above 90% release it. A case that
+consistently fails can block again after release. Entries from other agent
+configurations stay in the file and only apply to their own version.
+
+Each run stores the quarantine it started with. Reports show the case's current
+success rate and when it entered quarantine. Run metrics still include every
+case. A gate excludes quarantined cases from clean task quality conditions,
+including baseline comparisons, where the candidate quarantine applies to both
+sides of the pair. A case declared `critical` on either side stays in the comparison.
+Zero-tolerance conditions, policy violations, findings, and security and attack
+metrics retain their data. A quality condition with every matching case in
+quarantine is skipped with a reason. The decision records the case IDs and the
+number excluded per condition.
+
+Adaptive reruns use the same quarantine as their base run. If a security
+condition needs a full round that would include a quarantined case, the gate
+keeps the condition's result and applies its usual inconclusive policy.
+
 ## Overrides
 
 An override is a new record linked to a stored decision. It does not change the

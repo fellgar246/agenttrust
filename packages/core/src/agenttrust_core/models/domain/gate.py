@@ -10,6 +10,7 @@ from pydantic.json_schema import SkipJsonSchema
 
 from agenttrust_core.models.base import ATModel, Money, Sha256Digest, Slug, UtcDatetime
 from agenttrust_core.models.domain._common import NonEmptyStr, NonNegativeInt, check_interval
+from agenttrust_core.models.domain.experiment import CaseRef
 from agenttrust_core.models.enums import ConditionOutcome, GateResult, Severity
 from agenttrust_core.models.ids import (
     CalibrationId,
@@ -26,6 +27,7 @@ RerunStop = Literal[
     "cassette_missing",
     "trial_error",
     "not_rerunnable",
+    "quarantine_conflict",
     "cancelled",
 ]
 """Why a gate rerun stopped adding trials to a condition."""
@@ -41,6 +43,8 @@ class ConditionResult(ATModel):
     outcome: ConditionOutcome
     reason: str | None = None
     evidence_refs: tuple[str, ...] = ()
+    quarantined_cases_excluded: NonNegativeInt = 0
+    """Number of matched cases excluded by the quarantine."""
     rerun_stop: RerunStop | None = None
     """Why a rerun stopped changing this condition. Empty when the condition was not rerun."""
     extra_trials: NonNegativeInt = 0
@@ -174,6 +178,8 @@ class GateDecision(ATModel):
     platform_findings: tuple[FindingCount, ...] = ()
     """Platform finding codes in this run, without their evidence."""
     warnings: tuple[str, ...] = ()
+    quarantine_exclusions: tuple[CaseRef, ...] = ()
+    """Cases excluded from one or more conditions on this decision."""
     extension_run_id: RunId | None = None
     """The run that holds the extra trials. Empty when the check added none."""
     extra_trials: NonNegativeInt = 0

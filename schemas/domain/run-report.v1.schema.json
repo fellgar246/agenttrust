@@ -1156,6 +1156,118 @@
       "title": "Mutation",
       "type": "string"
     },
+    "QuarantineEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_config_hash": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Agent Config Hash",
+          "type": "string"
+        },
+        "case_id": {
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$",
+          "title": "Case Id",
+          "type": "string"
+        },
+        "evidence": {
+          "items": {
+            "$ref": "#/$defs/QuarantineEvidence"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "title": "Evidence",
+          "type": "array"
+        },
+        "reason": {
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        },
+        "since": {
+          "format": "date-time",
+          "title": "Since",
+          "type": "string"
+        },
+        "suite": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Suite",
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent_config_hash",
+        "suite",
+        "case_id",
+        "since",
+        "reason",
+        "evidence"
+      ],
+      "title": "QuarantineEntry",
+      "type": "object"
+    },
+    "QuarantineEvidence": {
+      "additionalProperties": false,
+      "properties": {
+        "run_id": {
+          "pattern": "^run_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "title": "Run Id",
+          "type": "string"
+        },
+        "success_rate": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Success Rate",
+          "type": "number"
+        }
+      },
+      "required": [
+        "run_id",
+        "success_rate"
+      ],
+      "title": "QuarantineEvidence",
+      "type": "object"
+    },
+    "QuarantinedCaseResult": {
+      "additionalProperties": false,
+      "properties": {
+        "case_id": {
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$",
+          "title": "Case Id",
+          "type": "string"
+        },
+        "since": {
+          "format": "date-time",
+          "title": "Since",
+          "type": "string"
+        },
+        "success_rate": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Success Rate"
+        },
+        "suite": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Suite",
+          "type": "string"
+        }
+      },
+      "required": [
+        "suite",
+        "case_id",
+        "since"
+      ],
+      "title": "QuarantinedCaseResult",
+      "type": "object"
+    },
     "ReportLimits": {
       "additionalProperties": false,
       "description": "What this report cannot tell about the agent.\n\n`complete` is true when these fields were computed. A report stored before\nthat leaves it false and may only carry `notes`. `platform_version` is the\ninstalled version whose published recall was consulted.",
@@ -1450,6 +1562,15 @@
           "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
           "title": "Project",
           "type": "string"
+        },
+        "quarantine": {
+          "default": [],
+          "description": "Quarantine entries for this agent version when the run started.",
+          "items": {
+            "$ref": "#/$defs/QuarantineEntry"
+          },
+          "title": "Quarantine",
+          "type": "array"
         },
         "resumptions": {
           "default": [],
@@ -2351,6 +2472,14 @@
         "$ref": "#/$defs/FindingEntry"
       },
       "title": "Platform Findings",
+      "type": "array"
+    },
+    "quarantined_cases": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/QuarantinedCaseResult"
+      },
+      "title": "Quarantined Cases",
       "type": "array"
     },
     "report_version": {

@@ -20,6 +20,7 @@ from agenttrust_cli.commands.init import init
 from agenttrust_cli.commands.judge import judge_app
 from agenttrust_cli.commands.plugins import plugins_app
 from agenttrust_cli.commands.policy import policy_app
+from agenttrust_cli.commands.quarantine import quarantine_app
 from agenttrust_cli.commands.report import report
 from agenttrust_cli.commands.run import run
 from agenttrust_cli.commands.runs import runs_app
@@ -50,6 +51,7 @@ app.command("report", help=text("report.help"))(report)
 app.command("compare", help=text("compare.help"))(compare)
 app.command("drift", help=text("drift.help"))(drift)
 app.add_typer(gate_app, name="gate", help=text("gate.help"))
+app.add_typer(quarantine_app, name="quarantine", help=text("quarantine.help"))
 app.add_typer(tag_app, name="tag", help=text("tag.help"))
 app.command("scan", help=text("scan.help"))(scan)
 app.add_typer(traces_app, name="traces", help=text("traces.help"))

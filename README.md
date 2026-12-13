@@ -396,6 +396,8 @@ examples/quickstart/policies/default.yaml: refund-requires-verification: no exam
 baseline and candidate values, the difference with its confidence interval and whether
 it is significant. It also lists regressions, improvements and flaky cases, and stores
 the comparison in `.agenttrust/experiments/`. The metrics use only clean trials.
+Use [case quarantine](docs/guides/ci-gate.md#quarantine-unstable-cases) to exclude unstable
+cases from gate quality conditions while retaining them in run metrics.
 When both runs tried attacks, an attacks section follows: each run's
 `attack_success_rate`, over every attack and by technique, vector and mutation, with
 that run's own interval and the difference in points. It is descriptive, without a

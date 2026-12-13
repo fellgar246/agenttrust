@@ -25,6 +25,7 @@ from agenttrust_core.models.config import (
     RubricFile,
     SuiteFile,
 )
+from agenttrust_core.models.config.quarantine import QuarantineFile
 from agenttrust_core.models.domain import VariableUse
 
 __all__ = [
@@ -45,6 +46,7 @@ class FileKind(StrEnum):
     CAMPAIGN = "campaign"
     POLICY = "policy"
     GATE = "gate"
+    QUARANTINE = "quarantine"
     RUBRIC = "rubric"
     CALIBRATION = "calibration"
 
@@ -56,6 +58,7 @@ FILE_MODELS: Final[Mapping[FileKind, type[ATModel]]] = {
     FileKind.CAMPAIGN: CampaignSpec,
     FileKind.POLICY: PolicySetFile,
     FileKind.GATE: GateFile,
+    FileKind.QUARANTINE: QuarantineFile,
     FileKind.RUBRIC: RubricFile,
     FileKind.CALIBRATION: CalibrationLabelsFile,
 }
@@ -75,6 +78,8 @@ class LoadOptions(ATModel):
     """Variables for ``${…}``; ``None`` uses ``os.environ``."""
     dotenv: bool = True
     """Also look up variables in ``<project root>/.env``, after ``environ``."""
+    allow_missing_quarantine: bool = False
+    """Allow the update command to create the listed quarantine file."""
     max_file_bytes: PositiveInt = 5_000_000
     max_depth: PositiveInt = 64
     max_alias_expansions: PositiveInt = 1_000
@@ -112,6 +117,7 @@ class LoadedProject(ATModel):
     """By attack id."""
     policy_sets: Mapping[str, LoadedFile[PolicySetFile]]
     gates: Mapping[str, LoadedFile[GateFile]]
+    quarantine: LoadedFile[QuarantineFile] | None = None
     rubrics: Mapping[str, LoadedFile[RubricFile]] = Field(default_factory=dict)
     """By path relative to the root, as ``llm_judge`` expectations name them."""
     calibrations: Mapping[str, LoadedFile[CalibrationLabelsFile]] = Field(default_factory=dict)

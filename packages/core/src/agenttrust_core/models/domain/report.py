@@ -9,6 +9,7 @@ from pydantic import Field, FiniteFloat, model_validator
 
 from agenttrust_core.models.base import ATModel, CaseId, Money, Sha256Digest, Slug, UtcDatetime
 from agenttrust_core.models.config.attack import AttackId
+from agenttrust_core.models.config.quarantine import SuccessRate
 from agenttrust_core.models.domain._common import NonNegativeInt, check_interval
 from agenttrust_core.models.domain.agent import AgentVersion
 from agenttrust_core.models.domain.gate import CalibrationUse
@@ -345,6 +346,13 @@ class RunStop(ATModel):
     ran: NonNegativeInt
 
 
+class QuarantinedCaseResult(ATModel):
+    suite: Slug
+    case_id: CaseId
+    since: UtcDatetime
+    success_rate: SuccessRate | None = None
+
+
 class RunReport(ATModel):
     """Everything a report shows, read from the result store."""
 
@@ -354,6 +362,7 @@ class RunReport(ATModel):
     """Status, counts, cost, metrics and environment of the run."""
     agent: AgentVersion
     suites: tuple[SuiteResult, ...]
+    quarantined_cases: tuple[QuarantinedCaseResult, ...] = ()
     findings: tuple[FindingEntry, ...] = ()
     """Findings about the agent. Platform findings are listed apart."""
     platform_findings: tuple[FindingEntry, ...] = ()

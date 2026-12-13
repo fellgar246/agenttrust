@@ -33,6 +33,22 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "option.lenient_env": "Treat unset variables as warnings (default outside CI).",
         "option.no_color": "Do not use colors or other terminal styles.",
         "validate.env_conflict": "use either --strict-env or --lenient-env, not both",
+        # case quarantine
+        "quarantine.help": "Manage cases in quarantine.",
+        "quarantine.update.help": "Update the versioned quarantine from local run history.",
+        "quarantine.invalid": "Fix the project configuration before updating the quarantine.",
+        "quarantine.unconfigured": "Add 'quarantine: quarantine.yaml' to agenttrust.yaml first.",
+        "quarantine.added": (
+            "Quarantined {suite}/{case_id}. Inspect with `agenttrust report {last}` or "
+            "`agenttrust compare {first} {last} --case {suite}/{case_id}`."
+        ),
+        "quarantine.removed": "Released {suite}/{case_id} from quarantine.",
+        "count.entry.one": "{n} entry",
+        "count.entry.other": "{n} entries",
+        "quarantine.done": "{path}: {total} ({added} added, {removed} released).",
+        "quarantine.report.heading": "Quarantined cases",
+        "quarantine.report.rate_missing": "no counted trials",
+        "quarantine.report.case": "  {suite}/{case_id}: {rate}, quarantined since {since}",
         # policy
         "policy.help": "Check the policies of the project.",
         "policy.test.help": (

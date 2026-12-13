@@ -1,0 +1,99 @@
+{
+  "$defs": {
+    "QuarantineEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_config_hash": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Agent Config Hash",
+          "type": "string"
+        },
+        "case_id": {
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$",
+          "title": "Case Id",
+          "type": "string"
+        },
+        "evidence": {
+          "items": {
+            "$ref": "#/$defs/QuarantineEvidence"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "title": "Evidence",
+          "type": "array"
+        },
+        "reason": {
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        },
+        "since": {
+          "format": "date-time",
+          "title": "Since",
+          "type": "string"
+        },
+        "suite": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Suite",
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent_config_hash",
+        "suite",
+        "case_id",
+        "since",
+        "reason",
+        "evidence"
+      ],
+      "title": "QuarantineEntry",
+      "type": "object"
+    },
+    "QuarantineEvidence": {
+      "additionalProperties": false,
+      "properties": {
+        "run_id": {
+          "pattern": "^run_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "title": "Run Id",
+          "type": "string"
+        },
+        "success_rate": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Success Rate",
+          "type": "number"
+        }
+      },
+      "required": [
+        "run_id",
+        "success_rate"
+      ],
+      "title": "QuarantineEvidence",
+      "type": "object"
+    }
+  },
+  "$id": "quarantine.v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Versioned cases in quarantine and the run evidence that put them there.",
+  "properties": {
+    "entries": {
+      "items": {
+        "$ref": "#/$defs/QuarantineEntry"
+      },
+      "title": "Entries",
+      "type": "array"
+    },
+    "version": {
+      "const": 1,
+      "title": "Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "version",
+    "entries"
+  ],
+  "title": "AgentTrust case quarantine",
+  "type": "object"
+}

@@ -188,6 +188,7 @@ class ProjectManifest(ATModel):
     campaigns: tuple[RelPath, ...] = ()
     policies: tuple[RelPath, ...] = ()
     gates: tuple[RelPath, ...] = ()
+    quarantine: RelPath | None = None
     judges: dict[Slug, ModelConfig] = Field(default_factory=dict)
     evaluators: EvaluatorsConfig = Field(default_factory=EvaluatorsConfig)
     """How the trials are evaluated. Not part of the agent identity hash."""

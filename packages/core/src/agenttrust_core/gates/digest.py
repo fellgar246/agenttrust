@@ -13,6 +13,7 @@ from collections.abc import Mapping
 
 from agenttrust_core.config.hashing import canonical_bytes
 from agenttrust_core.models.base import Sha256Digest
+from agenttrust_core.models.config.quarantine import QuarantineEntry
 
 __all__ = ["inputs_digest"]
 
@@ -29,6 +30,7 @@ def inputs_digest(
     requires: tuple[str, ...] = (),
     calibrations: tuple[str, ...] = (),
     extension_run_id: str | None = None,
+    quarantine: tuple[QuarantineEntry, ...] = (),
 ) -> Sha256Digest:
     """``sha256`` of the canonical JSON of the decision's inputs.
 
@@ -37,7 +39,7 @@ def inputs_digest(
     used by each judge-based condition, in condition order; an empty string means
     none was stored. The signature of the decision is not an input.
     """
-    payload = {
+    payload: dict[str, object] = {
         "agent_config_hash": agent_config_hash,
         "baseline_run_id": baseline_run_id,
         "calibrations": list(calibrations),
@@ -49,4 +51,6 @@ def inputs_digest(
         "run_id": run_id,
         "suites": dict(suites),
     }
+    if quarantine:
+        payload["quarantine"] = [entry.model_dump(mode="json") for entry in quarantine]
     return "sha256:" + hashlib.sha256(canonical_bytes(payload)).hexdigest()

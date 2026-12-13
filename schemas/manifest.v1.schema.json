@@ -668,6 +668,18 @@
       "title": "Project",
       "type": "string"
     },
+    "quarantine": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Quarantine"
+    },
     "redaction": {
       "$ref": "#/$defs/RedactionConfig",
       "description": "Project redaction. Not part of the agent identity hash."

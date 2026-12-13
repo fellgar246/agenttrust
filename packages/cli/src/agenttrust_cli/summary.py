@@ -196,6 +196,25 @@ def render_summary(report: RunReport, console: Console, *, report_path: str | No
         console.print(Text(line))
         for case in suite.cases:
             console.print(Text(_case_line(case)))
+    if report.quarantined_cases:
+        console.print(Text(text("quarantine.report.heading")))
+        for item in report.quarantined_cases:
+            rate = (
+                text("quarantine.report.rate_missing")
+                if item.success_rate is None
+                else format_percent(item.success_rate)
+            )
+            console.print(
+                Text(
+                    text(
+                        "quarantine.report.case",
+                        suite=item.suite,
+                        case_id=item.case_id,
+                        rate=rate,
+                        since=item.since.strftime("%Y-%m-%d %H:%M:%S UTC"),
+                    )
+                )
+            )
     for line in _tag_lines(report):
         console.print(Text(line))
     passes = _passes(report)

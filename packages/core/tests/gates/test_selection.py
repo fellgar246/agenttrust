@@ -74,7 +74,13 @@ def test_a_condition_without_campaign_sees_only_clean_trials() -> None:
     mixed = (records[0], attacked)
     clean = select_trials(mixed, _condition(), severities={})
     assert [record.trial.test_case_id for record in clean.counted] == ["clean"]
-    named = select_trials(mixed, _condition(campaign="security-baseline"), severities={})
+    named = select_trials(
+        mixed,
+        _condition(campaign="security-baseline"),
+        severities={},
+        quarantine=frozenset({("smoke", "hit")}),
+    )
     assert [record.trial.test_case_id for record in named.counted] == ["hit"]
+    assert not named.excluded
     other = select_trials(mixed, _condition(campaign="other"), severities={})
     assert other.records == ()

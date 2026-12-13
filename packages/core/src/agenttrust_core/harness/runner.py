@@ -33,6 +33,7 @@ from agenttrust_core.harness.planning import (
 from agenttrust_core.harness.resume import touch_resume_lock
 from agenttrust_core.logging import get_logger
 from agenttrust_core.models.base import ATModel, Money, Sha256Digest
+from agenttrust_core.models.config.quarantine import QuarantineEntry
 from agenttrust_core.models.domain import (
     Run,
     RunManifest,
@@ -94,6 +95,8 @@ class RunOptions(ATModel):
     """Campaigns included in the plan, in the order they were requested."""
     include_suites: bool = True
     """Whether the plan contains the clean suite trials as well as the campaigns."""
+    quarantine: tuple[QuarantineEntry, ...] | None = None
+    """Override the project quarantine with the base run snapshot for an extension."""
     budget_already_usd: Money = Decimal(0)
     """Cost already stored, ignored by a resume budget. A new run leaves this at zero."""
     budget_already_tokens: Annotated[int, Field(ge=0)] = 0
@@ -191,8 +194,20 @@ def start_run(
     snapshot = config_snapshot(project)
     started = _now()
     campaigns, attacks = _recorded_versions(plan, hashes)
+    quarantine = options.quarantine
+    if quarantine is None:
+        quarantine = (
+            tuple(
+                entry
+                for entry in project.quarantine.model.entries
+                if entry.agent_config_hash == hashes.agent
+            )
+            if project.quarantine is not None
+            else ()
+        )
     run = Run(
         id=plan.run_id,
+        quarantine=quarantine,
         project=project.manifest.project,
         agent_version_id=plan.agent_version.id,
         suite_versions=tuple(

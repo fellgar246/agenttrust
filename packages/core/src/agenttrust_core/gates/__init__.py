@@ -34,13 +34,19 @@ from agenttrust_core.gates.calibration import (
 from agenttrust_core.gates.digest import inputs_digest
 from agenttrust_core.gates.findings import platform_finding_counts, security_finding_counts
 from agenttrust_core.gates.interval import condition_interval, interval_seed, suggested_note
-from agenttrust_core.gates.relative import BaselineView, evaluate_relative, prepare_baseline
+from agenttrust_core.gates.relative import (
+    BaselineView,
+    evaluate_relative,
+    prepare_baseline,
+    relative_exclusions,
+)
 from agenttrust_core.gates.rules import (
     POINT_MODE_WARNING,
     aggregate_result,
     evaluate_absolute,
     is_blocked,
 )
+from agenttrust_core.gates.selection import QUARANTINE_NO_CASES, quarantine_keys, select_trials
 from agenttrust_core.gates.summary import render_gate_junit, render_summary, render_text
 from agenttrust_core.gates.values import observe
 from agenttrust_core.models.base import ATModel
@@ -53,6 +59,7 @@ from agenttrust_core.models.config.gate import (
 )
 from agenttrust_core.models.domain import (
     CalibrationUse,
+    CaseRef,
     ConditionResult,
     GateDecision,
     JudgeCalibrationRecord,
@@ -175,6 +182,7 @@ def check_gate(
         rerun = load_rerun_note(store, extensions[-1])
     rerun = rerun or RerunReport()
     severities = suite_severities(store, (manifest,))
+    quarantine = quarantine_keys(manifest.run.quarantine, severities)
     view: BaselineView | None = None
     if any(isinstance(condition, BaselineCondition) for condition in gate.conditions):
         view = prepare_baseline(
@@ -209,10 +217,15 @@ def check_gate(
             policy=policy,
             calibrations=stored_calibrations,
             gate_version=version,
+            quarantine=quarantine,
         )
         for condition in gate.conditions
     ]
     results = tuple(item[0] for item in judged)
+    exclusions = sorted({key for _, _, excluded in judged for key in excluded})
+    if exclusions:
+        cases = ", ".join(f"{suite}/{case}" for suite, case in exclusions)
+        warnings.append(f"quarantine excluded {len(exclusions)} case(s): {cases}")
     results = _with_reruns(
         results,
         gate,
@@ -222,6 +235,7 @@ def check_gate(
         rerun,
         warnings,
         skip_rerun=chosen.skip_rerun,
+        quarantine=quarantine,
     )
     uses = tuple(item[1] for item in judged if item[1] is not None)
     blocked_requirements = _requirement_conditions(required)
@@ -255,6 +269,9 @@ def check_gate(
         findings=security_finding_counts(records),
         platform_findings=platform_finding_counts(records),
         warnings=tuple(warnings),
+        quarantine_exclusions=tuple(
+            CaseRef(suite=suite, case_id=case) for suite, case in exclusions
+        ),
         extension_run_id=rerun.extension_run_id,
         extra_trials=rerun.extra_trials,
         extra_cost_usd=rerun.extra_cost_usd,
@@ -269,6 +286,7 @@ def check_gate(
             requires=tuple(item.inputs_digest for item in required),
             calibrations=tuple(item.calibration_id or "" for item in uses),
             extension_run_id=rerun.extension_run_id,
+            quarantine=manifest.run.quarantine,
         ),
         signature=None,
         created_at=datetime.now(UTC),
@@ -285,6 +303,7 @@ def _with_reruns(
     warnings: list[str],
     *,
     skip_rerun: bool,
+    quarantine: frozenset[_CaseKey] = frozenset(),
 ) -> tuple[ConditionResult, ...]:
     """Use the Robbins interval for conditions a rerun took on, and say why others did not."""
     noted = {item.condition_id: item for item in rerun.conditions if item.gate_name == gate.gate}
@@ -305,8 +324,15 @@ def _with_reruns(
         if info is not None and info.stop == "not_rerunnable":
             warnings.append(CAMPAIGN_NOT_RERUN)
             updated.append(result.model_copy(update={"rerun_stop": "not_rerunnable"}))
+        elif info is not None and info.stop == "quarantine_conflict":
+            note = "a complete rerun would include quarantined cases"
+            warnings.append(f"{condition.id}: {note}")
+            reason = ". ".join(filter(None, (result.reason, note)))
+            updated.append(result.model_copy(update={"rerun_stop": info.stop, "reason": reason}))
         elif info is not None and rerunnable(condition, gate):
-            updated.append(_sequence(result, condition, records, severities, gate, info))
+            updated.append(
+                _sequence(result, condition, records, severities, gate, info, quarantine)
+            )
         elif (
             asks
             and not skip_rerun
@@ -327,8 +353,10 @@ def _sequence(
     severities: dict[_CaseKey, Severity],
     gate: GateFile,
     info: NotedCondition,
+    quarantine: frozenset[_CaseKey] = frozenset(),
 ) -> ConditionResult:
-    observed = observe(records, condition, severities)
+    selection = select_trials(records, condition, severities=severities, quarantine=quarantine)
+    observed = observe(records, condition, severities, selection=selection)
     return sequence_result(
         result,
         () if observed is None else observed.rows,
@@ -366,25 +394,32 @@ def _condition(
     policy: JudgeCalibration,
     calibrations: tuple[JudgeCalibrationRecord, ...],
     gate_version: str,
-) -> tuple[ConditionResult, CalibrationUse | None]:
+    quarantine: frozenset[_CaseKey] = frozenset(),
+) -> tuple[ConditionResult, CalibrationUse | None, tuple[_CaseKey, ...]]:
     if isinstance(condition, BaselineCondition):
         if view is None:
             raise GateCheckError(f"condition '{condition.id}' has no baseline comparison")
+        excluded = relative_exclusions(condition, view)
         result = evaluate_relative(
             condition,
             view,
             decision_mode=gate.decision_mode,
             resamples=options.resamples,
             permutations=options.permutations,
+            excluded=excluded,
         )
     else:
-        observed = observe(records, condition, severities)
+        selection = select_trials(records, condition, severities=severities, quarantine=quarantine)
+        excluded = selection.excluded
+        observed = observe(records, condition, severities, selection=selection)
         interval = None
         note = None
         value = n = cases = None
         hits: tuple[str, ...] = ()
         spans: tuple[tuple[str, ...], ...] = ()
         skip_reason = None if observed is None else observed.skip_reason
+        if excluded and not selection.records:
+            skip_reason = QUARANTINE_NO_CASES
         if observed is not None and skip_reason is None:
             value = observed.value
             n = observed.n
@@ -415,13 +450,16 @@ def _condition(
             extra = suggested_note(observed, condition, confidence=gate.confidence)
             if extra is not None:
                 result = result.model_copy(update={"reason": f"{result.reason}; {extra}"})
-    return apply_judge_calibration(
+    if excluded:
+        result = result.model_copy(update={"quarantined_cases_excluded": len(excluded)})
+    result, calibration = apply_judge_calibration(
         result,
         condition,
         judge=judge,
         policy=policy,
         records=calibrations,
     )
+    return result, calibration, excluded
 
 
 def _gate(project: LoadedProject, name: str) -> GateFile:

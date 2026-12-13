@@ -79,6 +79,7 @@ def test_expected_schema_files() -> None:
         "gate.v1.schema.json",
         "manifest.v1.schema.json",
         "policy.v1.schema.json",
+        "quarantine.v1.schema.json",
         "rubric.v1.schema.json",
         "suite.v1.schema.json",
     ]

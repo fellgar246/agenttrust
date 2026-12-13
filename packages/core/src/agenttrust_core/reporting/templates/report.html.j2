@@ -32,6 +32,7 @@
     <li><a href="#security">Security</a></li>
     {% if view.attacks %}<li><a href="#attacks">Attacks</a></li>{% endif %}
     <li><a href="#cases">Cases</a></li>
+    {% if report.quarantined_cases %}<li><a href="#quarantine">Quarantined cases</a></li>{% endif %}
     <li><a href="#findings">Findings</a></li>
     {% if view.platform_findings %}<li><a href="#platform">Platform</a></li>{% endif %}
     <li><a href="#traces">Traces</a></li>
@@ -161,6 +162,25 @@
   </table>
   </div>
 </section>
+
+{% if report.quarantined_cases %}
+<section id="quarantine" aria-labelledby="quarantine-title">
+  <h2 id="quarantine-title">Quarantined cases</h2>
+  <div class="table-wrap">
+    <table class="at-table">
+      <thead><tr><th scope="col">Case</th><th scope="col">Success rate</th><th scope="col">Quarantined since</th></tr></thead>
+      <tbody>
+      {% for case in report.quarantined_cases %}
+        <tr><th scope="row">{{ case.suite }}/{{ case.case_id }}</th>
+          <td>{% if case.success_rate is not none %}{{ "%.1f%%" | format(case.success_rate * 100) }}{% else %}No counted trials{% endif %}</td>
+          <td><time datetime="{{ case.since.isoformat() }}">{{ case.since.strftime("%Y-%m-%d %H:%M:%S UTC") }}</time></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
 
 <section id="findings" aria-labelledby="findings-title">
   <h2 id="findings-title">Findings</h2>

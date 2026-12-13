@@ -66,12 +66,15 @@ def observe(
     records: Sequence[TrialRecord],
     condition: GateCondition,
     severities: Mapping[_CaseKey, Severity],
+    *,
+    selection: Selection | None = None,
 ) -> Observed | None:
     """The condition's observed value, or ``None`` when the run has no data for it."""
     metric = condition.metric
     if metric in _NOT_PRODUCED:
         return None
-    selection = select_trials(records, condition, severities=severities)
+    if selection is None:
+        selection = select_trials(records, condition, severities=severities)
     if metric in _PER_CASE:
         return _per_case(selection, metric)
     if metric in _ATTACK_METRICS and condition.severity is not None:

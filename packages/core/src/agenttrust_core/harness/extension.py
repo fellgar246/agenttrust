@@ -40,7 +40,7 @@ from agenttrust_core.gates.adaptive import (
 )
 from agenttrust_core.gates.interval import condition_interval, interval_seed
 from agenttrust_core.gates.rules import evaluate_absolute
-from agenttrust_core.gates.selection import COUNTED, select_trials
+from agenttrust_core.gates.selection import COUNTED, Selection, quarantine_keys, select_trials
 from agenttrust_core.gates.values import observe
 from agenttrust_core.harness.environment import git_info
 from agenttrust_core.harness.pipeline import HarnessComponents
@@ -51,7 +51,7 @@ from agenttrust_core.judges.service import judge_cassette
 from agenttrust_core.llm.cassettes import cassette_path, read_cassette
 from agenttrust_core.llm.lock import verify_lock
 from agenttrust_core.models.config import LlmJudgeExpectation
-from agenttrust_core.models.config.gate import GateCondition, GateFile, ThresholdCondition
+from agenttrust_core.models.config.gate import GateFile, ThresholdCondition
 from agenttrust_core.models.domain import RunManifest, TrialRecord
 from agenttrust_core.models.enums import (
     ConditionOutcome,
@@ -109,7 +109,8 @@ def extend_inconclusive(
     selection = base.run.selection
     severities = suite_severities(store, (base,))
     base_records = tuple(store.iter_trials(run_id))
-    conditions = _active(project, gate_names, run_id, base_records, severities)
+    quarantine = quarantine_keys(base.run.quarantine, severities)
+    conditions = _active(project, gate_names, run_id, base_records, severities, quarantine)
     existing = extension_ids(store, run_id)
     if existing:
         return _reuse(store, existing[-1], conditions)
@@ -134,7 +135,10 @@ def extend_inconclusive(
     try:
         while True:
             records = _combined(store, run_id, extension_id)
-            counted, highest, rows = _states(project, conditions, records, severities)
+            open_conditions = tuple(item for item in conditions if item.stop is None)
+            counted, highest, rows = _states(
+                project, open_conditions, records, severities, quarantine
+            )
             conditions = _look(conditions, rows)
             if all(item.stop is not None for item in conditions):
                 break
@@ -335,6 +339,7 @@ def _options(base: RunManifest) -> RunOptions:
         include_suites=selection.include_suites,
         cassettes_lock=base.run.cassettes_lock,
         concurrency=1,
+        quarantine=base.run.quarantine,
     )
 
 
@@ -344,6 +349,7 @@ def _active(
     run_id: str,
     records: tuple[TrialRecord, ...],
     severities: Mapping[_Case, Severity],
+    quarantine: frozenset[_Case] = frozenset(),
 ) -> tuple[ActiveCondition, ...]:
     found: list[ActiveCondition] = []
     for name in gate_names:
@@ -354,20 +360,33 @@ def _active(
         for condition in loaded.conditions:
             if not rerunnable(condition, loaded):
                 continue
-            if not _wilson_inconclusive(run_id, version, loaded, condition, records, severities):
+            selected = select_trials(
+                records, condition, severities=severities, quarantine=quarantine
+            )
+            if not _wilson_inconclusive(
+                run_id, version, loaded, condition, records, severities, selected
+            ):
                 continue
-            cases = _case_keys(records, condition, severities)
+            cases = tuple(
+                sorted(
+                    {(record.trial.suite, record.trial.test_case_id) for record in selected.records}
+                )
+            )
             if len(cases) < 2:
                 continue
-            selected = select_trials(records, condition, severities=severities)
             attacked_only = bool(selected.records) and all(
                 record.trial.campaign is not None for record in selected.records
             )
             if not attacked_only:
                 # Robbins needs 0/1 trials; a fractional score would never decide.
-                observed = observe(records, condition, severities)
+                observed = observe(records, condition, severities, selection=selected)
                 if observed is None or not binary_rows(observed.rows):
                     continue
+            stop: RerunStop | None = None
+            if attacked_only:
+                stop = "not_rerunnable"
+            elif quarantine.intersection(cases):
+                stop = "quarantine_conflict"
             found.append(
                 ActiveCondition(
                     gate_name=name,
@@ -377,7 +396,7 @@ def _active(
                     confidence=loaded.confidence,
                     max_extra_trials=loaded.on_inconclusive.max_extra_trials,
                     cases=cases,
-                    stop="not_rerunnable" if attacked_only else None,
+                    stop=stop,
                 )
             )
     return tuple(found)
@@ -390,8 +409,9 @@ def _wilson_inconclusive(
     condition: ThresholdCondition,
     records: tuple[TrialRecord, ...],
     severities: Mapping[_Case, Severity],
+    selection: Selection | None = None,
 ) -> bool:
-    observed = observe(records, condition, severities)
+    observed = observe(records, condition, severities, selection=selection)
     if observed is None:
         return False
     interval = None
@@ -417,22 +437,12 @@ def _wilson_inconclusive(
     return result.outcome is ConditionOutcome.INCONCLUSIVE
 
 
-def _case_keys(
-    records: Sequence[TrialRecord],
-    condition: GateCondition,
-    severities: Mapping[_Case, Severity],
-) -> tuple[_Case, ...]:
-    selection = select_trials(records, condition, severities=severities)
-    return tuple(
-        sorted({(record.trial.suite, record.trial.test_case_id) for record in selection.records})
-    )
-
-
 def _states(
     project: LoadedProject,
     conditions: Sequence[ActiveCondition],
     records: tuple[TrialRecord, ...],
     severities: Mapping[_Case, Severity],
+    quarantine: frozenset[_Case] = frozenset(),
 ) -> tuple[dict[_Case, int], dict[_Case, int], dict[str, tuple[tuple[float, ...], ...] | None]]:
     counted: dict[_Case, int] = {}
     highest: dict[_Case, int] = {}
@@ -441,7 +451,7 @@ def _states(
     for item in conditions:
         gate = gates[item.gate_name]
         condition = next(found for found in gate.conditions if found.id == item.condition_id)
-        selection = select_trials(records, condition, severities=severities)
+        selection = select_trials(records, condition, severities=severities, quarantine=quarantine)
         grouped: dict[_Case, list[TrialRecord]] = defaultdict(list)
         for record in selection.records:
             grouped[(record.trial.suite, record.trial.test_case_id)].append(record)

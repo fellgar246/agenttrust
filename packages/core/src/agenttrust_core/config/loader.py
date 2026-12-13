@@ -60,6 +60,7 @@ from agenttrust_core.models.config import (
     RubricFile,
     SuiteFile,
 )
+from agenttrust_core.models.config.quarantine import QuarantineFile
 from agenttrust_core.models.config.rubric import RUBRIC_SUFFIXES
 from agenttrust_core.models.domain import VariableUse
 
@@ -437,6 +438,7 @@ def load_project(root: Path | None = None, options: LoadOptions = _DEFAULT_OPTIO
             loaded = _read(root, relative, kind, options)
             files[kind].append(loaded)
             issues.extend(loaded.issues)
+    quarantine = _read_quarantine(root, manifest, options, issues)
     files[FileKind.ATTACK] = [
         _read(root, relative, FileKind.ATTACK, options) for relative in _attack_files(root)
     ]
@@ -469,7 +471,7 @@ def load_project(root: Path | None = None, options: LoadOptions = _DEFAULT_OPTIO
     project: LoadedProject | None = None
     if manifest.model is not None and not any(i.severity == "error" for i in issues):
         project = _with_builtin(
-            _build_project(root, manifest, files, indexes, rubrics, labels), options
+            _build_project(root, manifest, files, indexes, rubrics, labels, quarantine), options
         )
         issues.extend(core_checks(project))
         for check in registered_semantic_checks():
@@ -483,10 +485,31 @@ def load_project(root: Path | None = None, options: LoadOptions = _DEFAULT_OPTIO
         *(loaded.path for kind_files in files.values() for loaded in kind_files),
         *(loaded.path for loaded in rubrics),
         *(loaded.path for loaded in labels),
+        *([quarantine.path] if quarantine else []),
     ]
     return LoadResult(
         project=project, issues=tuple(_cap(issues, options.max_issues)), files=tuple(read)
     )
+
+
+def _read_quarantine(
+    root: Path, manifest: _File, options: LoadOptions, issues: list[ConfigIssue]
+) -> _File | None:
+    if not isinstance(manifest.model, ProjectManifest) or manifest.model.quarantine is None:
+        return None
+    relative = manifest.model.quarantine
+    shown = manifest.sources.get(("quarantine",), relative)
+    problem = _path_issue(manifest, root, ("quarantine",), relative, shown)
+    if problem is not None:
+        if not (
+            options.allow_missing_quarantine
+            and check_project_path(root, relative).problem == "missing"
+        ):
+            issues.append(problem)
+        return None
+    loaded = _read(root, relative, FileKind.QUARANTINE, options)
+    issues.extend(loaded.issues)
+    return loaded
 
 
 def _build_project(
@@ -496,6 +519,7 @@ def _build_project(
     indexes: Mapping[FileKind, dict[str, _File]],
     rubrics: Sequence[_File] = (),
     labels: Sequence[_File] = (),
+    quarantine: _File | None = None,
 ) -> LoadedProject:
     assert isinstance(manifest.model, ProjectManifest)  # noqa: S101
     all_files = [
@@ -503,6 +527,7 @@ def _build_project(
         *(loaded for kind_files in files.values() for loaded in kind_files),
         *rubrics,
         *labels,
+        *([quarantine] if quarantine else []),
     ]
     project = LoadedProject(
         root=root,
@@ -512,6 +537,11 @@ def _build_project(
         attacks=_loaded_files(indexes[FileKind.ATTACK], AttackSpec),
         policy_sets=_loaded_files(indexes[FileKind.POLICY], PolicySetFile),
         gates=_loaded_files(indexes[FileKind.GATE], GateFile),
+        quarantine=(
+            LoadedFile(path=quarantine.path, sha256=quarantine.sha256, model=quarantine.model)
+            if quarantine is not None and isinstance(quarantine.model, QuarantineFile)
+            else None
+        ),
         rubrics=_loaded_files(
             {loaded.path: loaded for loaded in rubrics if loaded.model is not None}, RubricFile
         ),

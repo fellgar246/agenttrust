@@ -21,6 +21,7 @@ from agenttrust_core.models.config import (
     RubricFile,
     SuiteFile,
 )
+from agenttrust_core.models.config.quarantine import QuarantineFile
 from agenttrust_core.models.domain import (
     BenchmarkResult,
     Experiment,
@@ -68,6 +69,13 @@ SCHEMA_TARGETS: Final[tuple[SchemaTarget, ...]] = (
         ProjectManifest,
         "AgentTrust project manifest",
         "agenttrust.yaml: the agent under test, sandbox, defaults and project files.",
+        "validation",
+    ),
+    SchemaTarget(
+        "quarantine.v1.schema.json",
+        QuarantineFile,
+        "AgentTrust case quarantine",
+        "Versioned cases in quarantine and the run evidence that put them there.",
         "validation",
     ),
     SchemaTarget(
