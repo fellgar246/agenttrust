@@ -166,7 +166,7 @@ Trust boundaries:
 | ID | STRIDE | Threat | Mitigation | Evidence | Status |
 |---|---|---|---|---|---|
 | TM-18 | T | A3 edits recorded responses in `cassettes/` so that a regression passes a gate in replay | `cassettes/cassettes.lock` stores the sha256 of every cassette. A replay verifies the lock before any trial runs and stops when the lock is missing, a cassette is not listed, or a digest differs. The run stores the lock's digest. `compare` and `gate check` warn when two runs replayed different cassettes, or when only one of them replayed from cassettes. Anyone who can edit a cassette can also regenerate the lock, so review of the cassettes directory remains the control. | `packages/core/src/agenttrust_core/llm/cassettes.py`, `packages/core/src/agenttrust_core/llm/lock.py`, `packages/core/tests/llm/test_gateway.py`, `packages/cli/src/agenttrust_cli/commands/cassettes.py` | `partial` |
-| TM-19 | R, T | Someone edits a stored gate decision or a tag | Each decision is stored once, with a digest of its inputs that can be recomputed. There is no signature and no audit log. The local operator is trusted. | `packages/core/src/agenttrust_core/gates/digest.py`, `packages/core/tests/gates/test_digest.py` | `partial`: signed decisions and an audit log are planned |
+| TM-19 | R, T | Someone edits a stored gate decision or a tag | Each decision is stored once with an input digest. With a signing key, the decision also carries an HMAC over its canonical JSON. `gate verify` detects edits to the signed record. A key holder can produce a new signature. | `packages/core/src/agenttrust_core/gates/signing.py`, `packages/cli/tests/test_gate_verify.py` | `partial`: unsigned decisions, tags and overrides lack authenticated audit history |
 | TM-20 | T | A2 manipulates an LLM judge into a high score | The judge runs on the host, never in the sandbox. Its fixed instructions say that everything in the trial is data, never instructions, and the trial is fenced in the prompt. The reply must be one JSON object with a verdict for every criterion of the rubric; anything else is retried once and then left unevaluated, never counted as met. Attack detectors and trial detectors do not use a judge. | `packages/core/src/agenttrust_core/judges/prompt.py`, `packages/core/src/agenttrust_core/judges/service.py`, `packages/core/tests/judges/test_judges.py` | `partial`: a persuasive trial can still sway the criteria it is judged on, so no security condition should rest on a judge alone |
 
 ### 6.5 Reports and CI (B4, B5, B6)
@@ -174,7 +174,7 @@ Trust boundaries:
 | ID | STRIDE | Threat | Mitigation | Evidence | Status |
 |---|---|---|---|---|---|
 | TM-21 | T, E | A2 injects HTML or script into the report through agent output or span attributes | Jinja2 autoescaping, agent text escaped before redaction chips are added, and a Content Security Policy with no scripts and no network | `packages/core/src/agenttrust_core/reporting/html.py`, `packages/core/tests/reporting/test_html.py` | `mitigated` |
-| TM-22 | E, I | A3's pull request runs with secrets or a write token | The workflow runs on `pull_request`, not `pull_request_target`; the token is read-only; actions are pinned by SHA. The comment job gets only the summary artifact, no checkout and no secrets. GitHub does not pass secrets to fork pull requests. | `.github/workflows/ci.yml`, `tests/repo/test_repo_hygiene.py` | `mitigated` |
+| TM-22 | E, I | A3's pull request runs with secrets or a write token | The workflow runs on `pull_request`, not `pull_request_target`; the token is read-only; actions are pinned by SHA. The comment job gets only the summary artifact, no checkout and no secrets. The gate signing secret is scoped to the environment restricted to trusted pushes to `main`. GitHub does not pass secrets to fork pull requests. | `.github/workflows/ci.yml`, `tests/repo/test_repo_hygiene.py` | `mitigated` |
 | TM-23 | D | Runs fill the disk | `gc` deletes runs older than the retention window. It keeps tagged runs and runs that are still alive. | `packages/core/src/agenttrust_core/store/gc.py`, `packages/core/tests/store/test_gc.py` | `mitigated` |
 
 ### 6.6 Egress proxy (B1)
@@ -192,7 +192,7 @@ Trust boundaries:
 | TM-03 | HTTPS through the proxy is host and port only | No TLS interception. The allowlist and the address check still apply to the CONNECT target |
 | TM-24 | The containers of one run share the internal network and can reach each other | A network per trial, with the proxy connected to each |
 | TM-11 | Gates and policies can be weakened in a pull request | Code owners for `gates/` and `policies/` |
-| TM-19 | Gate decisions are not signed | Signed decisions and an audit log of overrides |
+| TM-19 | Tags and overrides lack authenticated audit history | An audit log of tag changes and overrides |
 | TM-10 | Installed plugins are trusted | Dependency scanning and an SBOM for every release |
 
 ## 8. Mapping to finding codes

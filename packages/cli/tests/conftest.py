@@ -14,3 +14,9 @@ def _plain_typer_output(monkeypatch: pytest.MonkeyPatch) -> None:
     codes. The tests read that output as text.
     """
     monkeypatch.setattr("typer.rich_utils.FORCE_TERMINAL", None)
+
+
+@pytest.fixture(autouse=True)
+def _no_host_signing_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Start CLI tests without any signing key from the invoking shell."""
+    monkeypatch.delenv("AGENTTRUST_SIGNING_KEY", raising=False)

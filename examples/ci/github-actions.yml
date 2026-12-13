@@ -49,6 +49,9 @@ jobs:
         env:
           OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: ${{ vars.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT }}
         run: uv run agenttrust traces export latest --project examples/quickstart
+      # This PR gate can run unsigned, including from forks. To sign on a trusted
+      # push, use a separate job with a protected environment and set this step's
+      # AGENTTRUST_SIGNING_KEY to ${{ secrets.AGENTTRUST_SIGNING_KEY }} in that job.
       - name: Check the production gate
         run: |
           uv run agenttrust gate check production \

@@ -652,6 +652,7 @@ def test_status_prints_json_and_rejects_an_unknown_gate(tmp_path: Path) -> None:
         "decision_id": decision["id"],
         "gate": "release",
         "result": "INCONCLUSIVE",
+        "signature_status": "unsigned",
     }
     unknown = runner.invoke(
         app, ["gate", "status", "releas", "--project", str(project), "--no-color"]

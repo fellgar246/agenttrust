@@ -371,13 +371,17 @@ class BlobResultStore:
 
     def get_gate_decision(self, decision_id: str) -> GateDecision:
         key = layout.gate_decision_key(decision_id)
+        return _decode(GateDecision, self.get_gate_decision_bytes(decision_id), key)
+
+    def get_gate_decision_bytes(self, decision_id: str) -> bytes:
+        """Read the stored JSON without adding model defaults or normalizing fields."""
+        key = layout.gate_decision_key(decision_id)
         try:
-            data = self._objects.get(key)
+            return self._objects.get(key)
         except ObjectNotFoundError:
             raise GateDecisionNotFoundError(
                 f"no gate decision {decision_id!r} in the result store"
             ) from None
-        return _decode(GateDecision, data, key)
 
     def list_gate_decisions(
         self, limit: int = 50, *, gate_id: str | None = None

@@ -367,7 +367,27 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "gate.status.gate": "Name of the gate, the gate field of its file.",
         "gate.status.format": "Output format: 'text', 'json', or 'badge' for a Shields badge.",
         "gate.status.none": "no decision is stored for gate '{gate}'",
-        "gate.status.line": "{gate} {result} blocked {blocked} {id}",
+        "gate.status.line": "{gate} {result} blocked {blocked} {id} {signature_status}",
+        "gate.sign.unsigned": (
+            "warning: AGENTTRUST_SIGNING_KEY is unset. Gate decisions are unsigned."
+        ),
+        "gate.sign.invalid_key": "AGENTTRUST_SIGNING_KEY must contain at least 32 UTF-8 bytes.",
+        "gate.sign.refused": "the decision could not be signed safely",
+        "gate.verify.help": (
+            "Verify the signature of a stored gate decision. Exit 0 for a valid signature, "
+            "1 for an unverified decision, and 2 if verification could not start."
+        ),
+        "gate.verify.decision": "Id of the stored gate decision.",
+        "gate.verify.bad_decision": "expected a gate decision id",
+        "gate.verify.missing_key": "set AGENTTRUST_SIGNING_KEY to verify a gate decision",
+        "gate.verify.no_project": "no AgentTrust project found",
+        "gate.verify.unusable_store": "the result store has an unsupported layout",
+        "gate.verify.not_found": "no stored gate decision with id {id}",
+        "gate.verify.corrupt": "{id} is not a valid stored gate decision",
+        "gate.verify.verified": "Verified signature for {id}.",
+        "gate.verify.unsigned": "{id} is unsigned",
+        "gate.verify.invalid": "{id} has an invalid signature",
+        "gate.verify.wrong_key": "{id} was signed with a different key identifier",
         # drift
         "drift.help": "See whether the latest scheduled run moved away from the one before it.",
         "drift.earlier": "Earlier run. Omit both runs to use the two latest scheduled runs.",

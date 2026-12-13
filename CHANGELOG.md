@@ -22,6 +22,15 @@ before 1.0, a minor version may change a contract, and its notes say so.
 
 ### Gates
 
+- `gate check` signs each stored decision with HMAC-SHA256 when
+  `AGENTTRUST_SIGNING_KEY` is set. The signature covers the canonical decision,
+  including its input digest. `gate verify` authenticates that decision from
+  the stored JSON.
+- **Contract:** `gate-decision.v1` keeps its nullable string `signature`.
+  New signatures use `hmac-sha256:<key_id>:<hex>`. `gate verify` exits 0 for a
+  verified decision, 1 for an unverified decision and 2 for usage or
+  environment errors. `gate status --format json` adds `signature_status`.
+
 - `gate check` can add trials when `on_inconclusive.action` is `rerun` (the default)
   and a trial-rate condition in interval mode is inconclusive. The extra trials go
   in one new run that extends the original. The condition is then decided by a

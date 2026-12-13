@@ -12,7 +12,10 @@ from __future__ import annotations
 
 import difflib
 import json
+import os
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
@@ -24,11 +27,12 @@ from pydantic import ValidationError
 from rich.console import Console
 
 from agenttrust_cli.components import ComponentUnavailableError, load_components
+from agenttrust_cli.logs import redactor
 from agenttrust_cli.messages import text
 from agenttrust_cli.output import EXIT_ERRORS, EXIT_OK, fail, make_console
 from agenttrust_cli.projects import open_project
 from agenttrust_cli.publish import publish_check, refuse_secrets
-from agenttrust_core.config import ResolveMode
+from agenttrust_core.config import ResolveMode, find_project_root
 from agenttrust_core.config.project import LoadedProject
 from agenttrust_core.errors import (
     CompareError,
@@ -40,7 +44,9 @@ from agenttrust_core.errors import (
     GateOverrideAlreadyExistsError,
     HarnessError,
     InvalidObjectKeyError,
+    LayoutVersionError,
     PluginError,
+    ProjectNotFoundError,
     RunNotFoundError,
     TagNotFoundError,
 )
@@ -55,6 +61,7 @@ from agenttrust_core.gates import (
     render_summary,
     render_text,
 )
+from agenttrust_core.gates.signing import DecisionSigner, DecisionSigningError, SignatureResult
 from agenttrust_core.harness.extension import RerunReport, extend_inconclusive
 from agenttrust_core.harness.pipeline import HarnessComponents
 from agenttrust_core.models.config import BaselineCondition
@@ -65,7 +72,9 @@ from agenttrust_core.store import open_local_store
 from agenttrust_core.store.base import CORRUPT, ResultStore
 from agenttrust_core.store.layout import store_root
 
-__all__ = ["gate_app", "gate_check", "gate_override", "gate_status"]
+__all__ = ["gate_app", "gate_check", "gate_override", "gate_status", "gate_verify"]
+
+_SIGNING_KEY_ENV = "AGENTTRUST_SIGNING_KEY"
 
 
 class OutputFormat(StrEnum):
@@ -115,79 +124,146 @@ def gate_check(
     no_rerun: Annotated[bool, typer.Option("--no-rerun", help=text("gate.check.no_rerun"))] = False,
 ) -> None:
     errors = make_console(no_color=no_color, stderr=True)
-    root, result = open_project(project, ResolveMode.LENIENT, errors)
-    if result.project is None:
-        raise fail(errors, text("gate.no_project"))
-    directory = store_root(root)
+    with _signing_context(errors) as signer:
+        root, result = open_project(project, ResolveMode.LENIENT, errors)
+        if result.project is None:
+            raise fail(errors, text("gate.no_project"))
+        directory = store_root(root)
+        try:
+            store = open_local_store(root)
+        except OSError as error:
+            path = error.filename or directory
+            raise fail(errors, text("error.unreadable", path=path, reason=error.strerror)) from None
+        try:
+            if signer is not None:
+                signer.reject_secret(report_url or "")
+            run_id = resolve_run_ref(store, run)
+            candidate_run(store, result.project, run_id)  # before a fresh baseline spends anything
+            names = chain_names(result.project, gate)
+            report = _extend(errors, store, result.project, names, run_id, rerun=not no_rerun)
+            decided: dict[str, GateDecision] = {}
+            for name in names:
+                model = result.project.gates[name].model
+                fresh_id = _fresh_baseline(
+                    errors,
+                    store,
+                    root,
+                    result.project,
+                    name,
+                    run_id,
+                    baseline if name == gate else None,
+                )
+                options = GateOptions(
+                    baseline=baseline if name == gate else None,
+                    skip_rerun=no_rerun,
+                    rerun=report,
+                )
+                decided[name] = check_gate(
+                    store,
+                    result.project,
+                    name,
+                    run_id,
+                    options,
+                    baseline_run_id=fresh_id,
+                    required=tuple(decided[item] for item in model.requires),
+                )
+            if signer is not None:
+                decided = {name: signer.sign(checked) for name, checked in decided.items()}
+            decision = decided[gate]  # the chain ends with the gate that was asked for
+            outputs = _outputs(decision, junit=junit, summary=summary, report_url=report_url)
+            check = publish_check(result.project, errors)
+            for path, content in outputs:
+                refuse_secrets(check, content, path, errors)
+            for checked in decided.values():
+                store.write_gate_decision(checked)
+        except DecisionSigningError:
+            raise fail(errors, text("gate.sign.refused")) from None
+        except RunNotFoundError as error:
+            raise fail(errors, _missing_run(store, error)) from None
+        except (
+            GateCheckError,
+            CompareError,
+            TagNotFoundError,
+            InvalidObjectKeyError,
+            CorruptRecordError,
+            HarnessError,
+            GateDecisionAlreadyExistsError,
+        ) as error:
+            raise fail(errors, str(error)) from None
+        except OSError as error:
+            path = error.filename or directory
+            raise fail(errors, text("error.unwritable", path=path, reason=error.strerror)) from None
+        try:
+            for path, content in outputs:
+                path.write_text(content, encoding="utf-8")
+        except OSError as error:
+            path = error.filename or directory
+            raise fail(errors, text("error.unwritable", path=path, reason=error.strerror)) from None
+        if signer is None:
+            errors.print(text("gate.sign.unsigned"))
+        if output_format is OutputFormat.JSON:
+            sys.stdout.write(decision.model_dump_json(indent=2) + "\n")
+        else:
+            make_console(no_color=no_color).print(render_text(decision), end="")
+        raise typer.Exit(EXIT_ERRORS if decision.blocked else EXIT_OK)
+
+
+@contextmanager
+def _signing_context(errors: Console) -> Iterator[DecisionSigner | None]:
+    """Keep the signing secret out of project interpolation and child processes."""
+    value = os.environ.pop(_SIGNING_KEY_ENV, None)
     try:
-        store = open_local_store(root)
-    except OSError as error:
-        path = error.filename or directory
-        raise fail(errors, text("error.unreadable", path=path, reason=error.strerror)) from None
-    try:
-        run_id = resolve_run_ref(store, run)
-        candidate_run(store, result.project, run_id)  # before a fresh baseline spends anything
-        names = chain_names(result.project, gate)
-        report = _extend(errors, store, result.project, names, run_id, rerun=not no_rerun)
-        decided: dict[str, GateDecision] = {}
-        for name in names:
-            model = result.project.gates[name].model
-            fresh_id = _fresh_baseline(
-                errors,
-                store,
-                root,
-                result.project,
-                name,
-                run_id,
-                baseline if name == gate else None,
-            )
-            options = GateOptions(
-                baseline=baseline if name == gate else None,
-                skip_rerun=no_rerun,
-                rerun=report,
-            )
-            decided[name] = check_gate(
-                store,
-                result.project,
-                name,
-                run_id,
-                options,
-                baseline_run_id=fresh_id,
-                required=tuple(decided[item] for item in model.requires),
-            )
-        decision = decided[gate]  # the chain ends with the gate that was asked for
-        outputs = _outputs(decision, junit=junit, summary=summary, report_url=report_url)
-        check = publish_check(result.project, errors)
-        for path, content in outputs:
-            refuse_secrets(check, content, path, errors)
-        for checked in decided.values():
-            store.write_gate_decision(checked)
-    except RunNotFoundError as error:
-        raise fail(errors, _missing_run(store, error)) from None
-    except (
-        GateCheckError,
-        CompareError,
-        TagNotFoundError,
-        InvalidObjectKeyError,
-        CorruptRecordError,
-        HarnessError,
-        GateDecisionAlreadyExistsError,
-    ) as error:
-        raise fail(errors, str(error)) from None
-    except OSError as error:
-        path = error.filename or directory
-        raise fail(errors, text("error.unwritable", path=path, reason=error.strerror)) from None
-    try:
-        for path, content in outputs:
-            path.write_text(content, encoding="utf-8")
-    except OSError as error:
-        path = error.filename or directory
-        raise fail(errors, text("error.unwritable", path=path, reason=error.strerror)) from None
-    if output_format is OutputFormat.JSON:
-        sys.stdout.write(decision.model_dump_json(indent=2) + "\n")
-    else:
-        make_console(no_color=no_color).print(render_text(decision), end="")
-    raise typer.Exit(EXIT_ERRORS if decision.blocked else EXIT_OK)
+        signer = None
+        if value:
+            try:
+                signer = DecisionSigner(value)
+            except ValueError:
+                raise fail(errors, text("gate.sign.invalid_key")) from None
+            redactor.add(value)
+        yield signer
+    finally:
+        if value is not None:
+            os.environ[_SIGNING_KEY_ENV] = value
+
+
+@gate_app.command("verify", help=text("gate.verify.help"))
+def gate_verify(
+    decision: Annotated[str, typer.Argument(help=text("gate.verify.decision"), metavar="DECISION")],
+    project: Annotated[
+        Path | None, typer.Option("--project", help=text("option.project"), show_default=False)
+    ] = None,
+    no_color: Annotated[bool, typer.Option("--no-color", help=text("option.no_color"))] = False,
+) -> None:
+    """Verify one stored decision without resolving its run or project settings."""
+    errors = make_console(no_color=no_color, stderr=True)
+    if not is_valid_id(decision, "gdc"):
+        raise fail(errors, text("gate.verify.bad_decision"))
+    with _signing_context(errors) as signer:
+        if signer is None:
+            raise fail(errors, text("gate.verify.missing_key"))
+        try:
+            root = find_project_root(project or Path.cwd())
+        except ProjectNotFoundError:
+            raise fail(errors, text("gate.verify.no_project")) from None
+        directory = store_root(root)
+        try:
+            store = open_local_store(root)
+            result = signer.verify(store.get_gate_decision_bytes(decision), decision_id=decision)
+        except (GateDecisionNotFoundError, InvalidObjectKeyError):
+            raise fail(errors, text("gate.verify.not_found", id=decision)) from None
+        except CorruptRecordError:
+            errors.print(text("gate.verify.corrupt", id=decision))
+            raise typer.Exit(EXIT_ERRORS) from None
+        except LayoutVersionError:
+            raise fail(errors, text("gate.verify.unusable_store")) from None
+        except OSError as error:
+            path = error.filename or directory
+            raise fail(errors, text("error.unreadable", path=path, reason=error.strerror)) from None
+    if result is SignatureResult.VERIFIED:
+        make_console(no_color=no_color).print(text("gate.verify.verified", id=decision))
+        raise typer.Exit(EXIT_OK)
+    errors.print(text(f"gate.verify.{result.value}", id=decision))
+    raise typer.Exit(EXIT_ERRORS)
 
 
 @gate_app.command("override", help=text("gate.override.help"))
@@ -304,6 +380,7 @@ def gate_status(
                 result=decision.result.value,
                 blocked=blocked,
                 id=decision.id,
+                signature_status=decision.signature_status,
             )
         )
     raise typer.Exit(EXIT_ERRORS if decision.blocked else EXIT_OK)
@@ -316,6 +393,7 @@ def _status_json(decision: GateDecision) -> str:
         "decision_id": decision.id,
         "gate": decision.gate_id,
         "result": decision.result.value,
+        "signature_status": decision.signature_status,
     }
     return json.dumps(payload) + "\n"
 

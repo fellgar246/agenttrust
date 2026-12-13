@@ -130,6 +130,43 @@ Adaptive reruns use the same quarantine as their base run. If a security
 condition needs a full round that would include a quarantined case, the gate
 keeps the condition's result and applies its usual inconclusive policy.
 
+## Sign and verify a gate decision
+
+Set `AGENTTRUST_SIGNING_KEY` in the environment of `gate check`. Use a random
+key, for example one generated with `python -c 'import secrets; print(secrets.token_hex(32))'`.
+The command uses the exact UTF-8 bytes of the value, with a minimum of 32
+bytes. It does not decode hex or base64 or load a key from the project's
+`.env`. Keep the value in a secret manager. An unset or empty key leaves the
+decision unsigned and sends a warning to stderr. A short key fails the command.
+
+The signature authenticates the canonical JSON of the stored decision,
+including its input digest and timestamp. The HMAC uses a shared key. Anyone
+holding that key can make or verify a signature, so a valid signature does
+not establish public authorship. Verification covers the stored decision and
+digest. It does not rebuild the run, evaluate the gate, or recompute the digest.
+
+Run `agenttrust gate verify <decision-id> --project <directory>` with the same
+key. Exit code 0 means the signature verified. Code 1 means the decision is
+unsigned, corrupt, or failed verification. Code 2 means the key or stored
+decision could not be obtained or the command was used incorrectly.
+`gate status` shows whether a signature is present. Use `gate verify` to
+authenticate it.
+
+To rotate, provision a new random key for new decisions and retain the old key
+securely for as long as you need to verify its decisions. The signature
+contains a short SHA-256 fingerprint to help identify that key. It is public
+metadata, so a key chosen from a predictable set is unsuitable.
+
+In GitHub Actions, use an environment restricted to trusted refs, such as
+pushes to `main`. Store `AGENTTRUST_SIGNING_KEY` as an environment secret
+and provide it only to the steps that check or verify the gate. The repository
+workflow uses the `gate-signing` environment for trusted pushes and an
+ephemeral key to exercise signing when the persistent secret is unavailable.
+A durable signature is available as the scanned `signed-gate-decision` artifact.
+The example PR workflow runs unsigned and works for forks. To verify a
+downloaded decision, put its JSON in the project's result store under
+`gate-decisions/<decision-id>.json` and invoke `gate verify` with its key.
+
 ## Overrides
 
 An override is a new record linked to a stored decision. It does not change the

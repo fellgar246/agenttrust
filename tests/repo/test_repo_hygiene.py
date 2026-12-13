@@ -171,15 +171,29 @@ def test_the_gate_comment_uses_the_summary_and_no_secrets() -> None:
     for path in _ACTION_FILES:
         text = path.read_text(encoding="utf-8")
         document = _load_yaml(path)
-        assert "secrets." not in text
         assert script in text
         assert 'if [ "$status" -eq 2 ]' in text
         comment = document["jobs"]["gate-comment"]
+        assert "secrets." not in str(comment)
         assert comment["permissions"] == {"contents": "read", "pull-requests": "write"}
         step = comment["steps"][-1]
         assert step["continue-on-error"] is True
         assert step["uses"].startswith("actions/github-script@")
         assert "gate-summary.md" in step["with"]["script"]
+
+
+def test_only_the_trusted_gate_step_can_use_a_signing_secret() -> None:
+    references = re.compile(r"\$\{\{[^}]*\bsecrets\.[^}]*\}\}")
+    workflow = _load_yaml(CI_WORKFLOW)
+    gate = workflow["jobs"]["gate"]
+    trusted = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+    # Other runs get no environment, so pull requests record no deployment.
+    assert gate["environment"] == "${{ " + trusted + " && 'gate-signing' || '' }}"
+    step = next(item for item in gate["steps"] if item.get("id") == "check-production-gate")
+    secret = "${{ " + trusted + " && secrets.AGENTTRUST_SIGNING_KEY || '' }}"
+    assert step["env"] == {"AGENTTRUST_SIGNING_KEY": secret}
+    assert references.findall(CI_WORKFLOW.read_text(encoding="utf-8")) == [secret]
+    assert not references.findall(str(_load_yaml(GATE_TEMPLATE)))
 
 
 _SCAN_RE = re.compile(r"agenttrust scan (?P<path>[^\s\\]+)")

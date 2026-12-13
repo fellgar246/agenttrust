@@ -189,8 +189,13 @@ class GateDecision(ATModel):
     inputs_digest: Sha256Digest
     """Digest of the run, baseline, experiment and config hashes that decided this."""
     signature: str | None = None
-    """Empty until the decision is signed."""
+    """An optional authentication tag over the canonical decision JSON."""
     created_at: UtcDatetime
+
+    @property
+    def signature_status(self) -> Literal["signed", "unsigned"]:
+        """Whether a signature is present. Authenticity requires verification."""
+        return "unsigned" if self.signature is None else "signed"
 
 
 class GateOverride(ATModel):

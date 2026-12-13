@@ -517,7 +517,7 @@
         }
       ],
       "default": null,
-      "description": "Empty until the decision is signed.",
+      "description": "An optional authentication tag over the canonical decision JSON.",
       "title": "Signature"
     },
     "warnings": {

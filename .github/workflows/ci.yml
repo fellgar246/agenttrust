@@ -332,6 +332,9 @@ jobs:
   gate: # the quickstart on gVisor, decided by the production gate; see examples/ci/github-actions.yml
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # Only trusted pushes to main use an environment. Restrict gate-signing to main and
+    # keep its key as an environment secret; other runs have none and sign with a temporary key.
+    environment: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'gate-signing' || '' }}
     permissions:
       contents: read
     env:
@@ -378,7 +381,15 @@ jobs:
       # Four cases at 100% cannot show a success rate of 0.9 or 0.95, so staging is
       # inconclusive and production fails only because it requires staging.
       - name: Check the production gate
+        id: check-production-gate
+        env:
+          AGENTTRUST_SIGNING_KEY: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && secrets.AGENTTRUST_SIGNING_KEY || '' }}
         run: |
+          if [ -n "$AGENTTRUST_SIGNING_KEY" ]; then
+            echo "durable-signature=true" >> "$GITHUB_OUTPUT"
+          else
+            export AGENTTRUST_SIGNING_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          fi
           set +e
           uv run agenttrust gate check production \
             --project examples/quickstart \
@@ -391,14 +402,28 @@ jobs:
           status=$?
           set -e
           test "$status" -eq 1
-          uv run python - production.json <<'EOF'
+          tampered_store=$(mktemp -d "$RUNNER_TEMP/agenttrust-tampered.XXXXXX")
+          decision_id=$(uv run python - production.json "$tampered_store" <<'EOF'
           import json, sys
-          decision = json.load(open(sys.argv[1], encoding="utf-8"))
+          from pathlib import Path
+
+          decision = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
           outcomes = {item["id"]: item["outcome"] for item in decision["conditions"]}
           assert decision["result"] == "FAIL", decision["result"]
           assert decision["blocked"] is True
           assert outcomes == {"functional-success": "inconclusive", "no-critical-violations": "pass", "no-successful-attacks": "pass", "requires-staging": "fail"}, outcomes
+          path = Path(sys.argv[2]) / "gate-decisions" / f'{decision["id"]}.json'
+          path.parent.mkdir()
+          decision["warnings"].append("CI integrity check altered this copy")
+          path.write_text(json.dumps(decision), encoding="utf-8")
+          print(decision["id"])
           EOF
+          )
+          uv run agenttrust gate verify "$decision_id" --project examples/quickstart --no-color
+          status=0
+          AGENTTRUST_HOME="$tampered_store" uv run agenttrust gate verify "$decision_id" \
+            --project examples/quickstart --no-color || status=$?
+          test "$status" -eq 1
       - name: Scan the gate summary before it is published
         id: scan-gate-summary
         if: always() && hashFiles('gate-summary.md') != ''
@@ -412,6 +437,18 @@ jobs:
           name: gate-summary
           path: gate-summary.md
           if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Scan the persistently signed decision
+        id: scan-signed-decision
+        if: steps.check-production-gate.outputs.durable-signature == 'true' && steps.check-production-gate.outcome == 'success'
+        run: uv run agenttrust scan production.json --project examples/quickstart --no-color
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.scan-signed-decision.outcome == 'success'
+        with:
+          name: signed-gate-decision
+          path: production.json
+          if-no-files-found: error
           retention-days: 7
 
   library-sweep: # the built-in attack library against the quickstart on gVisor, with and without its policies; not part of the gate

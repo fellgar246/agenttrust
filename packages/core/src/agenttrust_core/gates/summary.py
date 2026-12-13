@@ -22,6 +22,7 @@ def render_text(decision: GateDecision) -> str:
     lines = [_condition_line(condition) for condition in decision.conditions]
     blocked = "yes" if decision.blocked else "no"
     lines.append(f"result {decision.result.value} blocked {blocked}")
+    lines.append(f"Decision signature is {decision.signature_status}.")
     if decision.extension_run_id is not None:
         lines.append(
             f"extension {decision.extension_run_id} "
@@ -70,6 +71,7 @@ def render_summary(decision: GateDecision, *, report_url: str | None = None) -> 
         )
         lines.append("")
     lines.append(f"Run: `{decision.run_id}`")
+    lines.append(f"Decision signature is {decision.signature_status}.")
     if decision.extension_run_id is not None:
         lines.append(
             f"Extension: `{decision.extension_run_id}` "
@@ -90,6 +92,8 @@ def render_gate_junit(decision: GateDecision) -> str:
     blocks the gate, and a skip otherwise. ``warn`` and ``skipped`` are skips.
     """
     suite = ET.Element("testsuite", name=xml_safe(decision.gate_id))
+    properties = ET.SubElement(suite, "properties")
+    ET.SubElement(properties, "property", name="signature", value=decision.signature_status)
     failures = 0
     skipped = 0
     inconclusive_blocks = decision.blocked and decision.result is GateResult.INCONCLUSIVE

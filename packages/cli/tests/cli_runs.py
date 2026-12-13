@@ -67,7 +67,7 @@ runner = CliRunner()
 def clean_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     """No CI, no colors and the default store location, whatever the real environment."""
     names = {"CI", "NO_COLOR", "FORCE_COLOR", "AGENTTRUST_HOME", "AGENT_MODEL", "JUDGE_MODEL"}
-    for name in names | {variable for variable, _ in CI_PROVIDERS}:
+    for name in names | {"AGENTTRUST_SIGNING_KEY"} | {variable for variable, _ in CI_PROVIDERS}:
         monkeypatch.delenv(name, raising=False)
 
 
