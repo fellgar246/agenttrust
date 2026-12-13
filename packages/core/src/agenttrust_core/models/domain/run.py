@@ -124,6 +124,11 @@ class Run(ATModel):
     trigger: RunTrigger
     baseline_of: RunId | None = None
     """The candidate this run re-executed, when ``trigger`` is ``baseline``."""
+    extends: RunId | None = None
+    """The run whose attempts this one continues, when ``trigger`` is ``rerun``.
+
+    The original run is not changed. Attempt numbers start after the ones it stored.
+    """
     started_at: UtcDatetime
     finished_at: UtcDatetime | None = None
     heartbeat_at: UtcDatetime | None = None
@@ -149,4 +154,8 @@ class Run(ATModel):
             raise ValueError("finished_at must not be earlier than started_at")
         if self.status is RunStatus.INTERRUPTED:
             raise ValueError("'interrupted' is derived when reading and is never stored")
+        if self.trigger is RunTrigger.RERUN and self.extends is None:
+            raise ValueError("a rerun extends another run")
+        if self.trigger is not RunTrigger.RERUN and self.extends is not None:
+            raise ValueError("extends is set only when trigger is rerun")
         return self

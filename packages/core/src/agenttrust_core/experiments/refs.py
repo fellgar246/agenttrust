@@ -1,8 +1,10 @@
 """Turn a compare reference into a run id.
 
 A reference is a run id (with or without the ``run:`` prefix), ``latest``,
-``tag:<name>`` or ``branch:<name>@latest``. An unknown reference names itself
-and what does exist, and never includes a trial's input or output.
+``tag:<name>`` or ``branch:<name>@latest``. ``latest`` and ``branch:<name>@latest``
+skip a fresh baseline and a gate extension: those runs continue another one.
+An unknown reference names itself and what does exist, and never includes a
+trial's input or output.
 """
 
 from __future__ import annotations
@@ -15,7 +17,7 @@ from agenttrust_core.errors import (
     RunNotFoundError,
     TagNotFoundError,
 )
-from agenttrust_core.models.enums import RunStatus
+from agenttrust_core.models.enums import RunStatus, RunTrigger
 from agenttrust_core.models.ids import is_valid_id
 from agenttrust_core.store.base import CORRUPT, ResultStore, RunFilter
 
@@ -23,6 +25,8 @@ __all__ = ["resolve_run_ref"]
 
 _BRANCH_SCAN: Final = 10_000
 """Newest completed runs inspected for ``branch:<name>@latest``."""
+_DERIVED: Final = frozenset({RunTrigger.BASELINE, RunTrigger.RERUN})
+"""A fresh baseline and a gate extension continue another run. They are not ``latest``."""
 _TAG_PREFIX: Final = "tag:"
 _BRANCH_PREFIX: Final = "branch:"
 _BRANCH_SUFFIX: Final = "@latest"
@@ -55,7 +59,7 @@ def resolve_run_ref(store: ResultStore, ref: str) -> str:
 
 def _latest(store: ResultStore) -> str:
     for summary in store.list_runs(limit=20):
-        if summary.status != CORRUPT:
+        if summary.status != CORRUPT and summary.trigger not in _DERIVED:
             return summary.run_id
     raise CompareError("latest does not match any run")
 
@@ -75,6 +79,8 @@ def _branch(store: ResultStore, branch: str) -> str:
         try:
             manifest = store.get_run(summary.run_id)
         except (CorruptRecordError, RunNotFoundError):
+            continue
+        if manifest.run.trigger in _DERIVED:
             continue
         recorded = manifest.run.env.git_branch
         if recorded == branch:

@@ -342,6 +342,20 @@
         "env": {
           "$ref": "#/$defs/RunEnv"
         },
+        "extends": {
+          "anyOf": [
+            {
+              "pattern": "^run_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The run whose attempts this one continues, when `trigger` is `rerun`.\n\nThe original run is not changed. Attempt numbers start after the ones it stored.",
+          "title": "Extends"
+        },
         "finished_at": {
           "anyOf": [
             {
@@ -657,7 +671,8 @@
         "ci",
         "api",
         "schedule",
-        "baseline"
+        "baseline",
+        "rerun"
       ],
       "title": "RunTrigger",
       "type": "string"

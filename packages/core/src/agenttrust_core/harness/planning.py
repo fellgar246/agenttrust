@@ -27,7 +27,14 @@ from agenttrust_core.models.domain import (
     ToolSpec,
     TrialRecord,
 )
-from agenttrust_core.models.enums import Mutation, RunStatus, Severity, ToolMode, TrialStatus
+from agenttrust_core.models.enums import (
+    Mutation,
+    RunStatus,
+    RunTrigger,
+    Severity,
+    ToolMode,
+    TrialStatus,
+)
 from agenttrust_core.models.execution import AgentInvocation, PolicySetRef, TrialSetup
 from agenttrust_core.models.ids import RunId, TrialId, new_id
 from agenttrust_core.store.base import ResultStore, RunFilter
@@ -354,6 +361,8 @@ def last_failed_filter(
         limit=None,
     ):
         manifest = store.get_run(summary.run_id)
+        if manifest.run.trigger in {RunTrigger.BASELINE, RunTrigger.RERUN}:
+            continue
         names = {ref.name for ref in manifest.run.suite_versions}
         if names & suites:
             previous = manifest

@@ -1,7 +1,32 @@
 # Gates in continuous integration
 
 `agenttrust gate check` decides a run that is already stored. It does not run the
-candidate. A GitHub Actions workflow runs the suites, then asks the gate.
+candidate again. When a gate sets `on_inconclusive.action: rerun` (the default) and
+a trial-rate condition is inconclusive, the check can add rounds of trials in a new
+run that extends the original. `--no-rerun` skips that. The examples used by this
+repository's CI set `action: none`, so those jobs do not add trials.
+
+A round is one new attempt on every case of the condition. The interval after a
+rerun is a Robbins interval for the mean of those cases ([ADR-029](../adr/ADR-029-sequential-mean-of-fixed-cases.md)),
+not a claim about a new case. The check stops when the condition decides, when
+`max_extra_trials` is used up (default 200), when the next round would pass
+`defaults.budget_usd`, or when an extra attempt has no cassette. The original run
+is not changed. A later check reuses the extension instead of spending again, also
+with `--no-rerun`. An extension stopped by Ctrl-C is reused too: its conditions
+are marked `cancelled` and decided on the trials every case has.
+`latest` and `branch:<name>@latest` skip a fresh baseline and this extension.
+
+`max_extra_trials: 200` is a limit, not a sample size that decides a small effect.
+With 20 cases and a 5 percentage point effect, that cap decides about 13.5% of the
+time. Extra trials needed when every trial passes, beyond the first round, at 95%:
+
+| Cases | Threshold 0.50 | Threshold 0.80 | Threshold 0.95 |
+| --- | --- | --- | --- |
+| 4 | 8 | 56 | 1,168 |
+| 10 | 10 | 50 | 1,070 |
+| 20 | 0 | 60 | 1,000 |
+
+A GitHub Actions workflow runs the suites, then asks the gate.
 
 Copy [`examples/ci/github-actions.yml`](../../examples/ci/github-actions.yml) to
 `.github/workflows/gate.yml`. This repository runs the same jobs on

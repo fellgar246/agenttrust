@@ -5,6 +5,22 @@ before 1.0, a minor version may change a contract, and its notes say so.
 
 ## Unreleased
 
+### Gates
+
+- `gate check` can add trials when `on_inconclusive.action` is `rerun` (the default)
+  and a trial-rate condition in interval mode is inconclusive. The extra trials go
+  in one new run that extends the original. The condition is then decided by a
+  Robbins interval for the mean of those cases. `--no-rerun` skips the extra trials.
+  A second check reuses the extension, also with `--no-rerun`, and one stopped by
+  Ctrl-C is marked `cancelled`. `latest` and `branch:<name>@latest` skip a
+  fresh baseline and this extension.
+- **Contract:** `run-manifest.v1` gains optional `extends` and the trigger value
+  `rerun`. A manifest written before these fields still loads. `extends` is set
+  only when `trigger` is `rerun`.
+- **Contract:** `gate-decision.v1` gains optional `extension_run_id`, `extra_trials`
+  and `extra_cost_usd`, and each condition gains optional `rerun_stop`,
+  `extra_trials` and `extra_rounds`. Decisions written before these fields still load.
+
 ### Runs
 
 - `agenttrust run --resume <run_id>` continues a run that was interrupted, cancelled,

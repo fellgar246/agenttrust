@@ -49,6 +49,8 @@ class RunUpdate(ATModel):
     """Drop ``stop_reason``. A stored null is otherwise left as it is."""
     clear_finished_at: bool = False
     """Drop ``finished_at`` while a resumed run is open again."""
+    planned_trials: int | None = None
+    """Replaces the stored planned count, so a later round is part of the same run."""
 
 
 class RunFilter(ATModel):

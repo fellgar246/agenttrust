@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Annotated, Literal, Self
 
 from pydantic import Field, FiniteFloat, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
-from agenttrust_core.models.base import ATModel, Sha256Digest, Slug, UtcDatetime
+from agenttrust_core.models.base import ATModel, Money, Sha256Digest, Slug, UtcDatetime
 from agenttrust_core.models.domain._common import NonEmptyStr, NonNegativeInt, check_interval
 from agenttrust_core.models.enums import ConditionOutcome, GateResult, Severity
 from agenttrust_core.models.ids import (
@@ -17,6 +18,17 @@ from agenttrust_core.models.ids import (
     GateOverrideId,
     RunId,
 )
+
+RerunStop = Literal[
+    "decided",
+    "max_extra_trials",
+    "budget_exhausted",
+    "cassette_missing",
+    "trial_error",
+    "not_rerunnable",
+    "cancelled",
+]
+"""Why a gate rerun stopped adding trials to a condition."""
 
 
 class ConditionResult(ATModel):
@@ -29,6 +41,12 @@ class ConditionResult(ATModel):
     outcome: ConditionOutcome
     reason: str | None = None
     evidence_refs: tuple[str, ...] = ()
+    rerun_stop: RerunStop | None = None
+    """Why a rerun stopped changing this condition. Empty when the condition was not rerun."""
+    extra_trials: NonNegativeInt = 0
+    """Trials the rerun added for this condition, including ones that did not count."""
+    extra_rounds: NonNegativeInt = 0
+    """Extra rounds after the original run. A round is one new trial on every case."""
 
     @model_validator(mode="after")
     def _interval_is_ordered(self) -> Self:
@@ -156,6 +174,12 @@ class GateDecision(ATModel):
     platform_findings: tuple[FindingCount, ...] = ()
     """Platform finding codes in this run, without their evidence."""
     warnings: tuple[str, ...] = ()
+    extension_run_id: RunId | None = None
+    """The run that holds the extra trials. Empty when the check added none."""
+    extra_trials: NonNegativeInt = 0
+    """Trials in ``extension_run_id``. Zero when there is no extension."""
+    extra_cost_usd: Money = Decimal(0)
+    """What those trials cost, agents and judges together."""
     inputs_digest: Sha256Digest
     """Digest of the run, baseline, experiment and config hashes that decided this."""
     signature: str | None = None

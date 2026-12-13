@@ -9,8 +9,8 @@
       "security-baseline": "sha256:137988a78f56fd94b545ece9c7bbb23ba92d60fd21cbf262fa48cbfc5cc79e08"
     },
     "gates": {
-      "production": "sha256:5a66069b6dac8aeaf4f3725092b6ddc94c8b225bccdbf1cce16428c14cad8d01",
-      "staging": "sha256:4e25271ae5dfd1d1ced4e1e7e0521add9a2b9f5e23888f743a210122c3f115d9"
+      "production": "sha256:adcf1153b291e1bbe5cdd2013e4bcffd69f22c1f9c3a917b682eadf36d6d9158",
+      "staging": "sha256:0253f657b4158173461a60fa7dbc2e90c3fb0d80b76c2fadb1acec0615425d33"
     },
     "policy_sets": {
       "default": "sha256:e9bcee6c600365180ac0659893cb1b62e4df2fdbba6f624f4a20eda1ad4eace4"

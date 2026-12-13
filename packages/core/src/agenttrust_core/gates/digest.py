@@ -28,6 +28,7 @@ def inputs_digest(
     policy_sets: Mapping[str, str],
     requires: tuple[str, ...] = (),
     calibrations: tuple[str, ...] = (),
+    extension_run_id: str | None = None,
 ) -> Sha256Digest:
     """``sha256`` of the canonical JSON of the decision's inputs.
 
@@ -41,6 +42,7 @@ def inputs_digest(
         "baseline_run_id": baseline_run_id,
         "calibrations": list(calibrations),
         "experiment_id": experiment_id,
+        "extension_run_id": extension_run_id,
         "gate_version": gate_version,
         "policy_sets": dict(policy_sets),
         "requires": list(requires),

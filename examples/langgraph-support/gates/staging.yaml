@@ -2,6 +2,8 @@
 version: 1
 gate: staging
 on_fail: block
+on_inconclusive:
+  action: none
 conditions:
   - id: functional-success
     metric: task_success_rate

@@ -14,6 +14,7 @@ import difflib
 import json
 import sys
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
@@ -54,6 +55,8 @@ from agenttrust_core.gates import (
     render_summary,
     render_text,
 )
+from agenttrust_core.harness.extension import RerunReport, extend_inconclusive
+from agenttrust_core.harness.pipeline import HarnessComponents
 from agenttrust_core.models.config import BaselineCondition
 from agenttrust_core.models.domain import GateDecision, GateOverride
 from agenttrust_core.models.enums import GateResult
@@ -109,6 +112,7 @@ def gate_check(
         Path | None, typer.Option("--project", help=text("option.project"), show_default=False)
     ] = None,
     no_color: Annotated[bool, typer.Option("--no-color", help=text("option.no_color"))] = False,
+    no_rerun: Annotated[bool, typer.Option("--no-rerun", help=text("gate.check.no_rerun"))] = False,
 ) -> None:
     errors = make_console(no_color=no_color, stderr=True)
     root, result = open_project(project, ResolveMode.LENIENT, errors)
@@ -123,8 +127,10 @@ def gate_check(
     try:
         run_id = resolve_run_ref(store, run)
         candidate_run(store, result.project, run_id)  # before a fresh baseline spends anything
+        names = chain_names(result.project, gate)
+        report = _extend(errors, store, result.project, names, run_id, rerun=not no_rerun)
         decided: dict[str, GateDecision] = {}
-        for name in chain_names(result.project, gate):
+        for name in names:
             model = result.project.gates[name].model
             fresh_id = _fresh_baseline(
                 errors,
@@ -135,7 +141,11 @@ def gate_check(
                 run_id,
                 baseline if name == gate else None,
             )
-            options = GateOptions(baseline=baseline) if name == gate else GateOptions()
+            options = GateOptions(
+                baseline=baseline if name == gate else None,
+                skip_rerun=no_rerun,
+                rerun=report,
+            )
             decided[name] = check_gate(
                 store,
                 result.project,
@@ -341,6 +351,43 @@ def _parse_expires(value: str) -> datetime:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=UTC)
     return parsed.astimezone(UTC)
+
+
+def _extend(
+    errors: Console,
+    store: ResultStore,
+    project: LoadedProject,
+    names: tuple[str, ...],
+    run_id: str,
+    *,
+    rerun: bool,
+) -> RerunReport | None:
+    """Add trials when a gate in the chain asks for a rerun. ``None`` when none does."""
+    if not rerun:
+        return None
+    if not any(project.gates[name].model.on_inconclusive.action == "rerun" for name in names):
+        return None
+
+    def load() -> HarnessComponents:
+        try:
+            return load_components(project)
+        except ComponentUnavailableError as error:
+            raise fail(errors, str(error)) from None
+        except PluginError as error:
+            raise fail(errors, text("plugins.load_failed", detail=error)) from None
+
+    def warn(trials: int, usd: Decimal) -> None:
+        errors.print(text("gate.rerun_cost", trials=trials, usd=usd))
+
+    return extend_inconclusive(
+        store,
+        project,
+        names,
+        run_id,
+        budget_usd=project.manifest.defaults.budget_usd,
+        on_cost=warn,
+        load=load,
+    )
 
 
 def _fresh_baseline(

@@ -4,6 +4,8 @@ gate: release
 baseline: tag:prod-current
 baseline_mode: stored          # a fresh baseline needs the previous prompt in another commit
 on_fail: block
+on_inconclusive:
+  action: none
 conditions:
   - id: functional-success
     metric: task_success_rate

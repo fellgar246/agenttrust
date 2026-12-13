@@ -10,7 +10,7 @@ from experiment_runs import TrialSpec, make_run, persist
 
 from agenttrust_core.gates import GateOptions, check_gate
 from agenttrust_core.gates.interval import suggested_note, uses_interval
-from agenttrust_core.gates.rules import POINT_MODE_WARNING, RERUN_WARNING, TOO_FEW_CASES
+from agenttrust_core.gates.rules import POINT_MODE_WARNING, TOO_FEW_CASES
 from agenttrust_core.gates.values import Observed
 from agenttrust_core.harness.metrics import aggregate
 from agenttrust_core.models.config.gate import GateFile, ThresholdCondition, ZeroToleranceCondition
@@ -34,7 +34,7 @@ def test_one_case_is_decided_by_the_point(tmp_path: Path) -> None:
     assert condition.ci_low is None
     assert condition.reason is not None
     assert TOO_FEW_CASES in condition.reason
-    assert RERUN_WARNING not in decision.warnings
+    assert not any("not available" in warning for warning in decision.warnings)
 
 
 def test_the_same_run_and_gate_produce_the_same_interval(tmp_path: Path) -> None:
@@ -67,7 +67,7 @@ def test_a_crossing_interval_stays_inconclusive_and_names_a_rerun(tmp_path: Path
     assert condition.ci_low == pytest.approx(wilson_interval(6, 6, 0.95)[0])
     assert condition.ci_high == pytest.approx(1.0)
     assert condition.outcome is ConditionOutcome.PASS
-    assert RERUN_WARNING not in decision.warnings
+    assert not any("not available" in warning for warning in decision.warnings)
 
     gate = _gate(ThresholdCondition(id="success", metric="task_success_rate", op=">=", value=0.8))
 
@@ -90,7 +90,7 @@ def test_a_crossing_interval_stays_inconclusive_and_names_a_rerun(tmp_path: Path
     assert found.outcome is ConditionOutcome.INCONCLUSIVE
     assert crossing.result is GateResult.INCONCLUSIVE
     assert crossing.blocked is True
-    assert RERUN_WARNING in crossing.warnings
+    assert not any("not available" in warning for warning in crossing.warnings)
     assert found.reason is not None
     assert "suggested cases" in found.reason
 
@@ -114,7 +114,7 @@ def test_warn_on_inconclusive_does_not_block(tmp_path: Path) -> None:
     )
     assert decision.result is GateResult.INCONCLUSIVE
     assert decision.blocked is False
-    assert RERUN_WARNING in decision.warnings
+    assert not any("not available" in warning for warning in decision.warnings)
 
 
 def test_a_percentile_interval_contains_the_observed_latency(tmp_path: Path) -> None:
@@ -151,7 +151,7 @@ def test_a_request_without_a_rerun_does_not_claim_one(tmp_path: Path) -> None:
     )
     assert decision.result is GateResult.INCONCLUSIVE
     assert decision.blocked is True
-    assert RERUN_WARNING not in decision.warnings
+    assert not any("not available" in warning for warning in decision.warnings)
 
 
 def test_point_mode_and_counts_and_equality_ignore_the_interval(tmp_path: Path) -> None:

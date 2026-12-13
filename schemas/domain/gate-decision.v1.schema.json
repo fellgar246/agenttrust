@@ -182,6 +182,20 @@
           "title": "Expected",
           "type": "string"
         },
+        "extra_rounds": {
+          "default": 0,
+          "description": "Extra rounds after the original run. A round is one new trial on every case.",
+          "minimum": 0,
+          "title": "Extra Rounds",
+          "type": "integer"
+        },
+        "extra_trials": {
+          "default": 0,
+          "description": "Trials the rerun added for this condition, including ones that did not count.",
+          "minimum": 0,
+          "title": "Extra Trials",
+          "type": "integer"
+        },
         "id": {
           "minLength": 1,
           "title": "Id",
@@ -226,6 +240,28 @@
           ],
           "default": null,
           "title": "Reason"
+        },
+        "rerun_stop": {
+          "anyOf": [
+            {
+              "enum": [
+                "decided",
+                "max_extra_trials",
+                "budget_exhausted",
+                "cassette_missing",
+                "trial_error",
+                "not_rerunnable",
+                "cancelled"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Why a rerun stopped changing this condition. Empty when the condition was not rerun.",
+          "title": "Rerun Stop"
         }
       },
       "required": [
@@ -357,6 +393,33 @@
       "default": null,
       "description": "Comparison used by `compare: baseline` conditions. Empty when there are none.",
       "title": "Experiment Id"
+    },
+    "extension_run_id": {
+      "anyOf": [
+        {
+          "pattern": "^run_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The run that holds the extra trials. Empty when the check added none.",
+      "title": "Extension Run Id"
+    },
+    "extra_cost_usd": {
+      "default": "0",
+      "description": "What those trials cost, agents and judges together.",
+      "title": "Extra Cost Usd",
+      "type": "string"
+    },
+    "extra_trials": {
+      "default": 0,
+      "description": "Trials in `extension_run_id`. Zero when there is no extension.",
+      "minimum": 0,
+      "title": "Extra Trials",
+      "type": "integer"
     },
     "findings": {
       "default": [],

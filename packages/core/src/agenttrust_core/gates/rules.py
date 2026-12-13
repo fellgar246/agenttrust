@@ -25,11 +25,9 @@ from agenttrust_core.models.metrics import COUNT_METRICS, StandardMetric
 
 POINT_MODE_WARNING = "point decision mode is meant for local development"
 TOO_FEW_CASES = "too few cases for an interval"
-RERUN_WARNING = "adaptive rerun is not available yet; applying on_inconclusive.then"
 
 __all__ = [
     "POINT_MODE_WARNING",
-    "RERUN_WARNING",
     "TOO_FEW_CASES",
     "aggregate_result",
     "decide_regression",

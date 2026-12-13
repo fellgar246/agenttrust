@@ -298,14 +298,20 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         # gate
         "gate.help": "Decide whether a stored run passes a quality gate.",
         "gate.check.help": (
-            "Decide a stored run against a gate. Does not execute the candidate. "
+            "Decide a stored run against a gate. Does not re-run the candidate. "
+            "When on_inconclusive.action is rerun, an inconclusive trial-rate "
+            "condition can add trials in a new run. --no-rerun skips that. "
             "Exit code 0 when the decision does not block, 1 when it blocks, "
             "2 when the gate, the run or the baseline cannot be used."
         ),
         "gate.check.gate": "Name of the gate, the gate field of its file.",
         "gate.check.run": (
             "Run to decide: an id, run:<id>, latest, tag:<name> or branch:<name>@latest. "
-            "Default: latest."
+            "latest skips a fresh baseline and a gate extension. Default: latest."
+        ),
+        "gate.check.no_rerun": (
+            "Do not add trials when a condition is inconclusive. "
+            "Trials a previous check added are still used."
         ),
         "gate.check.baseline": "Baseline reference. Replaces the baseline written in the gate.",
         "gate.check.format": "Output format: 'text' for people, 'json' for the stored decision.",
@@ -315,6 +321,9 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "gate.no_project": "the project did not load, so the gate cannot be checked",
         "gate.fresh_cost": (
             "a fresh baseline re-runs the baseline and about doubles the cost of the candidate"
+        ),
+        "gate.rerun_cost": (
+            "an inconclusive condition may add up to {trials} trials, about {usd} USD"
         ),
         "gate.override.help": (
             "Record an override for a stored decision. The decision stays as it was. "

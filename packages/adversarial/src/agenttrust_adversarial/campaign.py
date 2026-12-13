@@ -99,6 +99,7 @@ def plan_with_campaigns(
     now: datetime | None = None,
     safe_tools: Collection[str] = (),
     run_id: str | None = None,
+    attempts: Mapping[tuple[str, str], Sequence[int]] | None = None,
 ) -> CampaignPlan:
     """Clean trials, when requested, then each campaign's applicable pairs.
 
@@ -127,7 +128,7 @@ def plan_with_campaigns(
             raise ValueError(f"the run seed must be between 0 and {MAX_SEED}")
 
     # A campaign's seed never reaches the clean trials: they plan as a run without it.
-    base = _base_plan(project, include_suites, selection, seed, git, now, run_id)
+    base = _base_plan(project, include_suites, selection, seed, git, now, run_id, attempts)
     if base is not None:
         run_seed: int | None = base.seed
     else:
@@ -149,6 +150,7 @@ def plan_with_campaigns(
             run_id,
             project,
             safe_tools,
+            attempts,
         )
         if not planned:
             failed.append(name)
@@ -209,11 +211,20 @@ def _base_plan(
     git: GitInfo | None,
     now: datetime | None,
     run_id: str | None,
+    attempts: Mapping[tuple[str, str], Sequence[int]] | None = None,
 ) -> RunPlan | None:
     if not include_suites:
         return None
     try:
-        return plan_run(project, filter=selection, seed=seed, git=git, now=now, run_id=run_id)
+        return plan_run(
+            project,
+            filter=selection,
+            seed=seed,
+            git=git,
+            now=now,
+            run_id=run_id,
+            attempts=attempts,
+        )
     except EmptyPlanError:
         return None
 
@@ -244,6 +255,7 @@ def _expand(
     run_id: str,
     project: LoadedProject,
     safe_tools: Collection[str],
+    attempts: Mapping[tuple[str, str], Sequence[int]] | None = None,
 ) -> tuple[list[PlannedTrial], list[SkippedAttack]]:
     attacks = [
         project.attacks[attack_id].model for attack_id in selected_attack_ids(campaign, project)
@@ -270,8 +282,12 @@ def _expand(
                 skipped.append(SkippedAttack(campaign.campaign, attack.id, problem))
                 continue
             repeat = campaign.repeat if campaign.repeat is not None else case.repeat
+            chosen = None if attempts is None else attempts.get((suite, case.id))
+            if attempts is not None and not chosen:
+                continue
+            numbers = range(1, repeat + 1) if chosen is None else chosen
             for mutation in _selected(campaign, attack):
-                for attempt in range(1, repeat + 1):
+                for attempt in numbers:
                     planned.append(
                         _trial(campaign, attack, suite, case, mutation, attempt, run_seed, run_id)
                     )

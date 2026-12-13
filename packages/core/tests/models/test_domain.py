@@ -261,6 +261,13 @@ def test_run_never_stores_interrupted_status() -> None:
         _run(status=RunStatus.INTERRUPTED)
 
 
+def test_extends_belongs_only_to_a_rerun() -> None:
+    with pytest.raises(ValidationError, match="a rerun extends another run"):
+        _run(trigger="rerun")
+    with pytest.raises(ValidationError, match="extends is set only when trigger is rerun"):
+        _run(extends=new_id("run"))
+
+
 def test_trial_counts_cannot_exceed_total() -> None:
     with pytest.raises(ValidationError):
         d.TrialCounts(total=2, passed=2, failed=1)

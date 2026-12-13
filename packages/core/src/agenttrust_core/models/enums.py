@@ -117,6 +117,8 @@ class RunTrigger(StrEnum):
     SCHEDULE = "schedule"
     BASELINE = "baseline"
     """A fresh baseline re-run for one candidate."""
+    RERUN = "rerun"
+    """Extra trials for an inconclusive gate, continuing another run's attempts."""
 
 
 class GateResult(StrEnum):

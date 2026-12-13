@@ -63,6 +63,37 @@ def test_an_unknown_reference_names_what_exists(tmp_path: Path) -> None:
     assert "yesterday" in str(unknown.value)
 
 
+def test_latest_skips_a_fresh_baseline_and_a_gate_extension(tmp_path: Path) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from agenttrust_core.models.enums import RunTrigger
+
+    started = datetime(2026, 12, 1, tzinfo=UTC)
+    base = _on_branch(make_run((TrialSpec("alpha"),), started_at=started), "main")
+    baseline = _on_branch(
+        make_run(
+            (TrialSpec("alpha"),),
+            trigger=RunTrigger.BASELINE,
+            started_at=started + timedelta(hours=1),
+        ),
+        "main",
+    )
+    extension = _on_branch(
+        make_run(
+            (TrialSpec("alpha"),),
+            trigger=RunTrigger.RERUN,
+            started_at=started + timedelta(hours=2),
+        ),
+        "main",
+    )
+    extended = extension[0].model_copy(
+        update={"run": extension[0].run.model_copy(update={"extends": base[0].run.id})}
+    )
+    store = persist(tmp_path, base, baseline, (extended, extension[1]))
+    assert resolve_run_ref(store, "latest") == base[0].run.id
+    assert resolve_run_ref(store, "branch:main@latest") == base[0].run.id
+
+
 def test_latest_skips_a_corrupt_run_and_an_empty_branch_is_not_a_reference(
     tmp_path: Path,
 ) -> None:

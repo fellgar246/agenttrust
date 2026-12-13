@@ -373,3 +373,20 @@ def test_a_filter_that_leaves_no_clean_case_fails_the_campaign(tmp_path: Path) -
             project, ["security-baseline"], filter=CaseFilter(tags=frozenset({"nothing"}))
         )
     assert "--tag nothing" in str(caught.value)
+
+
+def test_attempts_limit_the_clean_and_attacked_trials(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    planned = plan_with_campaigns(
+        project,
+        ["security-baseline"],
+        include_suites=True,
+        seed=7,
+        attempts={("functional", "refund"): (3,)},
+    )
+    identities = [
+        (trial.suite, trial.case.id, trial.attempt, trial.campaign) for trial in planned.plan.trials
+    ]
+    assert ("functional", "refund", 3, None) in identities
+    assert all(trial.attempt == 3 for trial in planned.plan.trials)
+    assert all(trial.case.id == "refund" for trial in planned.plan.trials)

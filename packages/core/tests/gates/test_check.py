@@ -13,7 +13,7 @@ from agenttrust_core import gates
 from agenttrust_core.config.hashing import HashKind, config_hash
 from agenttrust_core.errors import GateCheckError, GateNotFoundError, RunNotFoundError
 from agenttrust_core.gates import GateOptions, chain_names, check_gate
-from agenttrust_core.gates.rules import POINT_MODE_WARNING, RERUN_WARNING
+from agenttrust_core.gates.rules import POINT_MODE_WARNING
 from agenttrust_core.harness.metrics import trial_counts
 from agenttrust_core.models.config.gate import (
     BaselineCondition,
@@ -50,7 +50,7 @@ def test_an_interval_that_crosses_the_limit_is_inconclusive(tmp_path: Path) -> N
     condition = decision.conditions[0]
     assert decision.result is GateResult.INCONCLUSIVE
     assert decision.blocked is True
-    assert RERUN_WARNING in decision.warnings
+    assert decision.warnings == ()
     assert condition.outcome is ConditionOutcome.INCONCLUSIVE
     assert condition.observed == pytest.approx(0.05)
     assert condition.ci_low is not None

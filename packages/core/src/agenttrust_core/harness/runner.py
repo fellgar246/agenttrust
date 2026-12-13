@@ -67,6 +67,8 @@ class RunOptions(ATModel):
     trigger: RunTrigger = RunTrigger.LOCAL
     baseline_of: RunId | None = None
     """Set when this run is a fresh baseline of a candidate."""
+    extends: RunId | None = None
+    """Set when this run continues the attempts of another run."""
     unsafe_local: bool = False
     fail_fast: bool = False
     """Stop starting trials after the first ``failed`` or ``timeout`` trial."""
@@ -206,6 +208,7 @@ def start_run(
         status=RunStatus.RUNNING,
         trigger=options.trigger,
         baseline_of=options.baseline_of,
+        extends=options.extends,
         started_at=started,
         heartbeat_at=started,
         env=run_env(root=project.root),

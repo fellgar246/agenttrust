@@ -1,0 +1,202 @@
+"""``gate check`` adds trials for an inconclusive rate, then reuses them."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from project_files import MANIFEST, ProjectFactory
+from typer.testing import CliRunner
+
+from agenttrust_cli.main import app
+from agenttrust_core.config import LoadOptions, load_project_or_raise
+from agenttrust_core.harness.pipeline import HarnessComponents
+from agenttrust_core.harness.runner import RunOptions, execute_run
+from agenttrust_core.models.enums import RunStatus, RunTrigger
+from agenttrust_core.store import open_local_store
+from agenttrust_core.testing.fakes import (
+    FakeEvaluator,
+    FakeSandboxBackend,
+    NoPolicies,
+    ScriptedAgent,
+    ToolCall,
+)
+
+runner = CliRunner()
+GOOD = ScriptedAgent(tool_calls=(ToolCall("lookup_order", {"order_id": "1"}),))
+
+
+def _project(make_project: ProjectFactory) -> Path:
+    case = (
+        "    repeat: 3\n"
+        "    input: {messages: [{role: user, content: hi}]}\n"
+        "    expectations: [{type: tool_called, tool: lookup_order}]\n"
+    )
+    suite = "version: 1\nsuite: functional\ncases:\n" + "".join(
+        f"  - id: {name}\n{case}" for name in ("a", "b", "c", "d")
+    )
+    gate = (
+        "version: 1\ngate: release\n"
+        "on_inconclusive:\n  action: rerun\n  max_extra_trials: 80\n"
+        "conditions:\n  - id: success\n    metric: task_success_rate\n"
+        '    op: ">="\n    value: 0.8\n'
+    )
+    manifest = (
+        MANIFEST
+        + "sandbox: {profile: standard}\n"
+        + "suites:\n  - suites/functional.yaml\n"
+        + "gates:\n  - gates/release.yaml\n"
+    )
+    return make_project(
+        {
+            "agenttrust.yaml": manifest,
+            "suites/functional.yaml": suite,
+            "gates/release.yaml": gate,
+        }
+    )
+
+
+def _components(agent: object = GOOD) -> HarnessComponents:
+    return HarnessComponents(
+        sandbox=FakeSandboxBackend(agent),  # type: ignore[arg-type]
+        evaluator=FakeEvaluator(),
+        policies=NoPolicies(),
+    )
+
+
+def _base(root: Path) -> str:
+    project = load_project_or_raise(root, LoadOptions(environ={}, dotenv=False))
+    store = open_local_store(root, environ={})
+    manifest = execute_run(project, store, _components(), RunOptions(seed=7, concurrency=1))
+    return manifest.run.id
+
+
+def _check(root: Path, *args: str):
+    return runner.invoke(app, ["gate", "check", "release", "--project", str(root), *args])
+
+
+def test_a_gate_that_opts_out_is_not_extended(make_project: ProjectFactory) -> None:
+    root = _project(make_project)
+    path = root / "gates/release.yaml"
+    path.write_text(path.read_text().replace("action: rerun", "action: none"))
+    project = load_project_or_raise(root, LoadOptions(environ={}, dotenv=False))
+    from rich.console import Console
+
+    from agenttrust_cli.commands.gate import _extend
+
+    assert _extend(Console(), None, project, ("release",), "run_x", rerun=True) is None  # type: ignore[arg-type]
+
+
+@pytest.fixture
+def make_project(tmp_path: Path) -> ProjectFactory:
+    def make(files: dict[str, str]) -> Path:
+        for relative, content in files.items():
+            path = tmp_path / "project" / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+        return tmp_path / "project"
+
+    return make
+
+
+def test_gate_check_reruns_then_reuses_and_latest_stays_on_the_base(
+    make_project: ProjectFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("AGENTTRUST_HOME", raising=False)
+    monkeypatch.setattr(
+        "agenttrust_cli.commands.gate.load_components", lambda _project: _components()
+    )
+    root = _project(make_project)
+    run_id = _base(root)
+    skipped = _check(root, "--run", run_id, "--no-rerun", "--no-color")
+    assert skipped.exit_code == 1, skipped.output
+    assert "INCONCLUSIVE" in skipped.stdout
+    assert "may add up to" not in skipped.stdout
+
+    junit = root / "gate.xml"
+    summary = root / "gate.md"
+    decided = _check(
+        root,
+        "--run",
+        run_id,
+        "--format",
+        "json",
+        "--junit",
+        str(junit),
+        "--summary",
+        str(summary),
+        "--no-color",
+    )
+    assert decided.exit_code == 0, decided.output
+    assert "may add up to 80 trials" in decided.output
+    payload = json.loads(decided.stdout)
+    assert payload["result"] == "PASS"
+    assert payload["extra_trials"] > 0
+    assert payload["extension_run_id"]
+    assert "mean of these cases" in payload["conditions"][0]["reason"]
+    assert "<testcase" in junit.read_text(encoding="utf-8")
+    assert "Extension:" in summary.read_text(encoding="utf-8")
+
+    store = open_local_store(root, environ={})
+    extensions = [item for item in store.list_runs(limit=10) if item.trigger is RunTrigger.RERUN]
+    assert len(extensions) == 1
+    again = _check(root, "--run", run_id, "--format", "json", "--no-color")
+    assert again.exit_code == 0, again.output
+    assert json.loads(again.stdout)["extension_run_id"] == payload["extension_run_id"]
+    assert (
+        len([item for item in store.list_runs(limit=10) if item.trigger is RunTrigger.RERUN]) == 1
+    )
+
+    latest = _check(root, "--run", "latest", "--format", "json", "--no-color")
+    assert latest.exit_code == 0, latest.output
+    assert json.loads(latest.stdout)["run_id"] == run_id
+
+
+def test_ctrl_c_during_a_rerun_stores_no_decision(
+    make_project: ProjectFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("AGENTTRUST_HOME", raising=False)
+
+    def stop(_invocation: object) -> ScriptedAgent:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(
+        "agenttrust_cli.commands.gate.load_components", lambda _project: _components(stop)
+    )
+    root = _project(make_project)
+    run_id = _base(root)
+    interrupted = _check(root, "--run", run_id, "--no-color")
+    assert interrupted.exit_code == 130, interrupted.output
+    store = open_local_store(root, environ={})
+    extensions = [item for item in store.list_runs(limit=10) if item.trigger is RunTrigger.RERUN]
+    assert len(extensions) == 1
+    assert store.get_run(extensions[0].run_id).run.status is RunStatus.CANCELLED
+    assert list((root / ".agenttrust" / "gate-decisions").glob("*.json")) == []
+
+
+def test_a_runner_that_cannot_load_exits_2(
+    make_project: ProjectFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agenttrust_cli.components import COMPONENTS, ComponentUnavailableError
+    from agenttrust_core.errors import PluginError
+
+    monkeypatch.delenv("AGENTTRUST_HOME", raising=False)
+    root = _project(make_project)
+    run_id = _base(root)
+
+    def unavailable(_project: object) -> HarnessComponents:
+        raise ComponentUnavailableError(COMPONENTS[0])
+
+    monkeypatch.setattr("agenttrust_cli.commands.gate.load_components", unavailable)
+    missing = _check(root, "--run", run_id, "--no-color")
+    assert missing.exit_code == 2, missing.output
+    assert "not available" in missing.output
+
+    def plugin(_project: object) -> HarnessComponents:
+        raise PluginError("missing entry point")
+
+    monkeypatch.setattr("agenttrust_cli.commands.gate.load_components", plugin)
+    failed = _check(root, "--run", run_id, "--no-color")
+    assert failed.exit_code == 2, failed.output
+    assert "missing entry point" in failed.output

@@ -22,6 +22,11 @@ def render_text(decision: GateDecision) -> str:
     lines = [_condition_line(condition) for condition in decision.conditions]
     blocked = "yes" if decision.blocked else "no"
     lines.append(f"result {decision.result.value} blocked {blocked}")
+    if decision.extension_run_id is not None:
+        lines.append(
+            f"extension {decision.extension_run_id} "
+            f"trials {decision.extra_trials} cost {decision.extra_cost_usd}"
+        )
     lines.extend(_calibration_line(item) for item in decision.calibrations)
     return "\n".join(lines) + "\n"
 
@@ -63,6 +68,11 @@ def render_summary(decision: GateDecision, *, report_url: str | None = None) -> 
         )
         lines.append("")
     lines.append(f"Run: `{decision.run_id}`")
+    if decision.extension_run_id is not None:
+        lines.append(
+            f"Extension: `{decision.extension_run_id}` "
+            f"({decision.extra_trials} trials, {decision.extra_cost_usd} USD)"
+        )
     if decision.experiment_id is not None:
         lines.append(f"Experiment: `{decision.experiment_id}`")
     if report_url is not None:

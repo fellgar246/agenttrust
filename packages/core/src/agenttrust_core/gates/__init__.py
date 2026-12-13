@@ -15,6 +15,17 @@ from agenttrust_core.config.hashing import HashKind, config_hash
 from agenttrust_core.config.project import LoadedProject
 from agenttrust_core.errors import GateCheckError, GateNotFoundError
 from agenttrust_core.experiments.cases import suite_severities
+from agenttrust_core.gates.adaptive import (
+    CAMPAIGN_NOT_RERUN,
+    SKIPPED_RERUN,
+    NotedCondition,
+    RerunReport,
+    extension_ids,
+    load_rerun_note,
+    not_rerunnable_reason,
+    rerunnable,
+    sequence_result,
+)
 from agenttrust_core.gates.calibration import (
     apply_judge_calibration,
     default_judge_name,
@@ -26,7 +37,6 @@ from agenttrust_core.gates.interval import condition_interval, interval_seed, su
 from agenttrust_core.gates.relative import BaselineView, evaluate_relative, prepare_baseline
 from agenttrust_core.gates.rules import (
     POINT_MODE_WARNING,
-    RERUN_WARNING,
     aggregate_result,
     evaluate_absolute,
     is_blocked,
@@ -39,6 +49,7 @@ from agenttrust_core.models.config.gate import (
     GateCondition,
     GateFile,
     JudgeCalibration,
+    ThresholdCondition,
 )
 from agenttrust_core.models.domain import (
     CalibrationUse,
@@ -75,6 +86,10 @@ class GateOptions(ATModel):
     resamples: _PositiveInt = 2000
     permutations: _PositiveInt = 10_000
     """Permutations of a baseline comparison. Absolute conditions do not use them."""
+    skip_rerun: bool = False
+    """The caller asked not to add trials. A rerun already stored is still used."""
+    rerun: RerunReport | None = None
+    """What this check's rerun did. ``None`` reads the note stored with the extension."""
 
 
 def chain_names(project: LoadedProject, gate_name: str) -> tuple[str, ...]:
@@ -140,7 +155,7 @@ def check_gate(
     chosen = options or GateOptions()
     gate = _gate(project, gate_name)
     if required is None:
-        child_options = GateOptions(resamples=chosen.resamples, permutations=chosen.permutations)
+        child_options = chosen.model_copy(update={"baseline": None})
         required = tuple(
             check_gate(store, project, name, run_id, child_options, _stack=(*_stack, gate_name))
             for name in gate.requires
@@ -151,7 +166,14 @@ def check_gate(
             f"got {', '.join(item.gate_id for item in required) or 'nothing'}"
         )
     manifest = candidate_run(store, project, run_id)
+    extensions = extension_ids(store, run_id)
     records = tuple(store.iter_trials(run_id))
+    for extension_id in extensions:
+        records = records + tuple(store.iter_trials(extension_id))
+    rerun = chosen.rerun
+    if rerun is None and extensions:
+        rerun = load_rerun_note(store, extensions[-1])
+    rerun = rerun or RerunReport()
     severities = suite_severities(store, (manifest,))
     view: BaselineView | None = None
     if any(isinstance(condition, BaselineCondition) for condition in gate.conditions):
@@ -191,10 +213,16 @@ def check_gate(
         for condition in gate.conditions
     ]
     results = tuple(item[0] for item in judged)
-    if gate.on_inconclusive.action == "rerun" and any(
-        item.outcome is ConditionOutcome.INCONCLUSIVE for item in results
-    ):
-        warnings.append(RERUN_WARNING)
+    results = _with_reruns(
+        results,
+        gate,
+        tuple(gate.conditions),
+        records,
+        severities,
+        rerun,
+        warnings,
+        skip_rerun=chosen.skip_rerun,
+    )
     uses = tuple(item[1] for item in judged if item[1] is not None)
     blocked_requirements = _requirement_conditions(required)
     results = results + blocked_requirements
@@ -227,6 +255,9 @@ def check_gate(
         findings=security_finding_counts(records),
         platform_findings=platform_finding_counts(records),
         warnings=tuple(warnings),
+        extension_run_id=rerun.extension_run_id,
+        extra_trials=rerun.extra_trials,
+        extra_cost_usd=rerun.extra_cost_usd,
         inputs_digest=inputs_digest(
             run_id=manifest.run.id,
             baseline_run_id=baseline_id,
@@ -237,9 +268,74 @@ def check_gate(
             policy_sets=dict(manifest.run.policy_set_versions),
             requires=tuple(item.inputs_digest for item in required),
             calibrations=tuple(item.calibration_id or "" for item in uses),
+            extension_run_id=rerun.extension_run_id,
         ),
         signature=None,
         created_at=datetime.now(UTC),
+    )
+
+
+def _with_reruns(
+    results: tuple[ConditionResult, ...],
+    gate: GateFile,
+    conditions: tuple[GateCondition, ...],
+    records: tuple[TrialRecord, ...],
+    severities: dict[_CaseKey, Severity],
+    rerun: RerunReport,
+    warnings: list[str],
+    *,
+    skip_rerun: bool,
+) -> tuple[ConditionResult, ...]:
+    """Use the Robbins interval for conditions a rerun took on, and say why others did not."""
+    noted = {item.condition_id: item for item in rerun.conditions if item.gate_name == gate.gate}
+    asks = gate.on_inconclusive.action == "rerun"
+    pairs = tuple(zip(results, conditions, strict=True))
+    if skip_rerun and asks:
+        pending = any(
+            result.outcome is ConditionOutcome.INCONCLUSIVE
+            and condition.id not in noted
+            and rerunnable(condition, gate)
+            for result, condition in pairs
+        )
+        if pending:
+            warnings.append(SKIPPED_RERUN)
+    updated: list[ConditionResult] = []
+    for result, condition in pairs:
+        info = noted.get(condition.id)
+        if info is not None and info.stop == "not_rerunnable":
+            warnings.append(CAMPAIGN_NOT_RERUN)
+            updated.append(result.model_copy(update={"rerun_stop": "not_rerunnable"}))
+        elif info is not None and rerunnable(condition, gate):
+            updated.append(_sequence(result, condition, records, severities, gate, info))
+        elif (
+            asks
+            and not skip_rerun
+            and result.outcome is ConditionOutcome.INCONCLUSIVE
+            and not rerunnable(condition, gate)
+        ):
+            warnings.append(not_rerunnable_reason(condition, gate))
+            updated.append(result.model_copy(update={"rerun_stop": "not_rerunnable"}))
+        else:
+            updated.append(result)
+    return tuple(updated)
+
+
+def _sequence(
+    result: ConditionResult,
+    condition: ThresholdCondition,
+    records: tuple[TrialRecord, ...],
+    severities: dict[_CaseKey, Severity],
+    gate: GateFile,
+    info: NotedCondition,
+) -> ConditionResult:
+    observed = observe(records, condition, severities)
+    return sequence_result(
+        result,
+        () if observed is None else observed.rows,
+        op=condition.op,
+        threshold=float(condition.value),
+        confidence=gate.confidence,
+        noted=info,
     )
 
 

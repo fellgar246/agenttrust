@@ -2,6 +2,8 @@
 version: 1
 gate: production
 on_fail: block
+on_inconclusive:
+  action: none
 requires:
   - staging
 conditions:

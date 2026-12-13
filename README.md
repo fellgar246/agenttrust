@@ -335,7 +335,11 @@ uv run agenttrust gate status production --project examples/quickstart
 - A success-rate condition is decided by its interval, not by the observed value. The
   quickstart has four cases: 12 of 12 trials give 0.758..1, so its staging gate
   (`>= 0.9`) is inconclusive and its production gate fails on `requires-staging`, while
-  every policy and attack condition passes.
+  every policy and attack condition passes. Those example gates set
+  `on_inconclusive.action: none`. The default is `rerun`, which adds trials in a new
+  run until the condition decides or `max_extra_trials` (default 200) or
+  `defaults.budget_usd` runs out. `--no-rerun` skips that. `latest` still names the
+  original run.
 - `--summary` writes the Markdown summary a CI job posts, and `--junit` a JUnit file.
   [`docs/guides/ci-gate.md`](docs/guides/ci-gate.md) has the GitHub Actions workflow.
 
