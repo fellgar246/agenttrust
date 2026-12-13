@@ -141,6 +141,7 @@ pythonpath = [
     "packages/core/tests/reporting",
     "packages/core/tests/evaluators",
     "packages/core/tests/attacks",
+    "packages/core/tests/stats",
     "packages/adversarial/tests",
     "packages/cli/tests",
     "packages/sandbox/tests",
