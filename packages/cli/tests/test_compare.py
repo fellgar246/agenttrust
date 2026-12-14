@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import shutil
+import stat
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -535,3 +537,201 @@ def test_an_experiment_without_a_frontier_prints_none_and_notes_are_listed(
         CostQualityFrontier(points=(), notes=("run x has no cost_per_task_usd",)), console
     )
     assert "run x has no cost_per_task_usd" in output.getvalue()
+
+
+def test_html_comparison_requires_an_output_path(tmp_path: Path) -> None:
+    code, output = _compare(tmp_path, "--format", "html", "latest", "latest")
+    assert code == 2
+    assert text("compare.output_required") in output
+    assert "Traceback" not in output
+
+
+def test_compare_writes_full_html_for_multiple_candidates(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    baseline = _traced(
+        _attacked(
+            make_run((_spec("lost"), _spec("unchanged"), _spec("only-baseline"))),
+            {(): (2, 4), (("vector", "tool_result"),): (2, 4)},
+        ),
+        {1: _span("1", '<script>"baseline step"</script>')},
+    )
+    candidate = _traced(
+        _attacked(
+            make_run(
+                (
+                    _spec("lost", status=TrialStatus.FAILED),
+                    _spec("lost", attempt=2, status=TrialStatus.FAILED),
+                    _spec("unchanged"),
+                    _spec("only-candidate"),
+                )
+            ),
+            {(): (1, 4)},
+        ),
+        {1: _span("2", "first_candidate_tool")},
+    )
+    later = _traced(
+        make_run((_spec("lost"), _spec("unchanged"))),
+        {1: _span("3", "second_candidate_tool")},
+    )
+    ids = (baseline[0][0].run.id, candidate[0][0].run.id, later[0][0].run.id)
+    persist(project, baseline[0], candidate[0], later[0])
+    store = open_local_store(project)
+    store.set_tag("before-change", ids[0])
+    for traced in (baseline, candidate, later):
+        _write(store, traced)
+    target = tmp_path / "comparison.html"
+    code, output = _compare(
+        project,
+        "--format",
+        "html",
+        "--output",
+        str(target),
+        "--case",
+        "smoke/lost",
+        "--min-effect",
+        "5",
+        "tag:before-change",
+        *ids[1:],
+    )
+
+    assert code == 0, output
+    assert str(target) in output
+    html = target.read_text(encoding="utf-8")
+    for anchor in ("overview", "metrics", "security", "cases", "frontier", "trajectory", "limits"):
+        assert f'id="{anchor}"' in html
+        assert f'href="#{anchor}"' in html
+    assert all(run_id in html for run_id in ids)
+    assert len(store.list_experiments()) == 1
+    assert not (project / "comparison.html").exists()
+    assert "before-change" in html
+    assert "Minimum effect 5 pp" in html
+    assert "Regressions (1)" in html
+    assert "Unchanged (1)" in html
+    assert "Only in baseline" in html
+    assert "only-candidate" in html
+    assert "Adjusted p" in html
+    assert "Vector: tool_result" in html
+    assert "Cost per task" in html
+    assert "Dominated by" in html
+    assert "first candidate" in html
+    assert "first_candidate_tool" in html
+    assert "second_candidate_tool" not in html
+    assert "Content-Security-Policy" in html
+    assert "<script" not in html
+    assert "&lt;script&gt;&#34;baseline step&#34;&lt;/script&gt;" in html
+    assert SENTINEL not in html
+
+
+def test_html_comparison_from_a_lenient_project_handles_empty_sections(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    (project / "agenttrust.yaml").write_text("project: [", encoding="utf-8")
+    baseline, candidate = (make_run((_spec("steady"),)) for _ in range(2))
+    persist(project, baseline, candidate)
+    target = tmp_path / "empty.html"
+    code, output = _compare(
+        project,
+        "--format",
+        "html",
+        "--output",
+        str(target),
+        "--case",
+        "steady",
+        baseline[0].run.id,
+        candidate[0].run.id,
+    )
+    assert code == 0, output
+    html = target.read_text(encoding="utf-8")
+    assert "1 paired" in html
+    assert "Regressions (0)" in html
+    assert "No cases in this group." in html
+    assert 'id="security"' not in html
+    assert "No comparable steps were recorded for this attempt." in html
+
+
+@pytest.mark.parametrize("output_format", ["text", "json"])
+def test_compare_file_matches_stdout(tmp_path: Path, output_format: str) -> None:
+    project = _project(tmp_path)
+    ids = _runs(project)
+    code, stdout = _compare(project, "--format", output_format, *ids)
+    assert code == 0, stdout
+    destination = tmp_path / f"comparison.{output_format}"
+    destination.write_text("previous content", encoding="utf-8")
+    code, output = _compare(project, "--format", output_format, "--output", str(destination), *ids)
+    assert code == 0, output
+    assert str(destination) in output
+    written = destination.read_text(encoding="utf-8")
+    umask = os.umask(0)
+    os.umask(umask)
+    assert stat.S_IMODE(destination.stat().st_mode) == 0o666 & ~umask
+    if output_format == "json":
+        from_file, from_stdout = json.loads(written), json.loads(stdout)
+        for data in (from_file, from_stdout):
+            data.pop("id")
+            data.pop("created_at")
+        assert from_file == from_stdout
+    else:
+        assert written == stdout
+
+
+def test_compare_rejects_an_unwritable_destination(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    ids = _runs(project)
+    destination = tmp_path / "report-directory"
+    destination.mkdir()
+    before = set(tmp_path.iterdir())
+    code, output = _compare(project, "--format", "html", "--output", str(destination), *ids)
+    assert code == 2
+    assert "cannot write" in output
+    assert "Traceback" not in output
+    assert set(tmp_path.iterdir()) == before
+    assert destination.is_dir()
+
+
+@pytest.mark.parametrize(
+    ("output_format", "existing"), [("html", False), ("html", True), ("text", True), ("json", True)]
+)
+def test_compare_does_not_publish_an_escaped_known_secret(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output_format: str, existing: bool
+) -> None:
+    project = _project(tmp_path)
+    loaded = 'orchid <"lantern"> passphrase'
+    monkeypatch.setenv("SUPPORT_TOKEN", loaded)
+    monkeypatch.setenv("SHORT_TOKEN", "&")
+    config = project / "agenttrust.yaml"
+    original = config.read_text(encoding="utf-8")
+    config.write_text(
+        original.replace(
+            "      max_tokens: 2048\n",
+            "      max_tokens: 2048\n      tag: ${SUPPORT_TOKEN}${SHORT_TOKEN}\n",
+        ),
+        encoding="utf-8",
+    )
+    baseline = _traced(make_run((_spec("alpha"),)), {1: _span("1", loaded)})
+    candidate = _traced(make_run((_spec("alpha"),)), {1: _span("2", "lookup_order")})
+    persist(project, baseline[0], candidate[0])
+    store = open_local_store(project)
+    _write(store, baseline)
+    _write(store, candidate)
+    destination = tmp_path / f"comparison.{output_format}"
+    if existing:
+        destination.write_text("previous content", encoding="utf-8")
+    code, output = _compare(
+        project,
+        "--format",
+        output_format,
+        "--output",
+        str(destination),
+        "--case",
+        "alpha",
+        baseline[0][0].run.id,
+        candidate[0][0].run.id,
+    )
+
+    assert code == 2, output
+    assert f"{destination}:" in output
+    assert "possible secret (secret)" in output
+    assert loaded not in output
+    if existing:
+        assert destination.read_text(encoding="utf-8") == "previous content"
+    else:
+        assert not destination.exists()

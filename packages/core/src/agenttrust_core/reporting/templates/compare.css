@@ -1,0 +1,44 @@
+.compare-report .report__main { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.compare-report header, .compare-report section { grid-template-columns: minmax(0, 1fr); }
+.compare-report .at-id { white-space: normal; overflow-wrap: anywhere; }
+.compare-report .at-table th[scope="row"] { color: var(--text-primary); }
+.compare-report .at-table th[scope="row"] > code.at-id { white-space: nowrap; overflow-wrap: normal; }
+.compare-report .at-table th, .compare-report .at-table td { padding-block: var(--space-2); }
+.compare-report .at-table caption { text-align: left; margin-bottom: var(--space-2); }
+.compare-report .cmp-detail { display: block; }
+.compare-report .table-wrap:focus-visible,
+.compare-report summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.compare-report .cmp-method, .compare-report .cmp-runs { margin: 0; }
+.compare-report dd { margin: 0; }
+.compare-report .cmp-method dt, .compare-report .cmp-runs dt { font-weight: 500; color: var(--text-primary); }
+.compare-report .cmp-runs { display: flex; flex-wrap: wrap; gap: var(--space-4); }
+.compare-report .cmp-runs > div { border-inline-start: 1px solid var(--border); padding-inline-start: var(--space-3); }
+.compare-report .cmp-headline { gap: var(--space-3); }
+.compare-report .cmp-pair { display: grid; gap: var(--space-4); grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.compare-report .cmp-interval { width: 100%; max-width: 240px; overflow: visible; }
+.compare-report .cmp-axis { stroke: var(--gridline); }
+.compare-report .cmp-range { fill: none; stroke: var(--text-secondary); }
+.compare-report .cmp-point { fill: var(--text-primary); }
+.compare-report .cmp-frontier { margin: 0; max-width: 464px; }
+.compare-report .cmp-frontier svg { display: block; width: 100%; }
+.compare-report .cmp-plot-label { fill: var(--text-secondary); font-size: 12px; }
+.compare-report .cmp-mark { fill: var(--surface-1); stroke: var(--text-primary); stroke-width: 2px; }
+.compare-report .cmp-mark.is-frontier { fill: var(--text-primary); }
+.compare-report .cmp-empty { padding: var(--space-3) var(--space-4); border: 1px dashed var(--border); border-radius: var(--radius-lg); color: var(--text-secondary); }
+.compare-report h4 { margin: 0 0 var(--space-2); font-weight: 600; font-size: 14px; }
+.compare-report .cmp-plan { padding: var(--space-3) var(--space-4); background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.compare-report ul { margin: 0; padding-inline-start: var(--space-6); }
+.compare-report summary { min-height: 32px; cursor: pointer; }
+.compare-report summary h4 { display: inline; }
+.compare-report .cmp-steps { table-layout: fixed; }
+.compare-report .cmp-steps th[scope="col"]:last-child { width: 25%; }
+.compare-report .cmp-attempt h3 { margin-bottom: var(--space-2); }
+@media (max-width: 720px) { .compare-report .cmp-pair { grid-template-columns: minmax(0, 1fr); } }
+@media print {
+  .compare-report .report__main { display: block; max-width: none; padding: 0; }
+  .compare-report header, .compare-report section { display: block; margin-block: var(--space-4); }
+  .compare-report h2, .compare-report h3, .compare-report h4 { break-after: avoid; }
+  .compare-report .table-wrap { overflow: visible; margin-block: var(--space-2); }
+  .compare-report .at-table td { white-space: normal; }
+  .compare-report tr, .compare-report .cmp-headline { break-inside: avoid; }
+}

@@ -2,19 +2,24 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from enum import StrEnum
+from io import StringIO
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Annotated
 
 import typer
 from pydantic import ValidationError
 from rich.console import Console
+from rich.text import Text
 
 from agenttrust_cli.components import ComponentUnavailableError, load_components
 from agenttrust_cli.messages import text
 from agenttrust_cli.output import EXIT_OK, display_path, fail, make_console
 from agenttrust_cli.projects import open_project
+from agenttrust_cli.publish import publish_check, refuse_secrets
 from agenttrust_core.config import ResolveMode
 from agenttrust_core.errors import (
     CompareError,
@@ -41,16 +46,20 @@ from agenttrust_core.models.domain import (
 )
 from agenttrust_core.models.enums import CaseChange, CaseState, MinEffectRepeatsStatus
 from agenttrust_core.models.metrics import StandardMetric
+from agenttrust_core.reporting.compare_html import render_compare_html
 from agenttrust_core.stats import DEFAULT_CONFIDENCE
 from agenttrust_core.store import open_local_store
 from agenttrust_core.store.layout import store_root
 
 __all__ = ["compare"]
 
+_NEW_FILE_MODE = 0o666
+
 
 class OutputFormat(StrEnum):
     TEXT = "text"
     JSON = "json"
+    HTML = "html"
 
 
 def compare(
@@ -62,6 +71,9 @@ def compare(
     output_format: Annotated[
         OutputFormat, typer.Option("--format", help=text("compare.format"))
     ] = OutputFormat.TEXT,
+    output: Annotated[
+        Path | None, typer.Option("--output", help=text("compare.output"), show_default=False)
+    ] = None,
     confidence: Annotated[
         float, typer.Option("--confidence", help=text("compare.confidence"))
     ] = DEFAULT_CONFIDENCE,
@@ -81,6 +93,8 @@ def compare(
     no_color: Annotated[bool, typer.Option("--no-color", help=text("option.no_color"))] = False,
 ) -> None:
     errors = make_console(no_color=no_color, stderr=True)
+    if output_format is OutputFormat.HTML and output is None:
+        raise fail(errors, text("compare.output_required"))
     effect_fraction = None if min_effect is None else min_effect / 100
     if effect_fraction is not None and not 0 < effect_fraction <= 1:
         raise fail(errors, text("compare.bad_min_effect"))
@@ -123,9 +137,28 @@ def compare(
         trajectory = None
         if case is not None:
             suite, case_id = _case(experiment, case)
+            # A fresh baseline replaces the stored one, so steps follow the metrics.
             trajectory = diff_case_trajectories(
-                store, baseline_id, candidate_ids[0], suite=suite, case_id=case_id
+                store, experiment.baseline_run_id, candidate_ids[0], suite=suite, case_id=case_id
             )
+        if output_format is OutputFormat.HTML:
+            data = render_compare_html(
+                experiment,
+                tuple(store.get_run(run_id).run for run_id in experiment.run_ids),
+                tags=store.list_tags(),
+                trajectory=trajectory,
+            )
+        elif output_format is OutputFormat.JSON:
+            payload = trajectory if trajectory is not None else experiment
+            data = (payload.model_dump_json(indent=2) + "\n").encode()
+        elif output is not None:
+            buffer = StringIO()
+            console = Console(file=buffer, color_system=None, highlight=False, soft_wrap=True)
+            _print_text(experiment, trajectory, console)
+            data = buffer.getvalue().encode()
+        else:
+            _print_text(experiment, trajectory, make_console(no_color=no_color))
+            raise typer.Exit(EXIT_OK)
     except ValidationError:
         raise fail(errors, text("compare.bad_confidence")) from None
     except (
@@ -140,15 +173,46 @@ def compare(
         path = error.filename or directory
         raise fail(errors, text("error.unreadable", path=path, reason=error.strerror)) from None
 
-    if output_format is OutputFormat.JSON:
-        payload = trajectory if trajectory is not None else experiment
-        sys.stdout.write(payload.model_dump_json(indent=2) + "\n")
+    if output is None:
+        sys.stdout.write(data.decode())
     else:
-        console = make_console(no_color=no_color)
-        _print(experiment, console)
-        if trajectory is not None:
-            _print_trajectory(trajectory, console)
+        check = publish_check(
+            result.project, errors, escaped_html=output_format is OutputFormat.HTML
+        )
+        try:
+            refuse_secrets(check, data, output, errors)
+            _replace_output(output, data)
+        except OSError as error:
+            raise fail(
+                errors, text("error.unwritable", path=output, reason=error.strerror)
+            ) from None
+        make_console(no_color=no_color).print(
+            Text(text("report.written", path=display_path(output)))
+        )
     raise typer.Exit(EXIT_OK)
+
+
+def _replace_output(destination: Path, data: bytes) -> None:
+    with NamedTemporaryFile(dir=destination.parent, delete_on_close=False) as temporary:
+        temporary.write(data)
+        temporary.close()
+        # Match a plain write: the temporary file starts owner-only.
+        Path(temporary.name).chmod(_NEW_FILE_MODE & ~_umask())
+        Path(temporary.name).replace(destination)
+
+
+def _umask() -> int:
+    current = os.umask(0)
+    os.umask(current)
+    return current
+
+
+def _print_text(
+    experiment: Experiment, trajectory: CaseTrajectoryDiff | None, console: Console
+) -> None:
+    _print(experiment, console)
+    if trajectory is not None:
+        _print_trajectory(trajectory, console)
 
 
 def _print(experiment: Experiment, console: Console) -> None:

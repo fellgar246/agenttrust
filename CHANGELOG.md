@@ -7,6 +7,12 @@ before 1.0, a minor version may change a contract, and its notes say so.
 
 ### Experiments
 
+- `compare --format html --output <path>` exports a standalone report with paired
+  metrics, case changes, the cost–quality frontier and step differences when
+  `--case` is set. `compare --output` checks HTML, text and JSON for possible
+  secrets before replacing the destination.
+- `compare --fresh --case` compares the case's steps with the fresh baseline, the
+  same run as the metrics. It used the stored baseline before.
 - `compare --min-effect` estimates paired cases at the current repeats and repeats
   per side at the current cases for a requested change in a paired rate. It uses
   percentage points and targets 80% power at the unadjusted alpha.

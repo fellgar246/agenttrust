@@ -1,6 +1,7 @@
 """Check a file the CLI writes for others before it is written.
 
-``report --output``, ``gate check --summary``/``--junit`` and ``benchmark run --output``
+``report --output``, ``compare --output``, ``gate check --summary``/``--junit`` and
+``benchmark run --output``
 write files that leave the machine: a CI artifact, a job summary, a pull request
 comment. Each one is scanned first, with the project's redaction settings and the
 exact values of the secrets it loads. A possible secret stops the command with exit
@@ -13,6 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from markupsafe import escape
 from rich.console import Console
 from rich.text import Text
 
@@ -26,7 +28,7 @@ from agenttrust_core.redaction.detectors import (
 )
 from agenttrust_core.redaction.layered import RedactionRules
 from agenttrust_core.redaction.scan import scan_text
-from agenttrust_core.redaction.values import Redactor
+from agenttrust_core.redaction.values import MIN_REDACTED_LENGTH, Redactor
 
 __all__ = ["PublishCheck", "publish_check", "refuse_secrets"]
 
@@ -39,8 +41,12 @@ class PublishCheck:
     known: Redactor | None = None
 
 
-def publish_check(project: LoadedProject | None, errors: Console) -> PublishCheck:
+def publish_check(
+    project: LoadedProject | None, errors: Console, *, escaped_html: bool = False
+) -> PublishCheck:
     """The project's redaction rules and loaded secrets, or the built-in detectors.
+
+    Escaped HTML also recognizes the forms emitted by the template autoescaper.
 
     Raises:
         typer.Exit: a redaction detector the project lists cannot be loaded (exit 2).
@@ -51,6 +57,14 @@ def publish_check(project: LoadedProject | None, errors: Console) -> PublishChec
         redactor = redactor_for(project)
     except (DetectorNotInstalledError, DetectorWithoutFindError) as error:
         raise fail(errors, text("traces.detector", name=error.name)) from None
+    if escaped_html:
+        redactor.values.add(
+            *(
+                str(escape(value))
+                for value in project.secrets.values()
+                if len(value) >= MIN_REDACTED_LENGTH
+            )
+        )
     return PublishCheck(rules=redactor.rules, known=redactor.values or None)
 
 

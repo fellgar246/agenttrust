@@ -415,9 +415,10 @@ uv run agenttrust compare tag:before latest
   `campaign security-baseline ran different attacks or settings in baseline and candidate`.
 - A run is named by its id, `latest`, `tag:<name>` or `branch:<name>@latest`.
   `agenttrust tag set` names a run, and a tagged run is never deleted by `gc`.
-- `--case <suite/id>` shows that case's trajectories side by side; `--format json`
-  prints the stored experiment. Exit code `0` when the comparison is stored, even with
-  regressions, `2` when a run cannot be used.
+- `--case <suite/id>` shows that case's trajectories side by side. `--format json`
+  prints the trajectory when `--case` is set and the experiment otherwise. Exit
+  code `0` means the comparison was stored, even with regressions. Exit code `2`
+  means the comparison or export could not complete.
 - `agenttrust drift` compares the two latest scheduled runs (or `--earlier` and
   `--later`) to see whether the agent moved over time.
 
@@ -440,6 +441,19 @@ that adjusts for multiple primary metrics can require larger samples. The
 experiment JSON stores `min_effect` as a fraction of one (`0.05` for 5 pp)
 and includes `cases_for_min_effect`, `repeats_for_min_effect` and
 `min_effect_repeats_status` on eligible metric differences.
+
+Export a self-contained comparison report with metrics, case changes and the
+cost–quality frontier. Use `--case` to include the step comparison with the
+first candidate.
+
+```bash
+uv run agenttrust compare tag:before latest --min-effect 5 \
+  --format html --output comparison.html
+```
+
+HTML requires `--output`. Text and JSON also accept `--output`, and print to
+stdout by default. The CLI scans the report for possible secrets before writing
+the file.
 
 ## Revisit, scan and clean up results
 

@@ -275,7 +275,9 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "compare.candidate": (
             "Candidate run, in the same forms as the baseline. Repeat for several."
         ),
-        "compare.format": "Output format: 'text' for people, 'json' for the stored experiment.",
+        "compare.format": "Output format: 'text', 'json', or a standalone 'html' report.",
+        "compare.output": "Write the checked comparison to this path. Required for HTML.",
+        "compare.output_required": "--format html requires --output PATH.",
         "compare.confidence": "Confidence level of the intervals, between 0 and 1.",
         "compare.min_effect": (
             "Plan for a minimum effect in percentage points (greater than 0, at most 100)."

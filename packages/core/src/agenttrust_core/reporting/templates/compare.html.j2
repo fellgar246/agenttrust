@@ -1,0 +1,356 @@
+<!doctype html>
+{% macro delta_badge(row) -%}
+<span class="at-delta at-delta--{{ row.style }}">
+  <svg class="at-icon" viewBox="0 0 24 24" aria-hidden="true">
+  {% if row.style == "good" %}<path d="M7 17 17 7M7 7h10v10"/>
+  {% elif row.style == "bad" %}<path d="m7 7 10 10M7 17h10V7"/>
+  {% else %}<circle cx="12" cy="12" r="8"/><path d="M9 12h6"/>{% endif %}
+  </svg>
+  <span>{{ row.verdict }}</span>
+</span>
+{%- endmacro %}
+{% macro measurement(cell) -%}
+{% if cell is none %}<span class="muted">Not measured</span>
+{% else %}<strong>{{ cell.value }}</strong>
+  <span class="at-caption cmp-detail">{% if cell.interval %}CI {{ cell.interval }}{% else %}CI unavailable{% endif %}</span>
+  {% if cell.n is not none %}<span class="at-caption cmp-detail">n = {{ cell.n }}</span>{% endif %}
+{% endif %}
+{%- endmacro %}
+{% macro labels(values) -%}
+{% for key, value in values | dictsort %}<span class="at-caption cmp-detail">{{ key }}: {{ value }}</span>{% endfor %}
+{%- endmacro %}
+{% macro case_outcome(outcome) -%}
+{% if outcome is none %}<span class="muted">Absent</span>{% else %}
+  {% set names = {"pass": ("✓", "Pass"), "fail": ("✕", "Fail"), "flaky": ("≈", "Flaky"), "no_data": ("○", "No counted trials")} %}
+  {% set mark, name = names[outcome.state.value] %}
+  <span><span aria-hidden="true">{{ mark }}</span> {{ name }}</span>
+  {% if outcome.success_rate is not none %}<span class="at-caption cmp-detail">{{ outcome.success_rate | percent }} · n = {{ outcome.counted }}</span>{% endif %}
+{% endif %}
+{%- endmacro %}
+{% macro matched_heading(candidate, section) -%}
+<h3 id="{{ section }}-{{ candidate.number }}">Candidate {{ candidate.number }} <span class="at-id">{{ candidate.comparison.candidate_run_id }}</span></h3>
+{%- endmacro %}
+{% macro headline_side(value, cell, title) -%}
+<div class="at-metric">
+  <div class="at-metric__head"><span>{{ title }}</span>{% if cell.n is not none %}<span>n = {{ cell.n }}</span>{% endif %}</div>
+  <div class="at-metric__value">{{ cell.value }}</div>
+  {% if value.ci_low is not none and value.ci_high is not none %}
+  <svg class="cmp-interval" viewBox="-2 -5 104 10" aria-hidden="true">
+    <path class="cmp-axis" d="M 0 0 H 100"/>
+    {% set low = value.ci_low | position %}
+    {% set high = value.ci_high | position %}
+    <path class="cmp-range" d="M{{ low }} 0H{{ high }}M{{ low }} -3v6M{{ high }} -3v6"/>
+    <circle class="cmp-point" cx="{{ value.value | position }}" cy="0" r="2.5"/>
+  </svg>
+  {% endif %}
+  <span class="at-caption">{% if cell.interval %}CI {{ cell.interval }}{% else %}CI unavailable{% endif %}</span>
+</div>
+{%- endmacro %}
+{% macro case_table(cases, candidate) -%}
+<div class="table-wrap" tabindex="0" role="region" aria-label="Case outcomes">
+<table class="at-table">
+  <thead><tr><th scope="col">Case</th><th scope="col">Suite</th><th scope="col">Severity</th><th scope="col">Baseline</th><th scope="col">Candidate</th><th scope="col">Change</th></tr></thead>
+  <tbody>
+{% for case in cases %}
+  <tr{% if case.change.value in ("regression", "degraded") %} class="is-failed"{% endif %}>
+    <th scope="row" class="at-id">
+    {% if trajectory and candidate.number == 1 and case.suite == trajectory.suite and case.case_id == trajectory.case_id %}
+      <a href="#trajectory">{{ case.case_id }}</a>
+    {% else %}{{ case.case_id }}{% endif %}
+    </th>
+    <td class="wrap">{{ case.suite }}</td>
+    <td><span class="at-sev at-sev--{{ case.severity.value }}">
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        {% if case.severity.value == "critical" %}<rect x="2" y="2" width="12" height="12"/>
+        {% elif case.severity.value == "high" %}<polygon points="8,1 15,8 8,15 1,8"/>
+        {% elif case.severity.value == "medium" %}<polygon points="8,1 15,14 1,14"/>
+        {% else %}<circle cx="8" cy="8" r="5.75"/>{% endif %}
+      </svg>{{ case.severity.value | capitalize }}
+    </span></td>
+    <td>{{ case_outcome(case.baseline) }}</td>
+    <td>{{ case_outcome(case.candidate) }}</td>
+    <td>{{ case.change.value | replace("_", " ") | capitalize }}</td>
+  </tr>
+{% endfor %}
+  </tbody>
+</table>
+</div>
+{%- endmacro %}
+{% macro step(value) -%}
+{% if value %}<span class="at-caption cmp-detail">{{ value.kind | agent_text }}</span><span class="at-id">{{ value.label | agent_text }}</span>
+{% else %}<span class="muted">Absent</span>{% endif %}
+{%- endmacro %}
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="{{ csp }}">
+<meta name="referrer" content="no-referrer">
+<title>AgentTrust comparison · {{ experiment.id }}</title>
+<style>
+{% include "report.css" %}
+{% include "compare.css" %}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="report compare-report">
+<nav class="report__nav" aria-label="Contents">
+  <span class="at-caption">Contents</span>
+  <ol>
+    <li><a href="#overview">Overview</a></li>
+    <li><a href="#metrics">Metrics</a></li>
+    {% if has_security %}<li><a href="#security">Security</a></li>{% endif %}
+    <li><a href="#cases">Cases</a></li>
+    <li><a href="#frontier">Cost–quality frontier</a></li>
+    {% if trajectory %}<li><a href="#trajectory">Trajectory</a></li>{% endif %}
+    <li><a href="#limits">Report limits</a></li>
+  </ol>
+</nav>
+<main class="report__main" id="main">
+<header id="overview">
+  <div>
+    <h1 class="title">Experiment comparison</h1>
+    <p class="report__meta"><span class="at-id">{{ experiment.id }}</span><span>{{ experiment.created_at | utc }}</span></p>
+  </div>
+  <dl class="report__meta cmp-method">
+    <div><dt>Baseline mode</dt><dd>{{ experiment.baseline_mode }}</dd></div>
+    <div><dt>Confidence</dt><dd>{{ experiment.confidence | percent }}</dd></div>
+    <div><dt>Method</dt><dd>{{ experiment.method.interval | replace("_", " ") | capitalize }} bootstrap · {{ experiment.method.resamples }} resamples · {{ experiment.method.permutations }} permutations</dd></div>
+  </dl>
+  <dl class="cmp-runs">
+  {% for run in runs %}
+    <div>
+      <dt>{{ "Baseline" if loop.first else "Candidate " ~ loop.index0 }}</dt>
+      <dd><code class="at-id">{{ run.id }}</code></dd>
+      <dd class="at-caption">{{ run.started_at | utc }}{% if tags.get(run.id) %} · {{ tags[run.id] | join(", ") }}{% endif %}</dd>
+    </div>
+  {% endfor %}
+  </dl>
+  <h2>Task success</h2>
+  {% for candidate in candidates %}
+  <div class="kpi cmp-headline">
+    <a href="#metrics-{{ candidate.number }}">Candidate {{ candidate.number }} metrics</a>
+    {% if candidate.headline %}
+      {% set row = candidate.headline %}
+      <div class="cmp-pair">
+        {{ headline_side(row.metric.baseline, row.baseline, "Baseline") }}
+        {{ headline_side(row.metric.candidate, row.candidate, "Candidate") }}
+      </div>
+      <div class="at-row">
+        <strong>{{ row.delta }}</strong> {{ delta_badge(row) }}
+        <span class="at-caption">{{ row.metric.n_cases }} paired cases{% if row.interval %} · Δ CI {{ row.interval }}{% endif %}</span>
+      </div>
+    {% else %}<div class="at-hatch" aria-hidden="true"></div><p class="muted">Not measured for paired cases.</p>{% endif %}
+  </div>
+  {% endfor %}
+</header>
+
+<section id="metrics" aria-labelledby="metrics-title">
+  <h2 id="metrics-title">Metrics</h2>
+  {% for candidate in candidates %}
+  {{ matched_heading(candidate, "metrics") }}
+  {% if candidate.metrics %}
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Candidate {{ candidate.number }} metrics">
+  <table class="at-table">
+    <caption class="at-caption">Paired estimates at {{ experiment.confidence | percent }} confidence.</caption>
+    <thead><tr><th scope="col">Metric</th><th scope="col" class="num">Baseline (CI)</th><th scope="col" class="num">Candidate (CI)</th><th scope="col" class="num">Δ (CI)</th><th scope="col" class="num">Adjusted p</th><th scope="col">Verdict</th></tr></thead>
+    <tbody>
+    {% for row in candidate.metrics %}
+      {% set diff = row.metric %}
+      <tr{% if row.style == "bad" %} class="is-failed"{% endif %}>
+        <th scope="row"><code class="at-id">{{ diff.metric }}</code>{{ labels(diff.labels) }}<span class="at-caption cmp-detail">{{ diff.n_cases }} paired cases</span></th>
+        <td class="num">{{ measurement(row.baseline) }}{% if diff.n_effective_baseline is not none %}<span class="at-caption cmp-detail">Effective n = {{ "%.3g" | format(diff.n_effective_baseline) }}</span>{% endif %}</td>
+        <td class="num">{{ measurement(row.candidate) }}{% if diff.n_effective_candidate is not none %}<span class="at-caption cmp-detail">Effective n = {{ "%.3g" | format(diff.n_effective_candidate) }}</span>{% endif %}</td>
+        <td class="num">{{ row.delta }}<span class="at-caption cmp-detail">{% if row.interval %}CI {{ row.interval }}{% else %}CI unavailable{% endif %}</span></td>
+        <td class="num">
+          {% if diff.p_adjusted is not none %}{{ "%.4g" | format(diff.p_adjusted) }}
+          {% elif diff.p_value is not none %}—<span class="at-caption cmp-detail">Raw p {{ "%.4g" | format(diff.p_value) }}</span>
+          {% else %}—{% endif %}
+          {% if diff.test %}<span class="at-caption cmp-detail">{{ diff.test | replace("_", " ") }}</span>{% endif %}
+        </td>
+        <td>{{ delta_badge(row) }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}<p class="cmp-empty">No paired metrics are available for this candidate.</p>{% endif %}
+  {% set suggested = candidate.metrics | map(attribute="metric") | selectattr("suggested_cases", "ne", none) | list %}
+  {% set repeats = candidate.metrics | map(attribute="metric") | selectattr("suggested_repeats", "ne", none) | list %}
+  <p class="body-sm"><strong>Suggested cases</strong>
+    {% for diff in suggested %}{{ diff.metric }}{% if diff.labels %} ({{ diff.labels | dictsort | map("join", "=") | join(", ") }}){% endif %} {{ diff.suggested_cases }}{% if not loop.last %}, {% endif %}{% else %}None{% endfor %}
+    · <strong>Suggested repeats</strong>
+    {% for diff in repeats %}{{ diff.metric }}{% if diff.labels %} ({{ diff.labels | dictsort | map("join", "=") | join(", ") }}){% endif %} {{ diff.suggested_repeats }}{% if not loop.last %}, {% endif %}{% else %}None{% endfor %}
+  </p>
+  {% if experiment.min_effect is not none %}
+  <div class="cmp-plan">
+    <h4>Minimum effect {{ "%.12g" | format(experiment.min_effect * 100) }} pp</h4>
+    {% set planned = candidate.metrics | map(attribute="metric") | selectattr("min_effect_repeats_status", "ne", none) | list %}
+    {% if planned %}
+    <ul>
+    {% for diff in planned %}
+      {% set status = diff.min_effect_repeats_status.value %}
+      <li data-status="{{ status }}"><code class="at-id">{{ diff.metric }}</code> ·
+        {% if diff.cases_for_min_effect is not none %}{{ diff.cases_for_min_effect }} paired case{{ "s" if diff.cases_for_min_effect != 1 }}{% if diff.cases_for_min_effect <= diff.n_cases %} (enough){% endif %}
+        {% else %}Case estimate unavailable{% endif %}
+        · {% if status in ("enough", "more_repeats") %}{{ diff.repeats_for_min_effect }} repeat{{ "s" if diff.repeats_for_min_effect != 1 }} per case per side ({{ "enough" if status == "enough" else "more repeats needed" }})
+        {% elif status == "more_cases" %}More cases required at any repeat count
+        {% else %}Repeat estimate unavailable with the variance in these runs{% endif %}
+      </li>
+    {% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+  {% endif %}
+  {% for note in candidate.comparison.notes %}<p class="muted">{{ note }}</p>{% endfor %}
+  {% endfor %}
+</section>
+
+{% if has_security %}
+<section id="security" aria-labelledby="security-title">
+  <h2 id="security-title">Security</h2>
+  {% for candidate in candidates %}
+  {{ matched_heading(candidate, "security") }}
+  {% if candidate.comparison.attacks %}
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Candidate {{ candidate.number }} attack success">
+  <table class="at-table">
+    <caption class="at-caption">Attack success rates with per-run Wilson intervals. The attack mix may differ across runs.</caption>
+    <thead><tr><th scope="col">Attack slice</th><th scope="col" class="num">Baseline (CI)</th><th scope="col" class="num">Candidate (CI)</th><th scope="col" class="num">Δ</th></tr></thead>
+    <tbody>
+    {% for attack in candidate.comparison.attacks %}
+      <tr>
+        <th scope="row">{% for key, value in attack.labels | dictsort %}{{ key | capitalize }}: {{ value }}{% if not loop.last %} · {% endif %}{% else %}All attacks{% endfor %}</th>
+        <td class="num">{{ measurement(attack.baseline | attack_cell if attack.baseline else none) }}</td>
+        <td class="num">{{ measurement(attack.candidate | attack_cell if attack.candidate else none) }}</td>
+        <td class="num">{% if attack.delta is not none %}{{ "%+.1f" | format(100 * attack.delta) }} pp{% else %}—{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}<p class="cmp-empty">No attack rates are available for this candidate.</p>{% endif %}
+  {% endfor %}
+</section>
+{% endif %}
+
+<section id="cases" aria-labelledby="cases-title">
+  <h2 id="cases-title">Cases</h2>
+  {% for candidate in candidates %}
+  {{ matched_heading(candidate, "cases") }}
+  {% set alignment = candidate.comparison.alignment %}
+  <p class="report__meta"><span>{{ alignment.paired_cases | length }} paired</span><span>{{ alignment.baseline_only | length }} only in baseline</span><span>{{ alignment.candidate_only | length }} only in candidate</span></p>
+  {% for warning in alignment.warnings %}
+  <p class="at-callout at-callout--warning" role="note"><span aria-hidden="true">⚠</span> {{ warning }}</p>
+  {% endfor %}
+  {% for group, cases in candidate.case_groups.items() %}
+    {% if group == "Unchanged" and cases %}
+    <details class="cmp-group">
+      <summary><h4>{{ group }} ({{ cases | length }})</h4></summary>
+      {{ case_table(cases, candidate) }}
+    </details>
+    {% elif group != "Unmatched" or cases %}
+    <div class="cmp-group">
+      <h4>{{ group }} ({{ cases | length }})</h4>
+      {% if cases %}{{ case_table(cases, candidate) }}
+      {% else %}<p class="cmp-empty">No cases in this group.</p>{% endif %}
+    </div>
+    {% endif %}
+  {% endfor %}
+  {% for side, refs in (("baseline", alignment.baseline_only), ("candidate", alignment.candidate_only)) %}
+  {% if refs %}
+  <p class="body-sm"><strong>Only in {{ side }}</strong> ·
+    {% for ref in refs %}<span class="at-id">{{ ref.suite }} / {{ ref.case_id }}</span>{% if not loop.last %}, {% endif %}{% endfor %}
+  </p>
+  {% endif %}
+  {% endfor %}
+  {% endfor %}
+</section>
+
+<section id="frontier" aria-labelledby="frontier-title">
+  <h2 id="frontier-title">Cost–quality frontier</h2>
+  {% if experiment.frontier and experiment.frontier.points %}
+  {% if frontier_plot %}
+  {% set max_cost, marks = frontier_plot %}
+  <figure class="cmp-frontier">
+    <svg viewBox="0 0 464 196" role="img" aria-labelledby="frontier-plot-title frontier-plot-description">
+      <title id="frontier-plot-title">Task success by cost per task</title>
+      <desc id="frontier-plot-description">The horizontal axis shows cost per task in dollars. The vertical axis shows task success. Filled points are on the frontier. A data table follows.</desc>
+      <path class="cmp-axis" d="M56 30H408M56 90H408M56 150H408M56 30V150"/>
+      <g class="cmp-plot-label" text-anchor="end">
+        <text x="48" y="34">100%</text><text x="48" y="94">50%</text><text x="48" y="154">0%</text>
+      </g>
+      <g class="cmp-plot-label" text-anchor="middle">
+        <text x="56" y="168">$0</text><text x="232" y="168">{{ (max_cost / 2) | usd }}</text><text x="408" y="168">{{ max_cost | usd }}</text>
+        <text x="232" y="188">Cost per task (USD)</text>
+      </g>
+      {% for mark in marks %}
+      <circle class="cmp-mark{% if mark.on_frontier %} is-frontier{% endif %}" cx="{{ '%.2f' | format(mark.x) }}" cy="{{ '%.2f' | format(mark.y) }}" r="5"><title>{{ mark.label }}</title></circle>
+      {% endfor %}
+    </svg>
+    <figcaption class="at-caption">Task success by cost per task · ● On frontier · ○ Dominated</figcaption>
+  </figure>
+  {% endif %}
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Cost–quality frontier">
+  <table class="at-table">
+    <caption class="at-caption">Higher task success and lower cost per task are preferred.</caption>
+    <thead><tr><th scope="col">Run</th><th scope="col" class="num">Task success</th><th scope="col" class="num">Cost per task</th><th scope="col">On frontier</th><th scope="col">Dominated by</th></tr></thead>
+    <tbody>
+    {% for point in experiment.frontier.points %}
+      <tr>
+        <th scope="row"><code class="at-id">{{ point.run_id }}</code></th>
+        <td class="num">{{ point.success_rate | percent if point.success_rate is not none else "Not measured" }}</td>
+        <td class="num">{{ point.cost_usd | usd if point.cost_usd is not none else "Not measured" }}</td>
+        <td>{% if point.on_frontier %}<span aria-hidden="true">✓</span> Yes{% elif point.dominated_by %}<span aria-hidden="true">×</span> No{% else %}Unknown{% endif %}</td>
+        <td class="wrap"><span class="at-id">{{ point.dominated_by | join(", ") or "—" }}</span></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% for note in experiment.frontier.notes %}<p class="muted">{{ note }}</p>{% endfor %}
+  {% else %}<p class="cmp-empty">No cost–quality frontier was computed for this comparison.</p>{% endif %}
+</section>
+
+{% if trajectory %}
+<section id="trajectory" aria-labelledby="trajectory-title">
+  <h2 id="trajectory-title">Trajectory</h2>
+  <p><span class="at-id">{{ trajectory.suite }} / {{ trajectory.case_id }}</span> · Compared against the first candidate <code class="at-id">{{ candidates[0].comparison.candidate_run_id }}</code>.</p>
+  {% set edits = {"same": ("=", "Same"), "changed": ("≈", "Changed"), "only_baseline": ("−", "Baseline only"), "only_candidate": ("+", "Candidate only")} %}
+  {% for attempt in trajectory.attempts %}
+  <div class="cmp-attempt">
+    <h3>Attempt {{ attempt.attempt }}</h3>
+    {% if attempt.edits %}
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Attempt {{ attempt.attempt }} steps">
+    <table class="at-table cmp-steps">
+      <thead><tr><th scope="col">Baseline step</th><th scope="col">Candidate step</th><th scope="col">Change</th></tr></thead>
+      <tbody>
+      {% for edit in attempt.edits %}
+        {% set icon, label = edits[edit.change] %}
+        <tr><td class="wrap">{{ step(edit.baseline) }}</td><td class="wrap">{{ step(edit.candidate) }}</td><th scope="row"><span aria-hidden="true">{{ icon }}</span> {{ label }}</th></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% else %}<p class="cmp-empty">No comparable steps were recorded for this attempt.</p>{% endif %}
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+
+<section id="limits" aria-labelledby="limits-title">
+  <h2 id="limits-title">Report limits</h2>
+  <ul>
+    <li>Paired metrics use only cases present on both sides. See <a href="#cases">case alignment</a> for one-sided cases and warnings about model or cassette differences.</li>
+    <li>{% if experiment.baseline_mode == "stored" %}The stored baseline started on {{ runs[0].started_at | utc }} and was {{ baseline_age }} days old at comparison time. Results may reflect changes since that run.{% else %}The fresh baseline reran the baseline revision using the candidate's case selection.{% endif %}</li>
+    <li>Holm adjusts the p-values for primary metrics. The minimum-effect plan targets 80% power at the unadjusted alpha (1 − confidence). Testing several primary metrics may require larger samples.</li>
+    <li>The cost–quality frontier uses point estimates of success and cost. It ignores sampling variance.</li>
+    {% if trajectory %}<li>The trajectory lists step types and names. Arguments, results, prompts and raw traces are omitted.</li>{% endif %}
+  </ul>
+  <p>Use <code>agenttrust report RUN_ID</code> with the <a href="#overview">run IDs</a> to review each run's limits and supporting evidence.</p>
+</section>
+<footer class="at-caption">Generated {{ generated }}</footer>
+</main>
+</div>
+</body>
+</html>
