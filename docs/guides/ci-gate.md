@@ -130,6 +130,37 @@ Adaptive reruns use the same quarantine as their base run. If a security
 condition needs a full round that would include a quarantined case, the gate
 keeps the condition's result and applies its usual inconclusive policy.
 
+## Measure adaptive gate stability
+
+The repository's `gate-stability` job runs the scripted quickstart once with a
+fixed seed. It checks that same stored run ten times in gVisor, starting each
+check from a fresh copy of the base store. Each check must complete an adaptive
+extension with extra trials. This tests the decision and rerun with fixed inputs.
+Model behavior in live calls, a different run or seed, and the benchmark zoo are
+outside this check.
+
+The temporary gate selects the three functional quickstart cases that use
+scripted behavior and tool mocks without an LLM judge. This lets the extra trials
+run without new model calls or cassettes. The production gate and its expected
+outcomes are independent of this job.
+
+The comparison keeps the base run ID, condition outcomes, exact numbers,
+intervals, reasons, warnings, quarantine exclusions, evidence and rerun counts
+and costs. It omits each decision's ID, creation time, signature and input digest
+because the digest includes the generated extension ID. It preserves extension
+presence and maps evidence from its trials to the suite, case and attempt.
+References to base trials are compared as recorded.
+
+Each decision is compared with the first. At least 98% must match, which means
+all ten must match in this job. The `gate-stability` artifact shows the percentage,
+extra trials per check, elapsed time and any differing condition fields. A check
+that fails to execute or adds no trials fails the job and is not counted as a
+different decision.
+
+Run the same check locally with a standard Docker sandbox using
+`uv run python scripts/gate_stability.py --report /tmp/gate-stability.txt`.
+The project and stores used by the check live in a temporary directory.
+
 ## Sign and verify a gate decision
 
 Set `AGENTTRUST_SIGNING_KEY` in the environment of `gate check`. Use a random

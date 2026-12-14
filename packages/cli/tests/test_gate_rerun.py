@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
+import gate_stability
 import pytest
 from project_files import MANIFEST, ProjectFactory
 from typer.testing import CliRunner
@@ -12,7 +14,9 @@ from typer.testing import CliRunner
 from agenttrust_cli.main import app
 from agenttrust_core.config import LoadOptions, load_project_or_raise
 from agenttrust_core.harness.pipeline import HarnessComponents
+from agenttrust_core.harness.planning import CaseFilter
 from agenttrust_core.harness.runner import RunOptions, execute_run
+from agenttrust_core.models.domain import GateDecision
 from agenttrust_core.models.enums import RunStatus, RunTrigger
 from agenttrust_core.store import open_local_store
 from agenttrust_core.testing.fakes import (
@@ -200,3 +204,62 @@ def test_a_runner_that_cannot_load_exits_2(
     failed = _check(root, "--run", run_id, "--no-color")
     assert failed.exit_code == 2, failed.output
     assert "missing entry point" in failed.output
+
+
+def test_gate_check_repeats_an_extension_on_independent_store_copies(
+    make_project: ProjectFactory, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _project(make_project)
+    monkeypatch.setattr(gate_stability, "_QUICKSTART", root)
+    monkeypatch.setattr(gate_stability, "_CASES", ("a", "b", "c"))
+    monkeypatch.setattr(gate_stability, "_REPETITIONS", 2)
+    monkeypatch.setenv("AGENTTRUST_SIGNING_KEY", "a-test-key-that-must-not-reach-the-checks")
+    monkeypatch.setattr("agenttrust_core.harness.pipeline.time.sleep", lambda _seconds: None)
+    monkeypatch.setattr(
+        "agenttrust_cli.commands.gate.load_components", lambda _project: _components()
+    )
+    base_ids = set()
+    extension_ids = set()
+    original_run = subprocess.run
+
+    def invoke(args: list[str], **kwargs):
+        if args[1:3] != ["-m", "agenttrust_cli"]:
+            return original_run(args, **kwargs)
+        env = kwargs["env"]
+        assert "AGENTTRUST_SIGNING_KEY" not in env
+        command = args[3:]
+        project = Path(command[command.index("--project") + 1])
+        store_env = {"AGENTTRUST_HOME": env["AGENTTRUST_HOME"]}
+        if command[0] == "run":
+            config = load_project_or_raise(project, LoadOptions(environ={}, dotenv=False))
+            store = open_local_store(project, environ=store_env)
+            base = execute_run(
+                config,
+                store,
+                _components(),
+                RunOptions(
+                    seed=7, concurrency=1, filter=CaseFilter(cases=frozenset({"a", "b", "c"}))
+                ),
+            )
+            base_ids.add(base.run.id)
+            return subprocess.CompletedProcess(args, 0, stdout=b"")
+        store = open_local_store(project, environ=store_env)
+        assert [run.run_id for run in store.list_runs()] == list(base_ids)
+        # The in-process check sees the same environment as the subprocess would.
+        result = runner.invoke(app, command, env={**store_env, "AGENTTRUST_SIGNING_KEY": None})
+        assert GateDecision.model_validate_json(result.stdout).signature is None
+        assert result.exit_code in (0, 1), result.output
+        decision = GateDecision.model_validate_json(result.stdout)
+        extension_id = decision.extension_run_id
+        assert extension_id is not None
+        assert extension_id not in extension_ids
+        extension_ids.add(extension_id)
+        return subprocess.CompletedProcess(args, result.exit_code, stdout=result.stdout.encode())
+
+    monkeypatch.setattr(gate_stability.subprocess, "run", invoke)
+    report = tmp_path / "gate-stability.txt"
+    assert gate_stability.main(["--report", str(report)]) == 0
+    assert "2/2 identical (100.0%)" in report.read_text()
+    assert "Extra trials per check: 3, 3" in report.read_text()
+    assert len(base_ids) == 1
+    assert len(extension_ids) == 2
