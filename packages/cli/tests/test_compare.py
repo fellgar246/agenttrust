@@ -132,6 +132,21 @@ def test_two_attack_runs_print_each_rate_with_its_interval(tmp_path: Path) -> No
     ]
     assert attacks[2]["candidate"] is None
 
+    code, output = _compare(project, "--min-effect", "5", baseline_id, candidate_id)
+    assert code == 0, output
+    assert output.count("minimum effect planning unavailable: no paired rate metrics") == 1
+
+    code, output = _compare(
+        project, "--min-effect", "5", "--format", "json", baseline_id, candidate_id
+    )
+    assert code == 0, output
+    comparison = json.loads(output)["comparisons"][0]
+    assert comparison["metrics"] == []
+    assert (
+        comparison["notes"].count("minimum effect planning unavailable: no paired rate metrics")
+        == 1
+    )
+
 
 def test_text_and_json_list_case_changes_without_trial_contents(tmp_path: Path) -> None:
     project = _project(tmp_path)
@@ -351,6 +366,74 @@ def test_compare_needs_stored_runs_and_a_valid_confidence(tmp_path: Path) -> Non
     code, output = _compare(project, "--confidence", "1.5", baseline_id, candidate_id)
     assert code == 2
     assert text("compare.bad_confidence") in output
+
+
+@pytest.mark.parametrize("value", ["0", "-0.01", "100.01", "nan", "inf", "-inf", "5e-324"])
+def test_minimum_effect_has_a_clean_range_error(value: str, tmp_path: Path) -> None:
+    code, output = _compare(tmp_path, f"--min-effect={value}", "latest", "latest")
+    assert code == 2
+    assert text("compare.bad_min_effect") in output
+    assert "Traceback" not in output
+
+
+def test_minimum_effect_displays_more_repeats_or_enough_and_keeps_case_view(
+    tmp_path: Path,
+) -> None:
+    project = _project(tmp_path)
+    base = make_run(tuple(_spec(f"c{i}", attempt=j) for i in range(30) for j in range(1, 6)))
+    candidate = make_run(
+        (
+            _spec("c0", status=TrialStatus.FAILED),
+            *(
+                _spec(f"c{i}", attempt=j)
+                for i in range(30)
+                for j in range(1, 6)
+                if (i, j) != (0, 1)
+            ),
+        )
+    )
+    persist(project, base, candidate)
+    ids = base[0].run.id, candidate[0].run.id
+    code, output = _compare(project, "--min-effect", "1", *ids)
+    assert code == 0, output
+    assert "minimum effect 1 pp" in output
+    assert "105 paired cases, 18 repeats per case per side" in output
+    code, output = _compare(project, "--min-effect", "5", *ids)
+    assert code == 0, output
+    assert "5 paired cases (enough), 1 repeat per case per side (enough)" in output
+    code, output = _compare(project, "--min-effect", "100", *ids)
+    assert code == 0, output
+    assert "1 paired case (enough), 1 repeat per case per side (enough)" in output
+
+    # A case view keeps its JSON shape; the plan stays in the stored experiment.
+    code, output = _compare(project, "--min-effect", "1", "--case", "c0", "--format", "json", *ids)
+    assert code == 0, output
+    assert json.loads(output)["case_id"] == "c0"
+    assert "experiment" not in json.loads(output)
+    code, output = _compare(project, "--min-effect", "1", "--format", "json", *ids)
+    assert code == 0, output
+    assert json.loads(output)["min_effect"] == 0.01
+
+
+def test_minimum_effect_explains_when_repeats_cannot_help_or_be_estimated(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    base = make_run(tuple(_spec(case, attempt=j) for case in ("a", "b") for j in (1, 2)))
+    candidate = make_run(
+        tuple(
+            _spec(case, attempt=j, status=TrialStatus.FAILED if case == "a" else TrialStatus.PASSED)
+            for case in ("a", "b")
+            for j in (1, 2)
+        )
+    )
+    same = make_run(tuple(_spec(case, attempt=j) for case in ("a", "b") for j in (1, 2)))
+    persist(project, base, candidate, same)
+    code, output = _compare(
+        project, "--min-effect", "5", base[0].run.id, candidate[0].run.id, same[0].run.id
+    )
+    assert code == 0, output
+    assert output.count("minimum effect 5 pp") == 2
+    assert "more cases required at any repeat count" in output
+    assert "case estimate unavailable, repeat estimate unavailable with the variance" in output
 
 
 def test_an_unreadable_store_exits_2(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

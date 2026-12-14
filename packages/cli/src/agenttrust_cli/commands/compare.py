@@ -39,7 +39,7 @@ from agenttrust_core.models.domain import (
     MetricDiff,
     MetricValue,
 )
-from agenttrust_core.models.enums import CaseChange, CaseState
+from agenttrust_core.models.enums import CaseChange, CaseState, MinEffectRepeatsStatus
 from agenttrust_core.models.metrics import StandardMetric
 from agenttrust_core.stats import DEFAULT_CONFIDENCE
 from agenttrust_core.store import open_local_store
@@ -65,6 +65,9 @@ def compare(
     confidence: Annotated[
         float, typer.Option("--confidence", help=text("compare.confidence"))
     ] = DEFAULT_CONFIDENCE,
+    min_effect: Annotated[
+        float | None, typer.Option("--min-effect", help=text("compare.min_effect"), metavar="PP")
+    ] = None,
     fresh: Annotated[bool, typer.Option("--fresh", help=text("compare.fresh"))] = False,
     max_age_days: Annotated[
         int, typer.Option("--max-age-days", help=text("compare.max_age"), min=0)
@@ -78,6 +81,9 @@ def compare(
     no_color: Annotated[bool, typer.Option("--no-color", help=text("option.no_color"))] = False,
 ) -> None:
     errors = make_console(no_color=no_color, stderr=True)
+    effect_fraction = None if min_effect is None else min_effect / 100
+    if effect_fraction is not None and not 0 < effect_fraction <= 1:
+        raise fail(errors, text("compare.bad_min_effect"))
     root, result = open_project(project, ResolveMode.LENIENT, errors)
     directory = store_root(root)
     if not directory.is_dir():
@@ -98,6 +104,7 @@ def compare(
     try:
         options = CompareOptions(
             confidence=confidence,
+            min_effect=effect_fraction,
             baseline_mode="fresh" if fresh else "stored",
             max_age_days=max_age_days,
         )
@@ -174,8 +181,51 @@ def _print(experiment: Experiment, console: Console) -> None:
         ]
         console.print(text("compare.suggested", cases=", ".join(suggested) or "none"))
         console.print(text("compare.repeats", repeats=", ".join(repeats) or "none"))
+        if experiment.min_effect is not None:
+            plans = [
+                _min_effect_metric(diff, diff.min_effect_repeats_status)
+                for diff in comparison.metrics
+                if diff.min_effect_repeats_status is not None
+            ]
+            if plans:
+                console.print(
+                    text(
+                        "compare.min_effect_plan",
+                        points=experiment.min_effect * 100,
+                        metrics=" | ".join(plans),
+                    )
+                )
     if experiment.frontier is not None:
         _print_frontier(experiment.frontier, console)
+
+
+def _min_effect_metric(diff: MetricDiff, status: MinEffectRepeatsStatus) -> str:
+    cases = diff.cases_for_min_effect
+    if cases is None:
+        case_plan = text("compare.min_effect_cases_unavailable")
+    else:
+        key = (
+            "compare.min_effect_cases_enough"
+            if cases <= diff.n_cases
+            else "compare.min_effect_cases"
+        )
+        case_unit = text(
+            "compare.min_effect_case_unit.one"
+            if cases == 1
+            else "compare.min_effect_case_unit.other"
+        )
+        case_plan = text(key, count=cases, unit=case_unit)
+    repeat_unit = text(
+        "compare.min_effect_repeat_unit.one"
+        if diff.repeats_for_min_effect == 1
+        else "compare.min_effect_repeat_unit.other"
+    )
+    repeats = text(
+        f"compare.min_effect_repeats.{status.value}",
+        count=diff.repeats_for_min_effect,
+        unit=repeat_unit,
+    )
+    return text("compare.min_effect_metric", metric=_name(diff), cases=case_plan, repeats=repeats)
 
 
 def _print_frontier(frontier: CostQualityFrontier, console: Console) -> None:

@@ -277,6 +277,27 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         ),
         "compare.format": "Output format: 'text' for people, 'json' for the stored experiment.",
         "compare.confidence": "Confidence level of the intervals, between 0 and 1.",
+        "compare.min_effect": (
+            "Plan for a minimum effect in percentage points (greater than 0, at most 100)."
+        ),
+        "compare.bad_min_effect": (
+            "--min-effect must be a finite number greater than 0 and at most 100 percentage points."
+        ),
+        "compare.min_effect_plan": "minimum effect {points:.12g} pp: {metrics}",
+        "compare.min_effect_metric": "{metric} - {cases}, {repeats}",
+        "compare.min_effect_case_unit.one": "paired case",
+        "compare.min_effect_case_unit.other": "paired cases",
+        "compare.min_effect_cases": "{count} {unit}",
+        "compare.min_effect_cases_enough": "{count} {unit} (enough)",
+        "compare.min_effect_cases_unavailable": "case estimate unavailable",
+        "compare.min_effect_repeat_unit.one": "repeat",
+        "compare.min_effect_repeat_unit.other": "repeats",
+        "compare.min_effect_repeats.enough": "{count} {unit} per case per side (enough)",
+        "compare.min_effect_repeats.more_repeats": "{count} {unit} per case per side",
+        "compare.min_effect_repeats.more_cases": "more cases required at any repeat count",
+        "compare.min_effect_repeats.insufficient_variance": (
+            "repeat estimate unavailable with the variance in these runs"
+        ),
         "compare.fresh": "Re-execute the baseline at its commit before comparing.",
         "compare.fresh_cost": (
             "a fresh baseline re-runs the baseline and about doubles the cost of the candidate"

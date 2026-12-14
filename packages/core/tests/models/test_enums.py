@@ -29,6 +29,12 @@ EXPECTED: dict[str, list[str]] = {
     "RunStopReason": ["budget", "fail_fast", "run_timeout", "cancelled"],
     "RunTrigger": ["local", "ci", "api", "schedule", "baseline", "rerun"],
     "GateResult": ["PASS", "FAIL", "WARN", "INCONCLUSIVE"],
+    "MinEffectRepeatsStatus": [
+        "enough",
+        "more_repeats",
+        "more_cases",
+        "insufficient_variance",
+    ],
     "ConditionOutcome": ["pass", "fail", "warn", "inconclusive", "skipped"],
     "ViolationAction": [
         "logged",

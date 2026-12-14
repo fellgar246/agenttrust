@@ -10,10 +10,11 @@ from pydantic import Field, FiniteFloat, model_validator
 from agenttrust_core.models.base import ATModel, CaseId, Slug, UtcDatetime
 from agenttrust_core.models.domain._common import NonNegativeInt, check_interval
 from agenttrust_core.models.domain.run import MetricValue
-from agenttrust_core.models.enums import CaseChange, CaseState, Severity
+from agenttrust_core.models.enums import CaseChange, CaseState, MinEffectRepeatsStatus, Severity
 from agenttrust_core.models.ids import ExperimentId, RunId
 
 _Confidence = Annotated[float, Field(gt=0, lt=1)]
+MinEffectFraction = Annotated[FiniteFloat, Field(gt=0, le=1)]
 _Unit = Annotated[float, Field(ge=0, le=1)]
 _PositiveInt = Annotated[int, Field(ge=1)]
 _Seed = Annotated[int, Field(ge=0)]
@@ -91,6 +92,12 @@ class MetricDiff(ATModel):
     suggested_repeats: NonNegativeInt | None = None
     """Repeats per case that would detect this delta at power 0.8 with the current cases.
     Empty when more repeats cannot close the gap, or when it is already detected."""
+    cases_for_min_effect: _PositiveInt | None = None
+    """Total paired cases needed for the requested minimum effect at current repeats."""
+    repeats_for_min_effect: _PositiveInt | None = None
+    """Total trials per case and per side needed for the requested effect at current cases."""
+    min_effect_repeats_status: MinEffectRepeatsStatus | None = None
+    """Outcome of planning repeats for the requested effect. Empty when planning does not apply."""
 
     @model_validator(mode="after")
     def _interval_contains_the_difference(self) -> Self:
@@ -179,6 +186,8 @@ class Experiment(ATModel):
     """The baseline first, then each candidate in order."""
     baseline_mode: Literal["stored", "fresh"]
     confidence: _Confidence
+    min_effect: MinEffectFraction | None = None
+    """Requested minimum effect as a fraction of one, where 0.05 is five percentage points."""
     method: StatMethod
     comparisons: tuple[Comparison, ...]
     """One comparison per candidate, in the same order as ``run_ids``."""

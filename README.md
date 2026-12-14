@@ -421,6 +421,26 @@ uv run agenttrust compare tag:before latest
 - `agenttrust drift` compares the two latest scheduled runs (or `--earlier` and
   `--later`) to see whether the agent moved over time.
 
+Plan for an effect you care about with
+`agenttrust compare tag:before latest --min-effect 5`. The input is in
+percentage points and must be greater than 0 and at most 100. The plan applies
+to paired mean rates, including task success and paired attack success scores
+in [0, 1]. It covers significant and inconclusive comparisons, including those
+with an observed difference of zero.
+
+The case count keeps the current repeats. The repeat count keeps the current
+paired cases and is a total per case and per side. `enough` means the current
+design already meets that estimate. The output explains when the current cases
+cannot reach the target with more repeats, or when these runs provide too little
+variation to estimate the requirement. The existing suggestions for the observed
+difference retain their own fields.
+
+The plan targets 80% power at `1 − confidence` without Holm adjustment. A test
+that adjusts for multiple primary metrics can require larger samples. The
+experiment JSON stores `min_effect` as a fraction of one (`0.05` for 5 pp)
+and includes `cases_for_min_effect`, `repeats_for_min_effect` and
+`min_effect_repeats_status` on eligible metric differences.
+
 ## Revisit, scan and clean up results
 
 `agenttrust report` shows a stored run again, or exports it:

@@ -11,6 +11,7 @@ __all__ = [
     "ConditionOutcome",
     "FindingCategory",
     "GateResult",
+    "MinEffectRepeatsStatus",
     "ModelMode",
     "Mutation",
     "NetworkMode",
@@ -89,6 +90,15 @@ class CaseChange(StrEnum):
     DEGRADED = "degraded"
     UNCHANGED = "unchanged"
     UNMATCHED = "unmatched"
+
+
+class MinEffectRepeatsStatus(StrEnum):
+    """Whether the current paired cases can reach the requested power through repeats."""
+
+    ENOUGH = "enough"
+    MORE_REPEATS = "more_repeats"
+    MORE_CASES = "more_cases"
+    INSUFFICIENT_VARIANCE = "insufficient_variance"
 
 
 class RunStatus(StrEnum):

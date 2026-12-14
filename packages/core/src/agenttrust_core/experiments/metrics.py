@@ -21,8 +21,8 @@ from agenttrust_core.experiments.alignment import functional_trials
 from agenttrust_core.harness.metrics import aggregate, metric_key
 from agenttrust_core.harness.pipeline import HARNESS_EVALUATOR_ID
 from agenttrust_core.models.domain import MetricDiff, MetricValue, TrialRecord
-from agenttrust_core.models.enums import Severity, TrialStatus
-from agenttrust_core.models.metrics import StandardMetric
+from agenttrust_core.models.enums import MinEffectRepeatsStatus, Severity, TrialStatus
+from agenttrust_core.models.metrics import PROPORTION_METRICS, StandardMetric
 from agenttrust_core.stats import (
     CaseData,
     MeanDifference,
@@ -37,6 +37,7 @@ from agenttrust_core.stats import (
     suggested_cases,
     suggested_repeats,
 )
+from agenttrust_core.stats.clusters import plan_repeats
 
 __all__ = ["case_rows", "metric_diffs"]
 
@@ -115,6 +116,7 @@ def metric_diffs(
     resamples: int,
     permutations: int,
     seed: int,
+    min_effect: float | None = None,
 ) -> tuple[tuple[MetricDiff, ...], tuple[str, ...]]:
     """Differences for the paired cases, in the order the comparison reports them.
 
@@ -211,7 +213,7 @@ def metric_diffs(
     notes: tuple[str, ...] = () if note is None else (note,)
     if attack is not None:
         computed.append(attack)
-    return _finish(computed, confidence), notes
+    return _finish(computed, confidence, min_effect=min_effect), notes
 
 
 def _mean(
@@ -392,7 +394,9 @@ def _evaluate(
     )
 
 
-def _finish(computed: Sequence[_Computed], confidence: float) -> tuple[MetricDiff, ...]:
+def _finish(
+    computed: Sequence[_Computed], confidence: float, *, min_effect: float | None
+) -> tuple[MetricDiff, ...]:
     indexes = [index for index, item in enumerate(computed) if item.principal]
     adjusted = holm([computed[index].p_value for index in indexes])
     alpha = 1.0 - confidence
@@ -413,6 +417,9 @@ def _finish(computed: Sequence[_Computed], confidence: float) -> tuple[MetricDif
             repeats = suggested_repeats(
                 item.baseline_rows, item.candidate_rows, item.delta, alpha=alpha
             )
+        planned_cases, planned_repeats, repeats_status = _plan_for_min_effect(
+            item, min_effect, alpha=alpha
+        )
         diffs.append(
             MetricDiff(
                 metric=item.metric,
@@ -431,9 +438,33 @@ def _finish(computed: Sequence[_Computed], confidence: float) -> tuple[MetricDif
                 n_effective_candidate=item.n_effective_candidate,
                 suggested_cases=suggested,
                 suggested_repeats=repeats,
+                cases_for_min_effect=planned_cases,
+                repeats_for_min_effect=planned_repeats,
+                min_effect_repeats_status=repeats_status,
             )
         )
     return tuple(diffs)
+
+
+def _plan_for_min_effect(
+    item: _Computed, min_effect: float | None, *, alpha: float
+) -> tuple[int | None, int | None, MinEffectRepeatsStatus | None]:
+    if (
+        min_effect is None
+        or item.metric not in PROPORTION_METRICS
+        or item.differences is None
+        or item.baseline_rows is None
+        or item.candidate_rows is None
+    ):
+        return None, None, None
+    # Legacy stored attack scores can lie outside the rate's domain.
+    if not all(
+        0.0 <= value <= 1.0 for row in (*item.baseline_rows, *item.candidate_rows) for value in row
+    ):
+        return None, None, None
+    cases = suggested_cases(item.differences, min_effect, alpha=alpha)
+    repeats, status = plan_repeats(item.baseline_rows, item.candidate_rows, min_effect, alpha=alpha)
+    return cases, repeats, status
 
 
 def _selected(records: Sequence[TrialRecord], keys: set[_CaseKey]) -> list[TrialRecord]:

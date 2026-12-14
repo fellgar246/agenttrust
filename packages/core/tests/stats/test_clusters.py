@@ -136,3 +136,32 @@ def test_effective_sample_size_lies_between_cases_and_trials(groups: list[list[f
     n_cases = len(groups)
     n_trials = sum(len(group) for group in groups)
     assert n_cases - 1e-9 <= n_eff <= n_trials + 1e-9
+
+
+def test_planning_rejects_the_between_case_floor_with_positive_within_variance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from agenttrust_core.stats import clusters
+
+    monkeypatch.setattr(clusters, "normal_quantile", lambda _probability: 0.5)
+    assert clusters._repeats_for_effect(0.5, 1, 0.5, 0.25, 0.05, 0.8, strict_boundary=True) is None
+    assert repeats_for_effect(0.5, cases=1, sigma_between=0.5, sigma_within=0.25, alpha=0.05) == 1
+    assert clusters._repeats_for_effect(0.5, 1, 0.5, 0, 0.05, 0.8, strict_boundary=True) == 1
+
+
+@pytest.mark.parametrize("effect", [1e-161, 1e-180])
+def test_planning_an_effect_too_small_for_a_float_is_not_blamed_on_between_case_noise(
+    effect: float,
+) -> None:
+    from agenttrust_core.models.enums import MinEffectRepeatsStatus
+    from agenttrust_core.stats.clusters import plan_repeats
+
+    rows = ((0.0, 1.0), (0.0, 1.0))
+    count, status = plan_repeats(rows, rows, effect, alpha=0.05)
+    assert count is None
+    assert status is MinEffectRepeatsStatus.INSUFFICIENT_VARIANCE
+
+
+def test_legacy_repeat_suggestion_keeps_its_cutoff_and_overflow_behavior() -> None:
+    rows = ((0.0, 1.0), (0.0, 1.0))
+    assert suggested_repeats(rows, rows, 1e-161, alpha=0.05) is None

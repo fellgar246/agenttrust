@@ -5,6 +5,15 @@ before 1.0, a minor version may change a contract, and its notes say so.
 
 ## Unreleased
 
+### Experiments
+
+- `compare --min-effect` estimates paired cases at the current repeats and repeats
+  per side at the current cases for a requested change in a paired rate. It uses
+  percentage points and targets 80% power at the unadjusted alpha.
+- **Contract:** `experiment.v1` gains optional `min_effect` as a fraction and
+  optional `cases_for_min_effect`, `repeats_for_min_effect` and
+  `min_effect_repeats_status` on each metric difference.
+
 ### Case quarantine
 
 - `agenttrust quarantine update` writes versioned case evidence from local run

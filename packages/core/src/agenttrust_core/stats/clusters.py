@@ -15,11 +15,13 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from agenttrust_core.models.enums import MinEffectRepeatsStatus
 from agenttrust_core.stats.intervals import normal_quantile
 
 __all__ = [
     "effective_sample_size",
     "intraclass_correlation",
+    "plan_repeats",
     "repeats_for_effect",
     "suggested_cases",
     "suggested_repeats",
@@ -31,6 +33,14 @@ class _Anova:
     n_cases: int
     n_trials: int
     icc: float
+
+
+@dataclass(frozen=True, slots=True)
+class _PairedVariance:
+    cases: int
+    sigma_between: float
+    sigma_within: float
+    current_repeats: int
 
 
 def intraclass_correlation(values_per_case: Sequence[Sequence[float]]) -> float:
@@ -122,6 +132,21 @@ def repeats_for_effect(
         ValueError: a parameter is not finite, a standard deviation is negative, or
             ``alpha`` or ``power`` is outside (0, 1).
     """
+    return _repeats_for_effect(
+        delta, cases, sigma_between, sigma_within, alpha, power, strict_boundary=False
+    )
+
+
+def _repeats_for_effect(
+    delta: float,
+    cases: int,
+    sigma_between: float,
+    sigma_within: float,
+    alpha: float,
+    power: float,
+    *,
+    strict_boundary: bool,
+) -> int | None:
     effect = _finite_number("delta", delta)
     if effect == 0.0:
         return None
@@ -139,8 +164,12 @@ def repeats_for_effect(
     floor = between * between
     if floor > budget:
         return None
-    if within == 0.0 or budget == floor:
+    if within == 0.0:
         return 1
+    if budget == floor:
+        # Positive within-case noise never reaches the floor exactly, and a squared
+        # effect too small for a float leaves no budget at all.
+        return None if strict_boundary else 1
     needed = 2.0 * within * within / (budget - floor)
     if not math.isfinite(needed):
         return None
@@ -167,6 +196,57 @@ def suggested_repeats(
         ValueError: a trial value or ``delta`` is not finite, or ``alpha`` or
             ``power`` is outside (0, 1).
     """
+    spread = _paired_variance(baseline, candidate)
+    if spread is None:
+        return None
+    needed = repeats_for_effect(
+        delta,
+        cases=spread.cases,
+        sigma_between=spread.sigma_between,
+        sigma_within=spread.sigma_within,
+        alpha=alpha,
+        power=power,
+    )
+    if needed is None or needed <= spread.current_repeats:
+        return None
+    return needed
+
+
+def plan_repeats(
+    baseline: Sequence[Sequence[float]],
+    candidate: Sequence[Sequence[float]],
+    delta: float,
+    *,
+    alpha: float,
+    power: float = 0.8,
+) -> tuple[int | None, MinEffectRepeatsStatus]:
+    """Plan repeats even when the current design already reaches the target."""
+    spread = _paired_variance(baseline, candidate)
+    if spread is None or spread.sigma_between == spread.sigma_within == 0.0:
+        return None, MinEffectRepeatsStatus.INSUFFICIENT_VARIANCE
+    needed = _repeats_for_effect(
+        delta,
+        spread.cases,
+        spread.sigma_between,
+        spread.sigma_within,
+        alpha,
+        power,
+        strict_boundary=True,
+    )
+    if needed is None:
+        if spread.sigma_between == 0.0:
+            # Without a between-case floor, only an effect too small for a float fails.
+            return None, MinEffectRepeatsStatus.INSUFFICIENT_VARIANCE
+        return None, MinEffectRepeatsStatus.MORE_CASES
+    if needed <= spread.current_repeats:
+        return needed, MinEffectRepeatsStatus.ENOUGH
+    return needed, MinEffectRepeatsStatus.MORE_REPEATS
+
+
+def _paired_variance(
+    baseline: Sequence[Sequence[float]],
+    candidate: Sequence[Sequence[float]],
+) -> _PairedVariance | None:
     if len(baseline) != len(candidate):
         raise ValueError("baseline and candidate must list the same cases")
     within_variance, degrees = _pooled_within((*baseline, *candidate))
@@ -189,17 +269,12 @@ def suggested_repeats(
         return None
     observed = statistics.variance(differences)
     between_variance = max(0.0, observed - statistics.fmean(noises))
-    needed = repeats_for_effect(
-        delta,
+    return _PairedVariance(
         cases=len(differences),
         sigma_between=math.sqrt(between_variance),
         sigma_within=math.sqrt(within_variance),
-        alpha=alpha,
-        power=power,
+        current_repeats=min(repeats),
     )
-    if needed is None or needed <= min(repeats):
-        return None
-    return needed
 
 
 def _anova(values_per_case: Sequence[Sequence[float]]) -> _Anova:

@@ -383,6 +383,20 @@
         "candidate": {
           "$ref": "#/$defs/MetricValue"
         },
+        "cases_for_min_effect": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Total paired cases needed for the requested minimum effect at current repeats.",
+          "title": "Cases For Min Effect"
+        },
         "ci_high": {
           "anyOf": [
             {
@@ -421,6 +435,18 @@
         "metric": {
           "title": "Metric",
           "type": "string"
+        },
+        "min_effect_repeats_status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MinEffectRepeatsStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Outcome of planning repeats for the requested effect. Empty when planning does not apply."
         },
         "n_cases": {
           "minimum": 1,
@@ -479,6 +505,20 @@
           ],
           "default": null,
           "title": "P Value"
+        },
+        "repeats_for_min_effect": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Total trials per case and per side needed for the requested effect at current cases.",
+          "title": "Repeats For Min Effect"
         },
         "significant": {
           "anyOf": [
@@ -607,6 +647,17 @@
       "title": "MetricValue",
       "type": "object"
     },
+    "MinEffectRepeatsStatus": {
+      "description": "Whether the current paired cases can reach the requested power through repeats.",
+      "enum": [
+        "enough",
+        "more_repeats",
+        "more_cases",
+        "insufficient_variance"
+      ],
+      "title": "MinEffectRepeatsStatus",
+      "type": "string"
+    },
     "Severity": {
       "enum": [
         "info",
@@ -710,6 +761,21 @@
     },
     "method": {
       "$ref": "#/$defs/StatMethod"
+    },
+    "min_effect": {
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Requested minimum effect as a fraction of one, where 0.05 is five percentage points.",
+      "title": "Min Effect"
     },
     "run_ids": {
       "description": "The baseline first, then each candidate in order.",

@@ -31,6 +31,7 @@ from agenttrust_core.models.domain import (
     StatMethod,
     TrialRecord,
 )
+from agenttrust_core.models.domain.experiment import MinEffectFraction
 from agenttrust_core.models.ids import new_id
 from agenttrust_core.stats import DEFAULT_CONFIDENCE, DEFAULT_PERMUTATIONS, DEFAULT_RESAMPLES
 from agenttrust_core.store.base import ResultStore
@@ -51,12 +52,15 @@ _Confidence = Annotated[float, Field(gt=0, lt=1)]
 _PositiveInt = Annotated[int, Field(ge=1)]
 _Days = Annotated[int, Field(ge=0)]
 ONLY_ATTACKS_NOTE: Final = "no clean case is shared: only the attacks are compared"
+_NO_PAIRED_RATES: Final = "minimum effect planning unavailable: no paired rate metrics"
 
 
 class CompareOptions(ATModel):
     """How ``compare_runs`` resamples, and whether the baseline is the stored run."""
 
     confidence: _Confidence = DEFAULT_CONFIDENCE
+    min_effect: MinEffectFraction | None = None
+    """Requested minimum effect as a fraction of one, where 0.05 is five percentage points."""
     resamples: _PositiveInt = DEFAULT_RESAMPLES
     permutations: _PositiveInt = DEFAULT_PERMUTATIONS
     baseline_mode: Literal["stored", "fresh"] = "stored"
@@ -133,7 +137,12 @@ def compare_runs(
                 resamples=chosen.resamples,
                 permutations=chosen.permutations,
                 seed=seed,
+                min_effect=chosen.min_effect,
             )
+        if chosen.min_effect is not None and not any(
+            metric.min_effect_repeats_status is not None for metric in metrics
+        ):
+            notes = (*notes, _NO_PAIRED_RATES)
         comparisons.append(
             Comparison(
                 candidate_run_id=manifest.run.id,
@@ -152,6 +161,7 @@ def compare_runs(
         run_ids=(baseline_manifest.run.id, *candidate_ids),
         baseline_mode=chosen.baseline_mode,
         confidence=chosen.confidence,
+        min_effect=chosen.min_effect,
         method=StatMethod(
             resamples=chosen.resamples,
             permutations=chosen.permutations,
