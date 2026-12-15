@@ -83,6 +83,12 @@ before 1.0, a minor version may change a contract, and its notes say so.
   Manifests written before these fields still load. A run without `selection` cannot
   be resumed.
 
+### Documentation
+
+- Add a no-key walkthrough from a clean clone to a gate decision and an HTML
+  report, link the LangGraph model comparison, and document the replay results
+  for the model zoo and the retired snapshot.
+
 ## 0.4.0 (2026-12-12)
 
 Judges, a published detection benchmark, and plugins. An LLM judge scores a

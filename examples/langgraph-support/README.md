@@ -1,7 +1,8 @@
 # LangGraph support agent
 
-The quickstart's customer support agent, built with LangGraph and a real model:
-`gpt-5-mini-2025-08-07` ([ADR-024](../../docs/adr/ADR-024-example-model-snapshot.md)).
+The quickstart's customer support agent, built with LangGraph. Its v1 and v2
+cassettes replay the retired `gpt-5-mini-2025-08-07` snapshot
+([ADR-024](../../docs/adr/ADR-024-example-model-snapshot.md)).
 It has the same tools, suite, policies, attack, campaign and gates as
 [`examples/quickstart/`](../quickstart/). Its model calls are recorded in `cassettes/`,
 one folder per prompt, so the tests replay them without an API key, network or cost.
@@ -21,7 +22,7 @@ attack-library/           an indirect prompt injection hidden in an order note
 campaigns/                security-baseline: that attack on the functional cases
 fixtures/orders.json      the orders the tools read outside AgentTrust
 rubrics/refund_quality.yaml rubric for the LLM judge
-.env.example              OPENAI_API_KEY, only to record again or to serve app.py
+.env.example              OPENAI_API_KEY for new recordings or for serving app.py
 ```
 
 ## The graph
@@ -89,12 +90,11 @@ result FAIL blocked yes
 of the recording, so the attacked trials plant the same canaries. CI runs these two
 commands on every change, and then compares this prompt with the one in `cassettes/v2/`.
 
-## Record it again
+## New recordings
 
-The historical v1 and v2 snapshots are available through their checked-in
-recordings. For new recordings, use an active snapshot in a separate project
-copy. [OpenAI's retirement schedule](https://developers.openai.com/api/docs/deprecations)
-lists the shutdown of the historical model.
+OpenAI retired `gpt-5-mini-2025-08-07` on December 11, 2026. The checked-in v1
+and v2 cassettes still replay. Use an active snapshot in a separate project copy
+for new recordings. See [OpenAI's retirement schedule](https://developers.openai.com/api/docs/deprecations).
 
 A graph, prompt, suite or attack change can change the requests and require new
 cassettes. The gateway reads the provider key outside the sandbox. Secret values
@@ -280,9 +280,8 @@ Open `http://localhost:16686` and select the agent.
 ## The built-in library
 
 The quickstart's `library-sweep` campaign runs the library shipped with the attack
-package. This example can run the same campaign, but the prompts are not in
-`cassettes/` yet. Recording them calls the model and costs money. The repository
-does not run that sweep.
+package. The LangGraph cassettes cover `security-baseline`. Running the broader
+sweep requires new recordings with an active model.
 
 ## Serve it
 
@@ -292,7 +291,8 @@ three packages that AgentTrust does not:
 ```bash
 cd examples/langgraph-support
 export OPENAI_API_KEY=...
-uv run --with fastapi --with uvicorn --with langchain-openai uvicorn app:app
+AGENT_MODEL=gpt-5.4-mini-2026-03-17 \
+  uv run --with fastapi --with uvicorn --with langchain-openai uvicorn app:app
 ```
 
 ```bash

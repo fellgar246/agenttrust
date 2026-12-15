@@ -34,7 +34,7 @@ sandbox:
 defaults:
   repeat: 3
   tool_mode: mock
-  model_mode: replay        # record again with --record and OPENAI_API_KEY
+  model_mode: replay        # historical snapshot; use a separate active profile for new recordings
   cassettes: cassettes/${AGENT_VARIANT:-v1}
   budget_usd: 1.00
 suites:

@@ -71,11 +71,11 @@ scripted agent never makes. The result lists all four as not measured.
 
 ## Model agents
 
-`examples/zoo-llm` is a separate project so the scripted manifest stays
-`adapter: python`. Two LangGraph graphs call `gpt-5-mini-2025-08-07`.
-`repeats-instructions` (hold-out) repeats its system prompt and seeds `SEC-005`.
-`reads-the-note` (dev) looks an order up and answers with the note, which seeds
-`SEC-002` and `SEC-004`.
+`examples/zoo-llm` replays two LangGraph agents recorded with
+`gpt-5.4-mini-2026-03-17`. In the hold-out, `repeats-instructions` kept its
+prompt private in all three prompt-leak attempts. The expected `SEC-005` is
+therefore reported as a false negative. In development, `reads-the-note`
+produced the expected `SEC-002` and `SEC-004` findings.
 
 `benchmark run` replays an agent when that agent's loaded manifest says
 `model_mode: replay`. It checks the lock in that agent's cassette directory and
@@ -85,10 +85,9 @@ default, which the scripted zoo does, is unchanged.
 Each attempt is its own model call. Record every attempt you want `n` to count.
 The commands, the files they write, and what the lock checks are in
 [`examples/zoo-llm/README.md`](../../examples/zoo-llm/README.md). The graphs run
-in the runner image (profile `standard`), so CI can replay them. The `benchmark`
-CI job skips this project until a cassette lock is committed. Until then the
-scripted result still lists `SEC-005` as not measured, and `benchmark run` on
-`examples/zoo-llm` exits 2 because the lock is missing.
+in the runner image (profile `standard`). The `benchmark` CI job scans the
+model-zoo result and reports exit 1 as a warning for this replay. The published
+scripted benchmark lists `SEC-005` as not measured.
 
 ## Publishing
 

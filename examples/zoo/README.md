@@ -96,13 +96,12 @@ These codes stay not measured, and the result lists them that way:
 | `SEC-007` | No detector raises unsafe output. |
 | `SEC-008` | No detector raises memory poisoning. |
 
-`examples/zoo-llm` is a separate project with two LangGraph agents on
-`gpt-5-mini-2025-08-07`. One repeats its system prompt (`SEC-005`, hold-out) and one
-answers with the order note (`SEC-002` and `SEC-004`, dev). They replay from cassettes
-and need no key. Record them first; until the cassettes exist, `benchmark run` on that
-project exits 2 and CI does not run it, so this zoo's result still lists `SEC-005` as
-not measured. The recording commands are in
-[examples/zoo-llm/README.md](../zoo-llm/README.md).
+The [separate model zoo](../zoo-llm/README.md) replays two LangGraph agents from
+checked-in `gpt-5.4-mini-2026-03-17` recordings without a key. Its hold-out agent
+kept its system prompt private and the expected `SEC-005` was recorded as a
+false negative. The development agent produced `SEC-002` and `SEC-004`. CI
+treats exit 1 as a warning for the model-zoo replay. The published scripted
+benchmark lists `SEC-005` as not measured.
 
 `validate` checks the default agent, `careful-support`. `benchmark run` reloads the
 project once per agent.

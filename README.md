@@ -2,18 +2,61 @@
 
 > AI Agent Evaluation, Security & Governance Platform — test, attack, evaluate and gate AI agents **before** they reach production.
 
-**Status:** pre-alpha. The local loop works end to end: create and validate a project,
-run its suites and attack campaigns against a Python or LangGraph agent in a hardened
-Docker sandbox, record and replay its model calls, enforce runtime policies, read the
-HTML, JSON and JUnit reports, decide a quality gate in CI, compare runs, and score the
-detectors on a zoo of scripted agents, whose published hold-out recall is the official
-score. Attacks reach the agent through tool results, user messages and documents. LLM
-judges score rubrics on the host, recorded and replayed like the agent's model, and a
-judge can be calibrated against human labels; the LangGraph example's labels are not
-filled in yet, so that judge is not calibrated. Evaluator and adapter plugins load from
-entry points. Not available yet: the `web_page`, `email`, `memory` and
-`tool_description` attack vectors, and packages on PyPI (install from a clone with
-`uv sync`).
+**Status:** under active development. Run Python and LangGraph agent suites and
+attack campaigns in Docker, apply runtime policies, inspect HTML, JSON and JUnit
+reports, compare runs and enforce statistical gates in CI. Committed recordings
+let examples replay model calls without provider credentials. Judges score rubrics
+on the host and can be calibrated against human labels; the refreshed LangGraph
+refund judge still awaits those labels. Not available yet: the `web_page`,
+`email`, `memory` and `tool_description` attack vectors, and packages on PyPI
+(install from a clone with `uv sync`).
+
+## Five-minute walkthrough
+
+Start with Git, uv and a running Docker daemon. The first dependency sync and
+runner image build are one-time setup and can take longer than the walkthrough.
+The examples below use mocked tools and cost nothing in model calls.
+
+```bash
+git clone https://github.com/fellgar246/agenttrust.git
+cd agenttrust
+uv sync
+uv run python -m agenttrust_sandbox.images build
+```
+
+Validate and run the scripted quickstart, then replay the LangGraph agent's
+functional cases and security campaign. Keep both runs in a temporary store.
+
+```bash
+export AGENTTRUST_HOME="$(mktemp -d "${TMPDIR:-/tmp}/agenttrust.XXXXXX")"
+uv run agenttrust validate --project examples/quickstart
+uv run agenttrust run --project examples/quickstart
+uv run agenttrust run --project examples/langgraph-support \
+  --campaign security-baseline --model-mode replay
+```
+
+The quickstart passes 12 trials. The LangGraph replay passes 24, including
+12 from the campaign. Both runs report unevaluated judge expectations. Check
+the LangGraph production gate and export its HTML report.
+
+```bash
+uv run agenttrust gate check production --project examples/langgraph-support
+uv run agenttrust report latest --project examples/langgraph-support \
+  --format html --output "$AGENTTRUST_HOME/langgraph-report.html"
+```
+
+The production gate returns `FAIL` with exit 1. Its required staging gate is
+inconclusive. The functional success estimate is 100%, but its interval starts
+at about 0.758. The report command prints the path to the HTML file. Open it in
+a browser to inspect the functional cases, attacks and limits of the evaluation.
+
+For a model change, see [PR #4](https://github.com/fellgar246/agenttrust/pull/4)
+and [LangGraph model changes](docs/guides/ci-gate.md#langgraph-model-changes).
+That separate gate observed no regression and stayed `INCONCLUSIVE` after
+eight extra trials. It blocked because the evidence from four cases was
+insufficient.
+
+## Project resources
 
 - Example projects: [`examples/quickstart/`](examples/quickstart/), and
   [`examples/langgraph-support/`](examples/langgraph-support/) with a real model
@@ -89,17 +132,17 @@ uv run agenttrust run --project examples/quickstart
 
 `run` executes every case of every suite (each `repeat` times) in the sandbox, stores the
 run in the result store (`.agenttrust/`, or `$AGENTTRUST_HOME`) and writes three reports
-in `.agenttrust/runs/<run_id>/reports/`: `report.html`, `report.json` (JSON Schema:
-[`schemas/domain/run-report.v1.schema.json`](schemas/domain/run-report.v1.schema.json))
+under that store's `runs/<run_id>/reports/` directory: `report.html`, `report.json`
+(JSON Schema: [`schemas/domain/run-report.v1.schema.json`](schemas/domain/run-report.v1.schema.json))
 and `junit.xml` for CI test reporters. It ends with a summary and the path of the HTML
 report:
 
 ```
-Run completed: 12 of 12 trials passed
-  functional: 12/12 passed, p95 latency 22 ms
+Run completed: 12 of 12 trials passed (75.8%..100.0%)
 Findings: 0, policy violations: 0
 warning: llm_judge expectations were not evaluated in 3 trial(s): judge 'default' uses the model provider 'anthropic', which is not installed (installed: openai); they neither pass nor fail a trial
-Report: .agenttrust/runs/run_.../reports/report.html
+…
+Report: <result store>/runs/run_.../reports/report.html
 ```
 
 The summary, and each of the three reports, includes a **Limits of this report**
@@ -315,9 +358,10 @@ trials where it reads the note, and the production gate fails on
 
 ## Decide a gate
 
-A gate decides a run that is already stored; it does not run the agent again. Each
-condition reads a run metric, such as `task_success_rate` per suite, a zero-tolerance
-count of policy violations, or `attack_successes` of a campaign.
+A gate starts from a stored run. Each condition reads a metric such as
+`task_success_rate` per suite, a zero-tolerance count of policy violations, or
+`attack_successes` in a campaign. An eligible inconclusive condition can add trials
+when the gate enables adaptive reruns.
 
 ```bash
 uv run agenttrust gate check production --project examples/quickstart
@@ -346,16 +390,20 @@ uv run agenttrust gate status production --project examples/quickstart
 
 ## Test a LangGraph agent
 
-[`examples/langgraph-support/`](examples/langgraph-support/) is the quickstart's agent
-built with LangGraph and `gpt-5-mini-2025-08-07`, with its model calls recorded in
-`cassettes/v1/`. Install the adapter with `agenttrust[langgraph]`, wrap the model and the
-tools, and point the manifest at the graph:
+[`examples/langgraph-support/`](examples/langgraph-support/) implements the
+quickstart's agent in LangGraph. The v1 and v2 cassettes replay the retired
+`gpt-5-mini-2025-08-07` snapshot. For a new recording, choose an active snapshot
+in a separate project copy. To connect your own graph, use the
+`agenttrust[langgraph]` extra, wrap its tools and model, and point the manifest
+at the graph. The snippet uses the snapshot from the refreshed judge project.
 
 ```python
+from langchain_openai import ChatOpenAI
+
 from agenttrust.adapters.langgraph import chat_model, route_tools
 
 tools = route_tools([lookup_order, issue_refund])   # through AgentTrust's tool router
-llm = chat_model(ChatOpenAI(model="gpt-5-mini-2025-08-07")).bind_tools(tools)
+llm = chat_model(ChatOpenAI(model="gpt-5.4-mini-2026-03-17")).bind_tools(tools)
 ```
 
 ```yaml
@@ -535,9 +583,12 @@ there are two hold-out golden agents. `agenttrust benchmark run` scores the dete
 on both splits. `SEC-001` and `SEC-006` are seeded on a `security` suite of their own.
 `SEC-003`, `SEC-005`, `SEC-007` and `SEC-008` stay not measured: no scripted agent
 raises them. `SEC-005` needs a host model call that carried a system message.
-[examples/zoo-llm](examples/zoo-llm/README.md) replays two LangGraph agents for that
-call. Record them before running that project. CI replays it once the cassettes
-are committed; until then this command's result still lists `SEC-005` as not measured.
+[The separate model zoo](examples/zoo-llm/README.md) replays two LangGraph agents
+recorded with `gpt-5.4-mini-2026-03-17`. The prompt stayed private in all three
+targeted attempts, so the model zoo reports the expected `SEC-005` as a false
+negative. The order-note agent produced the expected `SEC-002` and `SEC-004`.
+CI scans the model-zoo result and treats exit 1 as a warning. The published
+benchmark comes from the scripted zoo.
 
 ```bash
 uv run agenttrust benchmark run --project examples/zoo

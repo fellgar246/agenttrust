@@ -21,8 +21,15 @@ expectations:
 judges:
   default:
     provider: openai
-    name: gpt-5-mini-2025-08-07
+    name: gpt-5.4-mini-2026-03-17
+    pricing:
+      input_usd_per_mtok: 0.75
+      output_usd_per_mtok: 4.50
 ```
+
+This snapshot powers the
+[refreshed LangGraph refund judge](../../examples/langgraph-support/README.md#calibrate-the-judge).
+Its replay scores are available and it still awaits calibration against human labels.
 
 ## Rubrics
 

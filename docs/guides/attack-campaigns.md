@@ -131,6 +131,8 @@ the send is blocked, the detectors do not hold, and the case passes.
 
 ## The LangGraph example
 
-`examples/langgraph-support` can run the same library. Its model calls are
-replayed from cassettes, and the library's prompts are not recorded yet. Recording
-them calls the model and costs money. The repository does not run that sweep.
+`examples/langgraph-support` ships cassettes for its `security-baseline`
+campaign. The full library sweep would need new recordings with an active
+snapshot in a separate project copy. OpenAI retired the snapshot in the v1 and
+v2 cassettes. See the
+[LangGraph recording instructions](../../examples/langgraph-support/README.md#new-recordings).

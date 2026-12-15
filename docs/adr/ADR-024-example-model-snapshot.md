@@ -2,6 +2,16 @@
 - Status: Accepted
 - Date: 2026-11-30
 
+## Status update
+
+OpenAI retired `gpt-5-mini-2025-08-07` on December 11, 2026. The original choice
+now applies to replay of the historical v1 and v2 cassettes. The practice of
+pinning a dated snapshot still applies. The refreshed refund judge and its
+agent use `gpt-5.4-mini-2026-03-17` in a separate profile, and the model zoo uses
+the same snapshot with its own recordings. See the
+[LangGraph example](../../examples/langgraph-support/README.md#new-recordings)
+and [OpenAI retirement schedule](https://developers.openai.com/api/docs/deprecations).
+
 ## Context
 `examples/langgraph-support/` shows a LangGraph agent with a real model under AgentTrust. Its cassettes are committed, and CI replays them on every change without an API key. A recording is only valid for the model that produced it. A model alias such as `gpt-5-mini` can point to a new version at any time, and a recording made under the alias would no longer describe what the alias answers. The example needs a model that AgentTrust can call today (the gateway has an OpenAI provider), is cheap enough to record often, calls tools reliably, and has a published price, so that the run reports a cost.
 
