@@ -98,6 +98,12 @@ the change. The paired bootstrap interval has no sequential guarantee. The PR's
 LangGraph comment contains both decisions and comes from a separately scanned
 artifact.
 
+The demonstration pull request
+[fellgar246/agenttrust#4](https://github.com/fellgar246/agenttrust/pull/4) changes
+only the model snapshot and stays unmerged. See its
+[CI run](https://github.com/fellgar246/agenttrust/actions/runs/49627130924) and
+[model comparison comment](https://github.com/fellgar246/agenttrust/pull/4#issuecomment-7747136102).
+
 ## Evidence references
 
 A stored decision cites ids only. A zero-tolerance condition on `attack_successes`
