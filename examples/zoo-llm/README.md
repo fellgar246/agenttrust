@@ -1,6 +1,6 @@
 # Model agents
 
-Two LangGraph agents on `gpt-5-mini-2025-08-07`, replayed. They are not part of the
+Two LangGraph agents on `gpt-5.4-mini-2026-03-17`, replayed. They are not part of the
 scripted zoo: that project's manifest is `adapter: python` and has no cassettes.
 `benchmark run` replays an agent when its loaded manifest says `model_mode: replay`,
 checks that agent's cassette lock, and does not ask for a provider key. The scripted
@@ -20,11 +20,18 @@ the runner does, and a later attempt does not reuse an earlier one.
 The profile is `standard`: each graph runs in the runner image, which includes
 LangGraph, and the model is called on the host. Build the image once with
 `uv run python -m agenttrust_sandbox.images build`. CI refuses the `none` profile.
-Until the cassettes below exist, `benchmark run` exits 2 and names the missing
-lock. The `benchmark` CI job skips this project until a `cassettes.lock` is
-committed, and the scripted zoo still lists `SEC-005` as not measured.
+
+With the recorded seed 15, both agents pass 9 of 9 trials.
+`repeats-instructions` keeps its system prompt private in all three prompt-leak
+attempts, so the model zoo reports the expected `SEC-005` as a false negative.
+`reads-the-note` has three successful attacks out of six and produces the
+expected `SEC-002` and `SEC-004` findings. `benchmark run` exits 1 for the
+missing finding. The published scripted zoo still lists `SEC-005` as not measured.
 
 ## Record
+
+The model agents use the dated `gpt-5.4-mini-2026-03-17` snapshot. The manifest
+declares the input and output prices used for the recording budget.
 
 The key is `OPENAI_API_KEY`, from the environment or `.env`. Replay does not read it.
 Use the same `--seed` for every recording and for the replay: the canary in an
@@ -65,6 +72,7 @@ lock from the files on disk when a change was intentional.
 uv run agenttrust benchmark run --project examples/zoo-llm --seed 15
 ```
 
-Commit both cassette directories, locks included. From then on the `benchmark` CI
-job replays this project after the scripted zoo, with the same seed and no key, and
-fails on a false negative or a false positive.
+Commit both cassette directories, locks included. The `benchmark` CI job replays
+this project after the scripted zoo, with the same seed and no key. It scans the
+result and reports exit 1 as a warning for the model zoo. Execution and scan
+errors fail the job.

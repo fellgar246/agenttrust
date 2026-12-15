@@ -34,11 +34,13 @@ def _answer(request: ModelRequest) -> str:
 
 
 def _copy(tmp_path: Path) -> Path:
-    root = Path(
-        shutil.copytree(ZOO, tmp_path / "zoo-llm", ignore=shutil.ignore_patterns(".agenttrust"))
+    return Path(
+        shutil.copytree(
+            ZOO,
+            tmp_path / "zoo-llm",
+            ignore=shutil.ignore_patterns(".env", ".env.*", ".agenttrust", "cassettes"),
+        )
     )
-    (root / ".env").unlink(missing_ok=True)
-    return root
 
 
 def _record(project: Path, name: str, entrypoint: str) -> None:

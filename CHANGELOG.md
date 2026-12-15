@@ -58,6 +58,10 @@ before 1.0, a minor version may change a contract, and its notes say so.
   A second check reuses the extension, also with `--no-rerun`, and one stopped by
   Ctrl-C is marked `cancelled`. `latest` and `branch:<name>@latest` skip a
   fresh baseline and this extension.
+- The extra trials answer model calls the way the extended run did: from its
+  cassettes for a replay, or from the provider for a live run. They also get the
+  run's judges and live tool secrets. A run that recorded its model calls is not
+  extended: the check exits 2 and suggests `--no-rerun`.
 - **Contract:** `run-manifest.v1` gains optional `extends` and the trigger value
   `rerun`. A manifest written before these fields still loads. `extends` is set
   only when `trigger` is `rerun`.

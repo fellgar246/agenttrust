@@ -26,6 +26,12 @@ import typer
 from pydantic import ValidationError
 from rich.console import Console
 
+from agenttrust_cli.commands.run import (
+    judge_service,
+    model_gateway,
+    provider_key,
+    with_model_services,
+)
 from agenttrust_cli.components import ComponentUnavailableError, load_components
 from agenttrust_cli.logs import redactor
 from agenttrust_cli.messages import examples, text
@@ -448,11 +454,20 @@ def _extend(
 
     def load() -> HarnessComponents:
         try:
-            return load_components(project)
+            components = load_components(project)
         except ComponentUnavailableError as error:
             raise fail(errors, str(error)) from None
         except PluginError as error:
             raise fail(errors, text("plugins.load_failed", detail=error)) from None
+        # The added trials answer model calls the way the base run did.
+        base = store.get_run(run_id).run
+        mode = base.selection.model_mode if base.selection is not None else "live"
+        if mode == "record":
+            raise fail(errors, text("gate.rerun_recorded", run_id=run_id))
+        key = provider_key(project, mode, errors)
+        gateway = model_gateway(project, mode, base.seed, key)
+        judges = judge_service(project, mode, base.seed, store)
+        return with_model_services(project, components, gateway, judges)
 
     def warn(trials: int, usd: Decimal) -> None:
         errors.print(text("gate.rerun_cost", trials=trials, usd=usd))

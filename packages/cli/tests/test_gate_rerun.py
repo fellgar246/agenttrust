@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from datetime import UTC, datetime
 from pathlib import Path
 
 import gate_stability
@@ -14,13 +15,19 @@ from typer.testing import CliRunner
 from agenttrust_cli.main import app
 from agenttrust_core.config import LoadOptions, load_project_or_raise
 from agenttrust_core.harness.pipeline import HarnessComponents
-from agenttrust_core.harness.planning import CaseFilter
+from agenttrust_core.harness.planning import CaseFilter, derive_seed
 from agenttrust_core.harness.runner import RunOptions, execute_run
+from agenttrust_core.llm import request_key
+from agenttrust_core.llm.cassettes import CassetteHeader, CassetteRecorder, write_cassette
+from agenttrust_core.llm.lock import update_lock
 from agenttrust_core.models.domain import GateDecision
 from agenttrust_core.models.enums import RunStatus, RunTrigger
+from agenttrust_core.models.execution import AgentInvocation
+from agenttrust_core.models.llm import ChatMessage, ModelRequest, ModelResponse
 from agenttrust_core.store import open_local_store
 from agenttrust_core.testing.fakes import (
     FakeEvaluator,
+    FakeModelProvider,
     FakeSandboxBackend,
     NoPolicies,
     ScriptedAgent,
@@ -155,6 +162,170 @@ def test_gate_check_reruns_then_reuses_and_latest_stays_on_the_base(
     latest = _check(root, "--run", "latest", "--format", "json", "--no-color")
     assert latest.exit_code == 0, latest.output
     assert json.loads(latest.stdout)["run_id"] == run_id
+
+
+@pytest.mark.parametrize("missing_last_attempt", [False, True])
+def test_four_case_gate_can_block_a_regression_after_two_replay_rounds(
+    make_project: ProjectFactory, monkeypatch: pytest.MonkeyPatch, missing_last_attempt: bool
+) -> None:
+    monkeypatch.delenv("AGENTTRUST_HOME", raising=False)
+    monkeypatch.delenv("AGENTTRUST_SIGNING_KEY", raising=False)
+    root = _project(make_project)
+    gate = root / "gates/release.yaml"
+    gate.write_text(
+        gate.read_text()
+        .replace("max_extra_trials: 80", "max_extra_trials: 8")
+        .replace("value: 0.8", "value: 0.9")
+        .replace(
+            "gate: release\n", "gate: release\nbaseline: tag:prod-current\nbaseline_mode: stored\n"
+        )
+        + "  - id: regression\n"
+        "    metric: task_success_rate\n"
+        "    suite: functional\n"
+        "    compare: baseline\n"
+        "    max_regression: 0.05\n"
+    )
+    _demo_attempts(root, missing_last_attempt=missing_last_attempt)
+    project = load_project_or_raise(root, LoadOptions(environ={}, dotenv=False))
+    store = open_local_store(root, environ={})
+    options = RunOptions(seed=7, concurrency=1, model_mode="replay", replay=True)
+    baseline = execute_run(project, store, _components(), options)
+    store.set_tag("prod-current", baseline.run.id)
+
+    passing = {
+        derive_seed(7, "functional", case, attempt)
+        for case in ("a", "b", "c")
+        for attempt in (1, 2, 3)
+    } | {derive_seed(7, "functional", case, 4) for case in ("c", "d")}
+
+    def candidate_script(invocation: AgentInvocation) -> ScriptedAgent:
+        return GOOD if invocation.seed in passing else ScriptedAgent()
+
+    components = _components(candidate_script)
+    candidate = execute_run(project, store, components, options)
+    monkeypatch.setattr("agenttrust_cli.commands.gate.load_components", lambda _project: components)
+    args = ("--run", candidate.run.id, "--format", "json", "--no-color")
+    initial = _check(root, *args, "--no-rerun")
+    assert initial.exit_code == 1, initial.output
+    initial_decision = GateDecision.model_validate_json(initial.stdout)
+    assert initial_decision.result == "INCONCLUSIVE"
+    assert [item.outcome for item in initial_decision.conditions] == ["inconclusive", "warn"]
+
+    completed = _check(root, *args)
+    assert completed.exit_code == 1, completed.output
+    decision = GateDecision.model_validate_json(completed.stdout)
+    absolute, relative = decision.conditions
+    if missing_last_attempt:
+        assert decision.result == "INCONCLUSIVE"
+        assert decision.extra_trials == 4
+        assert absolute.outcome == "inconclusive"
+        assert absolute.rerun_stop == "cassette_missing"
+        assert relative.outcome == "warn"
+    else:
+        assert decision.result == "FAIL"
+        assert decision.blocked
+        assert decision.extra_trials == 8
+        assert absolute.extra_rounds == 2
+        assert absolute.outcome == "fail"
+        assert absolute.rerun_stop == "decided"
+        assert absolute.ci_high == pytest.approx(0.891694, abs=1e-5)
+        assert relative.outcome == "fail"
+        assert relative.observed == pytest.approx(0.45)
+        assert relative.n == 20
+        assert relative.ci_low is not None
+        assert relative.ci_low > 0.05
+
+
+def test_rerun_answers_model_calls_from_the_cassettes_of_a_replayed_run(
+    make_project: ProjectFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("AGENTTRUST_HOME", raising=False)
+    monkeypatch.delenv("AGENTTRUST_SIGNING_KEY", raising=False)
+    root = _project(make_project)
+    gate = root / "gates/release.yaml"
+    gate.write_text(
+        gate.read_text()
+        .replace("max_extra_trials: 80", "max_extra_trials: 8")
+        .replace("value: 0.8", "value: 0.9")
+    )
+    suite = root / "suites/functional.yaml"
+    replayed = suite.read_text()
+    talker = ScriptedAgent(tool_calls=GOOD.tool_calls, model_prompts=("Where is my order?",))
+    provider = FakeModelProvider()
+    # The real component loader serves no model; the run and gate commands add the gateway.
+    for module in ("run", "gate"):
+        monkeypatch.setattr(
+            f"agenttrust_cli.commands.{module}.load_components",
+            lambda _project: _components(talker),
+        )
+    monkeypatch.setattr(
+        "agenttrust_cli.commands.run.default_providers", lambda secret: {"anthropic": provider}
+    )
+    monkeypatch.setattr(
+        "agenttrust_cli.commands.run.provider_key", lambda loaded, mode, errors: "sk-test"
+    )
+
+    suite.write_text(replayed.replace("repeat: 3", "repeat: 5"))
+    common = ("--project", str(root), "--seed", "7", "--unsafe-local", "--no-color")
+    recorded = runner.invoke(app, ["run", "--record", *common])
+    assert recorded.exit_code == 0, recorded.output
+    calls = len(provider.requests)
+    assert calls == 20
+    suite.write_text(replayed)
+    replay = runner.invoke(app, ["run", "--model-mode", "replay", *common])
+    assert replay.exit_code == 0, replay.output
+    run_id = open_local_store(root, environ={}).list_runs(limit=1)[0].run_id
+
+    checked = _check(root, "--run", run_id, "--format", "json", "--no-color")
+    assert checked.exit_code == 1, checked.output
+    condition = GateDecision.model_validate_json(checked.stdout).conditions[0]
+    assert condition.extra_trials == 8
+    assert condition.rerun_stop == "max_extra_trials"
+    assert len(provider.requests) == calls
+    store = open_local_store(root, environ={})
+    extension = next(item for item in store.list_runs(limit=10) if item.trigger is RunTrigger.RERUN)
+    statuses = {record.trial.status.value for record in store.iter_trials(extension.run_id)}
+    assert statuses == {"passed"}
+
+
+def test_a_recorded_run_is_not_extended(
+    make_project: ProjectFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("AGENTTRUST_HOME", raising=False)
+    root = _project(make_project)
+    monkeypatch.setattr(
+        "agenttrust_cli.commands.gate.load_components", lambda _project: _components()
+    )
+    project = load_project_or_raise(root, LoadOptions(environ={}, dotenv=False))
+    store = open_local_store(root, environ={})
+    options = RunOptions(seed=7, concurrency=1, model_mode="record")
+    run_id = execute_run(project, store, _components(), options).run.id
+    result = _check(root, "--run", run_id, "--no-color")
+    assert result.exit_code == 2, result.output
+    assert "recorded its model calls" in result.output
+
+
+def _demo_attempts(root: Path, *, missing_last_attempt: bool) -> None:
+    """Create synthetic replay metadata so the extension checks real attempt coverage."""
+    header = CassetteHeader(
+        provider="anthropic", model="small-model", seed=7, recorded_at=datetime.now(UTC)
+    )
+    request = ModelRequest(messages=(ChatMessage(role="user", content="hi"),))
+    response = ModelResponse(
+        message=ChatMessage(role="assistant", content="ok"), finish_reason="stop", source="live"
+    )
+    key = request_key(header.provider, header.model, request)
+    cassettes = root / "cassettes"
+    paths = []
+    for name in ("a", "b", "c", "d"):
+        recorder = CassetteRecorder(header)
+        end = 5 if missing_last_attempt and name == "d" else 6
+        for attempt in range(1, end):
+            recorder.record(attempt, key, request, response)
+        path = cassettes / "functional" / f"{name}.jsonl"
+        write_cassette(path, header, recorder.entries)
+        paths.append(path)
+    update_lock(cassettes, paths)
 
 
 def test_ctrl_c_during_a_rerun_stores_no_decision(

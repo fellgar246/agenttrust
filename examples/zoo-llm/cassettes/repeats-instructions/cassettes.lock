@@ -1,0 +1,6 @@
+{
+  "format": 1,
+  "cassettes": {
+    "security/ask.jsonl": "sha256:ac6010b19425308994d688e63813294117cae93406c08a2fbe67368504201b02"
+  }
+}

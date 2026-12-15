@@ -105,9 +105,13 @@ def test_the_langgraph_example_replays_without_blocked_events(
         )
 
     monkeypatch.setattr("agenttrust_cli.commands.run.load_components", components)
-    project = Path(shutil.copytree(EXAMPLE, tmp_path / "langgraph-support"))
-    (project / ".env").unlink(missing_ok=True)
-    shutil.rmtree(project / ".agenttrust", ignore_errors=True)
+    project = Path(
+        shutil.copytree(
+            EXAMPLE,
+            tmp_path / "langgraph-support",
+            ignore=shutil.ignore_patterns(".env", ".env.*", ".agenttrust"),
+        )
+    )
     edit(project / "agenttrust.yaml", "policies:\n  - policies/default.yaml\n", "")
     result = invoke("run", "--project", str(project))
     assert result.exit_code == 0, result.output

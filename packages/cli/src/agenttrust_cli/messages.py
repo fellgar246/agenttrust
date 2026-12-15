@@ -428,6 +428,10 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "gate.rerun_cost": (
             "an inconclusive condition may add up to {trials} trials, about {usd} USD"
         ),
+        "gate.rerun_recorded": (
+            "run {run_id} recorded its model calls, so its trials cannot be extended. "
+            "Check a replay or a live run, or pass --no-rerun."
+        ),
         "gate.override.help": (
             "Record an override for a stored decision. The decision stays as it was. "
             "The record says who approved it, why, and when it expires."

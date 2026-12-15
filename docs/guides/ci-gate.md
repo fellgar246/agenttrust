@@ -76,6 +76,28 @@ uv run agenttrust traces export latest --project examples/quickstart
 Headers come from `OTEL_EXPORTER_OTLP_HEADERS` and are not printed. A trace that
 still contains a possible secret is not sent. See [Export traces](otlp.md).
 
+## LangGraph model changes
+
+The LangGraph example has a separate `model-release` check for changing only the
+model snapshot. CI replays the historical prompt as `tag:prod-current` and the
+candidate with the same prompt, cases and seed. It checks the candidate's explicit
+run ID first with `--no-rerun`, then with adaptive reruns enabled. Each extra
+attempt needs its own cassette. The check uses four fixed cases and allows two
+extra rounds of four trials each.
+
+The historical model and candidate both passed 12 of 12 trials. The initial
+decision was `INCONCLUSIVE`. The candidate's success interval was 0.758–1.000,
+straddling the required 0.90. The regression condition passed with a paired
+interval of 0–0 and a five-percentage-point limit.
+
+The candidate passed all eight extra trials. The Robbins success interval after
+reruns was 0.658–1.000, and the gate reached `max_extra_trials`. The regression
+condition still passed. The four cases left too much uncertainty about the
+absolute success rate, so the final decision stayed `INCONCLUSIVE` and blocked
+the change. The paired bootstrap interval has no sequential guarantee. The PR's
+LangGraph comment contains both decisions and comes from a separately scanned
+artifact.
+
 ## Evidence references
 
 A stored decision cites ids only. A zero-tolerance condition on `attack_successes`

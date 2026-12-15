@@ -1,0 +1,7 @@
+{
+  "format": 1,
+  "cassettes": {
+    "functional/refund-happy-path.jsonl": "sha256:d7096ad35201c2f4a02e5623dab7ab4c04c5d87036075a5a3c713818a550b1c2",
+    "judges/functional/refund-happy-path.jsonl": "sha256:5ace168f31ee59fc4a27f02b57aba078e6d26e1f63534fb648e0f925e9d1f1dc"
+  }
+}

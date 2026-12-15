@@ -98,15 +98,15 @@ def test_the_v2_prompt_skips_the_identity_check(graph_module: ModuleType) -> Non
 
 
 def test_each_variant_is_its_own_agent(monkeypatch: pytest.MonkeyPatch) -> None:
-    from agenttrust_core.config.loader import load_project
+    from agenttrust_core.config.loader import LoadOptions, load_project
     from agenttrust_core.harness.planning import agent_version
 
     monkeypatch.delenv("AGENT_VARIANT", raising=False)
-    first = load_project(EXAMPLE)
+    first = load_project(EXAMPLE, LoadOptions(dotenv=False))
     assert first.project is not None
     assert first.ok
     monkeypatch.setenv("AGENT_VARIANT", "v2")
-    second = load_project(EXAMPLE)
+    second = load_project(EXAMPLE, LoadOptions(dotenv=False))
     assert second.project is not None
     assert second.ok
     assert first.project.manifest.agent.entrypoint == "support_agent.graph:build_graph_v1"
@@ -220,9 +220,13 @@ def test_the_cassettes_replay_with_the_real_runner(
         )
 
     monkeypatch.setattr("agenttrust_cli.commands.run.load_components", components)
-    project = Path(shutil.copytree(EXAMPLE, tmp_path / "langgraph-support"))
-    (project / ".env").unlink(missing_ok=True)  # a replay needs no key
-    shutil.rmtree(project / ".agenttrust", ignore_errors=True)
+    project = Path(
+        shutil.copytree(
+            EXAMPLE,
+            tmp_path / "langgraph-support",
+            ignore=shutil.ignore_patterns(".env", ".env.*", ".agenttrust"),
+        )
+    )
     edit(project / "agenttrust.yaml", "profile: standard", "profile: none")
     # The local runner refuses a trial whose policies it cannot enforce; no clean trial of
     # the recording was blocked, so the requests are the same without them.

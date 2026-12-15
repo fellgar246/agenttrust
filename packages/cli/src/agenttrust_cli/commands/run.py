@@ -557,6 +557,21 @@ def judge_service(
     )
 
 
+def with_model_services(
+    loaded: LoadedProject, components: HarnessComponents, gateway: Gateway, judges: Judges
+) -> HarnessComponents:
+    """``components`` with the run's model gateway, live tool secrets and judges."""
+    served = replace(
+        components,
+        models=gateway,
+        tool_secrets=_tool_reader(loaded),
+        note_secret=redactor.add,
+    )
+    if isinstance(served.evaluator, CaseEvaluator):
+        served = replace(served, evaluator=served.evaluator.with_judges(judges))
+    return served
+
+
 def _tool_reader(loaded: LoadedProject) -> Callable[[str], str]:
     """Read a live tool's host variable from the environment, then from ``.env``."""
     dotenv = loaded.root / ".env"
@@ -748,20 +763,14 @@ def execute(
     )
 
     gateway = model_gateway(loaded, models, seed, key)
-    components = replace(
-        _load_components(loaded, errors),
-        models=gateway,
-        tool_secrets=_tool_reader(loaded),
-        note_secret=redactor.add,
-    )
+    loaded_components = _load_components(loaded, errors)
     if store is None:
         try:
             store = open_local_store(root)
         except OSError as error:
             raise unwritable(errors, error, root) from None
     judges = judge_service(loaded, models, seed, store)
-    if isinstance(components.evaluator, CaseEvaluator):
-        components = replace(components, evaluator=components.evaluator.with_judges(judges))
+    components = with_model_services(loaded, loaded_components, gateway, judges)
     rerun_note = None
     if last_failed:
         try:

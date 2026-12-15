@@ -169,6 +169,7 @@ source = [
     "agenttrust_sandbox",
     "agenttrust",
     "gate_stability",
+    "langgraph_model_release",
 ]
 branch = true
 

@@ -1,0 +1,19 @@
+# A separate recording profile for the refund judge and the agent it scores.
+agent:
+  provider: openai
+  name: gpt-5.4-mini-2026-03-17
+  params:
+    max_tokens: 4096
+    reasoning_effort: none
+  pricing:
+    input_usd_per_mtok: 0.75
+    output_usd_per_mtok: 4.50
+judge:
+  provider: openai
+  name: gpt-5.4-mini-2026-03-17
+  params:
+    max_tokens: 1024
+    reasoning_effort: none
+  pricing:
+    input_usd_per_mtok: 0.75
+    output_usd_per_mtok: 4.50
