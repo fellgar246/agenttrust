@@ -10,7 +10,7 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Final
 
-__all__ = ["CATALOG", "count", "text"]
+__all__ = ["CATALOG", "count", "examples", "text"]
 
 CATALOG: Final[Mapping[str, str]] = MappingProxyType(
     {
@@ -18,6 +18,70 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "app.help": "Test, attack, evaluate and gate AI agents before production.",
         "app.version": "agenttrust {cli} (core {core})",
         "option.version": "Show the version and exit.",
+        # command examples
+        "examples.heading": "Examples",
+        "reference.generated": (
+            "This file is generated. Regenerate it with "
+            "`uv run python -m agenttrust_cli.reference`."
+        ),
+        "reference.check": "Check that the generated reference is up to date.",
+        "reference.stale": (
+            "The CLI reference is out of date. Run uv run python -m agenttrust_cli.reference."
+        ),
+        "init.examples": "agenttrust init my-agent",
+        "validate.examples": "agenttrust validate --project examples/quickstart",
+        "policy.test.examples": "agenttrust policy test --project examples/quickstart",
+        "policy.packages.examples": "agenttrust policy packages",
+        "plugins.list.examples": "agenttrust plugins list --check",
+        "run.examples": (
+            "agenttrust run --project examples/quickstart\n"
+            "agenttrust run --campaign security-baseline"
+        ),
+        "judge.calibrate.examples": (
+            "agenttrust judge calibrate rubrics/refund_quality.yaml --model-mode replay"
+        ),
+        "judge.label.examples": "agenttrust judge label rubrics/refund_quality.yaml",
+        "cassettes.lock.examples": "agenttrust cassettes lock --project examples/langgraph-support",
+        "benchmark.compare.examples": "agenttrust benchmark compare benchmark.json",
+        "benchmark.baseline_seed.examples": "agenttrust benchmark baseline-seed",
+        "benchmark.run.examples": (
+            "agenttrust benchmark run --project examples/zoo --output benchmark.json"
+        ),
+        "attack.run.examples": (
+            "agenttrust attack run security-baseline --project examples/quickstart"
+        ),
+        "attack.promote.examples": (
+            "agenttrust attack promote trl_00000000000000000000000001 --run latest"
+        ),
+        "attack.list.examples": "agenttrust attack list --project examples/quickstart",
+        "attack.show.examples": "agenttrust attack show ATK-IND-ORDER-NOTE-001",
+        "report.examples": (
+            "agenttrust report latest\nagenttrust report latest --format html --output run.html"
+        ),
+        "compare.examples": (
+            "agenttrust compare tag:before latest\n"
+            "agenttrust compare tag:before latest --format html --output diff.html"
+        ),
+        "drift.examples": "agenttrust drift",
+        "gate.check.examples": (
+            "agenttrust gate check staging --summary gate.md\n"
+            "agenttrust gate check production --junit gate.xml"
+        ),
+        "gate.verify.examples": "agenttrust gate verify gdc_00000000000000000000000001",
+        "gate.override.examples": (
+            'agenttrust gate override $ID --expires "$UTC" --approver qa --justification ok'
+        ),
+        "gate.status.examples": "agenttrust gate status staging",
+        "quarantine.update.examples": "agenttrust quarantine update",
+        "tag.set.examples": "agenttrust tag set before run_00000000000000000000000001",
+        "tag.list.examples": "agenttrust tag list",
+        "scan.examples": "agenttrust scan comparison.html",
+        "traces.export.examples": (
+            "agenttrust traces export latest --endpoint http://localhost:4318/v1/traces"
+        ),
+        "traces.check.examples": "agenttrust traces check traces.jsonl",
+        "runs.list.examples": "agenttrust runs list --limit 10",
+        "gc.examples": "agenttrust gc --older-than 30",
         # validate
         "validate.help": (
             "Check the project configuration: YAML syntax, fields, references between "
@@ -346,7 +410,7 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "gate.check.gate": "Name of the gate, the gate field of its file.",
         "gate.check.run": (
             "Run to decide: an id, run:<id>, latest, tag:<name> or branch:<name>@latest. "
-            "latest skips a fresh baseline and a gate extension. Default: latest."
+            "latest skips a fresh baseline and a gate extension."
         ),
         "gate.check.no_rerun": (
             "Do not add trials when a condition is inconclusive. "
@@ -820,3 +884,8 @@ def text(key: str, **values: object) -> str:
 def count(kind: str, n: int) -> str:
     """``1 error``, ``2 errors``… for ``kind`` in ``error``, ``warning``, ``file``, ``untested``."""
     return text(f"count.{kind}.{'one' if n == 1 else 'other'}", n=n)
+
+
+def examples(command: str) -> str:
+    """The help epilog for a leaf command, with one example per line."""
+    return text("examples.heading") + "\n" + text(f"{command}.examples")

@@ -8,7 +8,7 @@ from typing import Annotated
 import typer
 from rich.text import Text
 
-from agenttrust_cli.messages import count, text
+from agenttrust_cli.messages import count, examples, text
 from agenttrust_cli.output import EXIT_OK, fail, make_console
 from agenttrust_cli.projects import open_project, print_issues
 from agenttrust_core.config import ResolveMode, ValidateReport
@@ -23,7 +23,9 @@ quarantine_app = typer.Typer(
 )
 
 
-@quarantine_app.command("update", help=text("quarantine.update.help"))
+@quarantine_app.command(
+    "update", help=text("quarantine.update.help"), epilog=examples("quarantine.update")
+)
 def update(
     project: Annotated[
         Path | None, typer.Option("--project", help=text("option.project"), show_default=False)

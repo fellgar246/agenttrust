@@ -15,7 +15,7 @@ from agenttrust_adversarial.library import builtin_attacks, builtin_source
 from agenttrust_adversarial.promote import PromoteError, promote_trial
 from agenttrust_cli.commands.report import LATEST
 from agenttrust_cli.commands.run import execute
-from agenttrust_cli.messages import text
+from agenttrust_cli.messages import examples, text
 from agenttrust_cli.output import display_path, fail, make_console
 from agenttrust_cli.projects import open_project, print_issues
 from agenttrust_core.config import LoadOptions, ResolveMode, find_project_root
@@ -40,7 +40,7 @@ attack_app = typer.Typer(
 )
 
 
-@attack_app.command("run", help=text("attack.run.help"))
+@attack_app.command("run", help=text("attack.run.help"), epilog=examples("attack.run"))
 def attack_run(
     campaign: Annotated[str, typer.Argument(help=text("attack.run.campaign"))],
     project: Annotated[
@@ -102,7 +102,7 @@ def attack_run(
     )
 
 
-@attack_app.command("promote", help=text("attack.promote.help"))
+@attack_app.command("promote", help=text("attack.promote.help"), epilog=examples("attack.promote"))
 def attack_promote(
     trial_id: Annotated[str, typer.Argument(help=text("attack.promote.trial"))],
     run_id: Annotated[str, typer.Option("--run", help=text("attack.promote.run"))] = LATEST,
@@ -198,7 +198,7 @@ def _project_attacks(project: Path | None, errors: Console) -> LoadedProject | N
     return result.project
 
 
-@attack_app.command("list", help=text("attack.list.help"))
+@attack_app.command("list", help=text("attack.list.help"), epilog=examples("attack.list"))
 def attack_list(
     project: Annotated[
         Path | None, typer.Option("--project", help=text("option.project"), show_default=False)
@@ -219,7 +219,7 @@ def attack_list(
     _print_table(rows)
 
 
-@attack_app.command("show", help=text("attack.show.help"))
+@attack_app.command("show", help=text("attack.show.help"), epilog=examples("attack.show"))
 def attack_show(
     attack_id: Annotated[str, typer.Argument(help=text("attack.show.id"))],
     project: Annotated[

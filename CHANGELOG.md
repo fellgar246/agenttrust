@@ -5,6 +5,11 @@ before 1.0, a minor version may change a contract, and its notes say so.
 
 ## Unreleased
 
+### CLI
+
+- Every command has examples in `--help`. The CLI reference is generated from
+  the command definitions and checked for drift.
+
 ### Experiments
 
 - `compare --format html --output <path>` exports a standalone report with paired

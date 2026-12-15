@@ -7,7 +7,7 @@ from typing import Annotated
 
 import typer
 
-from agenttrust_cli.messages import text
+from agenttrust_cli.messages import examples, text
 from agenttrust_cli.output import EXIT_OK, display_path, fail, make_console
 from agenttrust_cli.projects import open_project
 from agenttrust_core.config import ResolveMode
@@ -77,5 +77,5 @@ def tag_list(
     raise typer.Exit(EXIT_OK)
 
 
-tag_app.command("set", help=text("tag.set.help"))(tag_set)
-tag_app.command("list", help=text("tag.list.help"))(tag_list)
+tag_app.command("set", help=text("tag.set.help"), epilog=examples("tag.set"))(tag_set)
+tag_app.command("list", help=text("tag.list.help"), epilog=examples("tag.list"))(tag_list)

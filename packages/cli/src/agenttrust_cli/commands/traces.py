@@ -12,7 +12,7 @@ from typing import Annotated
 import typer
 
 from agenttrust_cli.logs import redactor
-from agenttrust_cli.messages import text
+from agenttrust_cli.messages import examples, text
 from agenttrust_cli.output import EXIT_ENVIRONMENT, EXIT_ERRORS, EXIT_OK, fail, make_console
 from agenttrust_cli.projects import open_project, print_issues, resolve_mode
 from agenttrust_core.config import ValidateReport
@@ -69,7 +69,7 @@ def _hide_headers(headers: dict[str, str]) -> None:
     redactor.add(*(value for value in headers.values() if value))
 
 
-@traces_app.command("export", help=text("traces.export.help"))
+@traces_app.command("export", help=text("traces.export.help"), epilog=examples("traces.export"))
 def export_traces(
     run_ref: Annotated[str, typer.Argument(help=text("traces.export.run"))] = "latest",
     trial: Annotated[
@@ -157,7 +157,7 @@ def export_traces(
     raise typer.Exit(EXIT_OK)
 
 
-@traces_app.command("check", help=text("traces.check.help"))
+@traces_app.command("check", help=text("traces.check.help"), epilog=examples("traces.check"))
 def check_traces(
     path: Annotated[Path, typer.Argument(help=text("traces.check.path"), metavar="PATH")],
     project: Annotated[

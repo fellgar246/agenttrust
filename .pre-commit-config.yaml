@@ -52,6 +52,12 @@ repos:
         language: system
         files: ^(packages/core/src/agenttrust_core/(models|schemas)/|schemas/)
         pass_filenames: false
+      - id: cli-reference
+        name: CLI reference up to date
+        entry: uv run --frozen python -m agenttrust_cli.reference --check
+        language: system
+        files: ^(packages/cli/src/agenttrust_cli/|docs/reference/cli\.md$|uv\.lock$)
+        pass_filenames: false
       - id: scan-benchmark-results
         name: scan published benchmark results
         entry: uv run --frozen agenttrust scan benchmarks/results

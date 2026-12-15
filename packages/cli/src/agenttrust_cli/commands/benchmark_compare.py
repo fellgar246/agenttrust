@@ -14,7 +14,7 @@ from rich.console import Console
 from rich.text import Text
 
 import agenttrust_core
-from agenttrust_cli.messages import text
+from agenttrust_cli.messages import examples, text
 from agenttrust_cli.output import EXIT_ERRORS, EXIT_OK, display_path, fail, make_console
 from agenttrust_cli.publish import publish_check, refuse_secrets
 from agenttrust_core.benchmark.compare import (
@@ -36,8 +36,14 @@ _Format = Literal["text", "json"]
 
 def register(app: typer.Typer) -> None:
     """Add the comparison commands to ``app``."""
-    app.command("compare", help=text("benchmark.compare.help"))(benchmark_compare)
-    app.command("baseline-seed", help=text("benchmark.baseline_seed.help"))(benchmark_baseline_seed)
+    app.command(
+        "compare", help=text("benchmark.compare.help"), epilog=examples("benchmark.compare")
+    )(benchmark_compare)
+    app.command(
+        "baseline-seed",
+        help=text("benchmark.baseline_seed.help"),
+        epilog=examples("benchmark.baseline_seed"),
+    )(benchmark_baseline_seed)
 
 
 def benchmark_compare(

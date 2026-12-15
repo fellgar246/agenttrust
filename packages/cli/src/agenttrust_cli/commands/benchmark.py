@@ -40,7 +40,7 @@ from agenttrust_cli.commands.run import (
 )
 from agenttrust_cli.components import ComponentUnavailableError, load_components
 from agenttrust_cli.logs import capture_log, redactor
-from agenttrust_cli.messages import text
+from agenttrust_cli.messages import examples, text
 from agenttrust_cli.output import EXIT_ERRORS, EXIT_OK, display_path, fail, make_console
 from agenttrust_cli.projects import open_project, print_issues, resolve_mode
 from agenttrust_cli.publish import PublishCheck, publish_check, refuse_secrets
@@ -117,7 +117,7 @@ class _Bench:
     git: GitInfo | None
 
 
-@benchmark_app.command("run", help=text("benchmark.run.help"))
+@benchmark_app.command("run", help=text("benchmark.run.help"), epilog=examples("benchmark.run"))
 def benchmark_run(
     project: Annotated[
         Path | None, typer.Option("--project", help=text("option.project"), show_default=False)

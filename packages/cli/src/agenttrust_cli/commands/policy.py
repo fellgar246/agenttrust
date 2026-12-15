@@ -11,7 +11,7 @@ import typer
 from rich.console import Console
 
 from agenttrust_cli.commands.validate import OutputFormat
-from agenttrust_cli.messages import count, text
+from agenttrust_cli.messages import count, examples, text
 from agenttrust_cli.output import EXIT_ERRORS, EXIT_OK, display_path, make_console
 from agenttrust_cli.projects import open_project, print_issues, resolve_mode
 from agenttrust_core.config import ValidateReport
@@ -78,8 +78,12 @@ def policy_packages(
     raise typer.Exit(EXIT_OK)
 
 
-policy_app.command("test", help=text("policy.test.help"))(policy_test)
-policy_app.command("packages", help=text("policy.packages.help"))(policy_packages)
+policy_app.command("test", help=text("policy.test.help"), epilog=examples("policy.test"))(
+    policy_test
+)
+policy_app.command(
+    "packages", help=text("policy.packages.help"), epilog=examples("policy.packages")
+)(policy_packages)
 
 
 def _print(report: PolicyTestReport, root: Path, console: Console) -> None:

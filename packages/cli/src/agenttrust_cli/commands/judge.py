@@ -10,7 +10,7 @@ import typer
 from rich.console import Console
 
 from agenttrust_cli.commands.run import gateway_mode, judge_service
-from agenttrust_cli.messages import text
+from agenttrust_cli.messages import examples, text
 from agenttrust_cli.output import EXIT_ERRORS, EXIT_OK, fail, make_console
 from agenttrust_cli.projects import open_project, print_issues, resolve_mode
 from agenttrust_core.config import FileKind, LoadOptions, ValidateReport, load_file
@@ -141,7 +141,9 @@ def _existing_cassettes(
     return tuple(found)
 
 
-@judge_app.command("calibrate", help=text("judge.calibrate.help"))
+@judge_app.command(
+    "calibrate", help=text("judge.calibrate.help"), epilog=examples("judge.calibrate")
+)
 def calibrate(
     rubric: Annotated[str, typer.Argument(help=text("judge.calibrate.rubric"))],
     judge: Annotated[str, typer.Option("--judge", help=text("judge.calibrate.judge"))] = "default",
@@ -332,7 +334,7 @@ def _label_pending(
     console.print(text("judge.label.done"))
 
 
-@judge_app.command("label", help=text("judge.label.help"))
+@judge_app.command("label", help=text("judge.label.help"), epilog=examples("judge.label"))
 def label(
     rubric: Annotated[str | None, typer.Argument(help=text("judge.label.rubric"))] = None,
     labels: Annotated[

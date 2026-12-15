@@ -28,7 +28,7 @@ from rich.console import Console
 
 from agenttrust_cli.components import ComponentUnavailableError, load_components
 from agenttrust_cli.logs import redactor
-from agenttrust_cli.messages import text
+from agenttrust_cli.messages import examples, text
 from agenttrust_cli.output import EXIT_ERRORS, EXIT_OK, fail, make_console
 from agenttrust_cli.projects import open_project
 from agenttrust_cli.publish import publish_check, refuse_secrets
@@ -95,7 +95,7 @@ gate_app = typer.Typer(
 )
 
 
-@gate_app.command("check", help=text("gate.check.help"))
+@gate_app.command("check", help=text("gate.check.help"), epilog=examples("gate.check"))
 def gate_check(
     gate: Annotated[str, typer.Argument(help=text("gate.check.gate"), metavar="GATE")],
     run: Annotated[str, typer.Option("--run", help=text("gate.check.run"))] = "latest",
@@ -226,7 +226,7 @@ def _signing_context(errors: Console) -> Iterator[DecisionSigner | None]:
             os.environ[_SIGNING_KEY_ENV] = value
 
 
-@gate_app.command("verify", help=text("gate.verify.help"))
+@gate_app.command("verify", help=text("gate.verify.help"), epilog=examples("gate.verify"))
 def gate_verify(
     decision: Annotated[str, typer.Argument(help=text("gate.verify.decision"), metavar="DECISION")],
     project: Annotated[
@@ -266,7 +266,7 @@ def gate_verify(
     raise typer.Exit(EXIT_ERRORS)
 
 
-@gate_app.command("override", help=text("gate.override.help"))
+@gate_app.command("override", help=text("gate.override.help"), epilog=examples("gate.override"))
 def gate_override(
     decision: Annotated[
         str, typer.Argument(help=text("gate.override.decision"), metavar="DECISION")
@@ -337,7 +337,7 @@ def gate_override(
     raise typer.Exit(EXIT_OK)
 
 
-@gate_app.command("status", help=text("gate.status.help"))
+@gate_app.command("status", help=text("gate.status.help"), epilog=examples("gate.status"))
 def gate_status(
     gate: Annotated[str, typer.Argument(help=text("gate.status.gate"), metavar="GATE")],
     output_format: Annotated[

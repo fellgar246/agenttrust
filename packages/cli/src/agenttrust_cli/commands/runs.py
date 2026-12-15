@@ -11,7 +11,7 @@ from typing import Annotated, cast
 
 import typer
 
-from agenttrust_cli.messages import text
+from agenttrust_cli.messages import examples, text
 from agenttrust_cli.output import EXIT_OK, display_path, fail, make_console
 from agenttrust_cli.projects import open_project
 from agenttrust_core.config import ResolveMode
@@ -78,7 +78,7 @@ def _row(summary: RunSummary, now: datetime) -> str:
     return line
 
 
-@runs_app.command("list", help=text("runs.list.help"))
+@runs_app.command("list", help=text("runs.list.help"), epilog=examples("runs.list"))
 def list_runs(
     status: Annotated[
         list[RunStatus] | None,

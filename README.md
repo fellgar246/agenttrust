@@ -18,6 +18,7 @@ entry points. Not available yet: the `web_page`, `email`, `memory` and
 - Example projects: [`examples/quickstart/`](examples/quickstart/), and
   [`examples/langgraph-support/`](examples/langgraph-support/) with a real model
 - Architecture decisions: [`docs/adr/`](docs/adr/)
+- Commands and options: [CLI reference](docs/reference/cli.md)
 - UI guidelines: [`docs/ui-guidelines.md`](docs/ui-guidelines.md)
 - Expectations a case can check: [`docs/reference/expectations.md`](docs/reference/expectations.md)
 - Failures found in every trial without an expectation: [`docs/reference/detectors.md`](docs/reference/detectors.md)

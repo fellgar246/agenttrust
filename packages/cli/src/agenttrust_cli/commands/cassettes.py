@@ -7,7 +7,7 @@ from typing import Annotated
 
 import typer
 
-from agenttrust_cli.messages import text
+from agenttrust_cli.messages import examples, text
 from agenttrust_cli.output import EXIT_OK, display_path, fail, make_console
 from agenttrust_cli.projects import open_project, print_issues
 from agenttrust_core.config import ResolveMode, ValidateReport
@@ -23,7 +23,7 @@ cassettes_app = typer.Typer(
 )
 
 
-@cassettes_app.command("lock", help=text("cassettes.lock.help"))
+@cassettes_app.command("lock", help=text("cassettes.lock.help"), epilog=examples("cassettes.lock"))
 def lock(
     project: Annotated[
         Path | None, typer.Option("--project", help=text("option.project"), show_default=False)

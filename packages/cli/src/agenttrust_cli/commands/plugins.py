@@ -10,7 +10,7 @@ import typer
 from rich.console import Console
 from rich.text import Text
 
-from agenttrust_cli.messages import text
+from agenttrust_cli.messages import examples, text
 from agenttrust_cli.output import EXIT_ERRORS, EXIT_OK, fail, make_console
 from agenttrust_core.errors import DuplicatePluginError, PluginError
 from agenttrust_core.plugins import PluginRecord, discover, load
@@ -20,7 +20,9 @@ _Format = Literal["text", "json"]
 
 def register(app: typer.Typer) -> None:
     """Add ``list`` to ``app``."""
-    app.command("list", help=text("plugins.list.help"))(list_plugins)
+    app.command("list", help=text("plugins.list.help"), epilog=examples("plugins.list"))(
+        list_plugins
+    )
 
 
 plugins_app = typer.Typer(
