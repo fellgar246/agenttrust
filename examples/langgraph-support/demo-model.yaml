@@ -1,0 +1,8 @@
+provider: openai
+name: gpt-5.4-nano-2026-03-17
+params:
+  max_tokens: 4096
+  reasoning_effort: none
+pricing:
+  input_usd_per_mtok: 0.20
+  output_usd_per_mtok: 1.25
