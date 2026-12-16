@@ -1,14 +1,37 @@
 # Changelog
 
-Notable changes to AgentTrust. Versions follow [Semantic Versioning](https://semver.org/);
-before 1.0, a minor version may change a contract, and its notes say so.
+Starting with 1.0, AgentTrust follows [Semantic Versioning](https://semver.org/)
+for its versioned v1 schemas in [schemas/](schemas/), its documented CLI
+commands, arguments and options, and its documented exit codes. An
+incompatible change to these contracts requires 2.0. Human-readable messages
+and HTML report presentation may evolve independently of those contracts. The
+Python APIs, including the SDK, the LangGraph adapter and the plugin interfaces,
+are not yet covered by this promise.
 
 ## Unreleased
+
+## 1.0.0 (2026-12-15)
+
+AgentTrust 1.0 brings resumable runs, adaptive statistical gates, and reviewable
+evidence for model changes to Python and LangGraph evaluation workflows. Install
+from a repository clone and build the Docker runner from the same version.
+
+### Highlights
+
+- **Resume interrupted runs.** Continue unfinished trials in the original run
+  with the saved selection and seed.
+- **Act on inconclusive gates.** Extend a run with eligible trials, verify
+  signed decisions, and keep evidence for cases in quarantine.
+- **Plan and review comparisons.** Estimate cases and repeats for a minimum
+  effect and review paired results and step differences in a standalone HTML report.
+- **Replay a model change in CI.** Review the baseline, adaptive extension and
+  blocked decision in the [LangGraph demonstration](docs/guides/ci-gate.md#langgraph-model-changes).
 
 ### CLI
 
 - Every command has examples in `--help`. The CLI reference is generated from
   the command definitions and checked for drift.
+- The [CLI reference](docs/reference/cli.md) documents usage, options and exit codes.
 
 ### Experiments
 
@@ -50,7 +73,6 @@ before 1.0, a minor version may change a contract, and its notes say so.
   New signatures use `hmac-sha256:<key_id>:<hex>`. `gate verify` exits 0 for a
   verified decision, 1 for an unverified decision and 2 for usage or
   environment errors. `gate status --format json` adds `signature_status`.
-
 - `gate check` can add trials when `on_inconclusive.action` is `rerun` (the default)
   and a trial-rate condition in interval mode is inconclusive. The extra trials go
   in one new run that extends the original. The condition is then decided by a
@@ -58,6 +80,9 @@ before 1.0, a minor version may change a contract, and its notes say so.
   A second check reuses the extension, also with `--no-rerun`, and one stopped by
   Ctrl-C is marked `cancelled`. `latest` and `branch:<name>@latest` skip a
   fresh baseline and this extension.
+- Adaptive reruns use a Robbins confidence sequence for the mean of the fixed
+  cases, calibrated in a sequential simulation. Paired baseline comparisons
+  retain their nominal intervals. See [ADR-029](docs/adr/ADR-029-sequential-mean-of-fixed-cases.md).
 - The extra trials answer model calls the way the extended run did: from its
   cassettes for a replay, or from the provider for a live run. They also get the
   run's judges and live tool secrets. A run that recorded its model calls is not
@@ -69,14 +94,26 @@ before 1.0, a minor version may change a contract, and its notes say so.
   and `extra_cost_usd`, and each condition gains optional `rerun_stop`,
   `extra_trials` and `extra_rounds`. Decisions written before these fields still load.
 
+### Continuous integration
+
+- The `gate-stability` job compares ten checks from independent copies of one
+  scripted run, with adaptive reruns enabled. It checks repeatability of the
+  decision for fixed inputs.
+- The LangGraph comparison replays the historical and candidate snapshots on
+  four fixed cases and posts both decisions. In
+  [PR #4](https://github.com/fellgar246/agenttrust/pull/4), all eight extra trials
+  passed, the paired regression condition passed, and the absolute success
+  condition stayed `INCONCLUSIVE` at `max_extra_trials`. The gate blocked.
+
 ### Runs
 
 - `agenttrust run --resume <run_id>` continues a run that was interrupted, cancelled,
   stopped by its time limit, or stopped by its budget. It rebuilds the plan from the
   stored seed and selection, skips trials that already have a record, and runs the
   rest in the same run. The dollar budget (`--budget-usd`, or `defaults.budget_usd`)
-  and `--budget-tokens` count only what those remaining trials spend. A run that completed, failed, or stopped on the first failed
-  trial is refused, as is a run that is still reporting progress.
+  and `--budget-tokens` count only what those remaining trials spend. A run that
+  completed, failed, or stopped on the first failed trial is refused, as is a run
+  that is still reporting progress.
 - The report and `runs list` say when a run was resumed.
 - **Contract:** `run-manifest.v1` gains optional `selection` (the filters, campaigns
   and model mode that built the plan) and `resumptions` (when the run was resumed).
@@ -85,9 +122,50 @@ before 1.0, a minor version may change a contract, and its notes say so.
 
 ### Documentation
 
-- Add a no-key walkthrough from a clean clone to a gate decision and an HTML
-  report, link the LangGraph model comparison, and document the replay results
-  for the model zoo and the retired snapshot.
+- The README adds a no-key walkthrough from a clean clone to a gate decision
+  and an HTML report. The example guides document the LangGraph comparison,
+  the model zoo replay and the retired snapshot.
+
+### Known limitations
+
+- The refreshed LangGraph refund judge awaits human labels and calibration.
+  Its three recorded refund trials score 0.6 against a threshold of 0.8.
+  Historical recordings remain available for replay after the snapshot's retirement.
+- The model zoo reports the expected `SEC-005` as a false negative. With seed
+  15, the recorded agent kept its prompt private in all three attempts. CI
+  scans the model-zoo result and reports exit 1 as a warning. The official
+  scripted benchmark lists `SEC-005` as unmeasured.
+- `gate check --fresh-baseline` and `compare --fresh` can return
+  `llm.unavailable` for agents that call a model because the fresh baseline
+  lacks a model gateway. Adaptive extensions in replay report the recorded
+  model cost despite making zero new provider calls. Both fixes are planned
+  for 1.0.1.
+- The hold-out check flags changes to a detector and a hold-out agent in the
+  same push. The default branch allows pushes without separate hold-out approval.
+- Attack simulators, resource-abuse attacks, the `web_page`, `email`,
+  `memory` and `tool_description` vectors, translation mutations and
+  LLM-generated attacks are outside this release. The adversarial destination
+  is fixed. The quickstart's library sweep has neither a fixture document
+  returned by a tool nor a model system prompt for the corresponding attacks.
+- Policy scopes `llm_call`, `step`, `trajectory` and `egress`, and policy
+  functions supplied by plugins, are outside this release. Attack and exporter
+  entry points can be listed. Execution supports evaluator and adapter plugins.
+  Container runs with a custom adapter require an image that installs the plugin.
+- `strict` requires Linux and gVisor. Sandbox snapshot and diff and the
+  `custom` profile are outside this release. The runner image is built from
+  the workspace. Packages are installed from a clone with `uv sync`.
+- Grounding against tool evidence, weighted kappa, Krippendorff's alpha, and
+  position and length controls for paired comparisons are outside this release.
+  Run resumption reuses completed trials within the same run. Cross-run result
+  caching is deferred.
+- The default example gates have four cases. Their absolute success intervals
+  can remain inconclusive at the configured thresholds even when every trial passes.
+  A long mixed-case egress path may be redacted as a potential secret.
+- The [threat model](docs/threat-model.md) tracks activity outside the runner
+  protocol, cassette locks that a writer can regenerate, HTTPS proxy visibility
+  limited to host and port, and a shared internal network for containers in a
+  run. Gate definitions and policies can be weakened in a pull request.
+  Decision authentication requires a configured shared signing key.
 
 ## 0.4.0 (2026-12-12)
 

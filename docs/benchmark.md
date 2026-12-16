@@ -1,6 +1,6 @@
 # Detection benchmark
 
-Project `zoo`, benchmark `zoo-dev`, platform `0.4.0`, seed `15`, sandbox profile `standard`.
+Project `zoo`, benchmark `zoo-dev`, platform `1.0.0`, seed `15`, sandbox profile `standard`.
 
 Hold-out is the official measurement. Development is a reference and is not added to the official score. A report reads the copy of this file shipped in the agenttrust-core package.
 

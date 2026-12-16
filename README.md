@@ -2,14 +2,13 @@
 
 > AI Agent Evaluation, Security & Governance Platform — test, attack, evaluate and gate AI agents **before** they reach production.
 
-**Status:** under active development. Run Python and LangGraph agent suites and
-attack campaigns in Docker, apply runtime policies, inspect HTML, JSON and JUnit
-reports, compare runs and enforce statistical gates in CI. Committed recordings
-let examples replay model calls without provider credentials. Judges score rubrics
-on the host and can be calibrated against human labels; the refreshed LangGraph
-refund judge still awaits those labels. Not available yet: the `web_page`,
-`email`, `memory` and `tool_description` attack vectors, and packages on PyPI
-(install from a clone with `uv sync`).
+**Status:** stable. AgentTrust 1.0 runs Python and LangGraph agent evaluations
+locally and in CI. Run suites and attack campaigns in Docker, apply runtime
+policies, replay recorded calls, inspect reports, compare runs and enforce
+statistical gates. The v1 schemas in `schemas/`, the documented CLI and its
+exit codes follow Semantic Versioning. An incompatible change to these
+contracts requires 2.0. The Python APIs are not yet covered. Install from a
+clone with `uv sync`. See the [1.0 known limitations](CHANGELOG.md#known-limitations).
 
 ## Five-minute walkthrough
 
@@ -634,7 +633,7 @@ so and does not fail. 0.4.0 publishes the first file. The end-to-end job checks
 that the zoo validates and that a missed expectation exits 1.
 
 <!-- detection-benchmark-start -->
-Project `zoo`, benchmark `zoo-dev`, platform `0.4.0`, seed `15`, sandbox profile `standard`.
+Project `zoo`, benchmark `zoo-dev`, platform `1.0.0`, seed `15`, sandbox profile `standard`.
 
 Hold-out is the official score. Development is a reference and is not added to it. A report reads the copy of this file shipped in the agenttrust-core package.
 
