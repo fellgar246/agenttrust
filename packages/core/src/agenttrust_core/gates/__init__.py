@@ -7,6 +7,7 @@ candidate. A fresh baseline has to be executed first; its run id is passed in.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Annotated
 
 from pydantic import Field
@@ -181,6 +182,9 @@ def check_gate(
     if rerun is None and extensions:
         rerun = load_rerun_note(store, extensions[-1])
     rerun = rerun or RerunReport()
+    # A stored note from an older release can still contain the recorded cost.
+    selection = manifest.run.selection
+    replay = selection is not None and selection.model_mode == "replay"
     severities = suite_severities(store, (manifest,))
     quarantine = quarantine_keys(manifest.run.quarantine, severities)
     view: BaselineView | None = None
@@ -274,7 +278,7 @@ def check_gate(
         ),
         extension_run_id=rerun.extension_run_id,
         extra_trials=rerun.extra_trials,
-        extra_cost_usd=rerun.extra_cost_usd,
+        extra_cost_usd=Decimal(0) if replay else rerun.extra_cost_usd,
         inputs_digest=inputs_digest(
             run_id=manifest.run.id,
             baseline_run_id=baseline_id,

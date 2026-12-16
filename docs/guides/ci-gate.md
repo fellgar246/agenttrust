@@ -16,6 +16,16 @@ with `--no-rerun`. An extension stopped by Ctrl-C is reused too: its conditions
 are marked `cancelled` and decided on the trials every case has.
 `latest` and `branch:<name>@latest` skip a fresh baseline and this extension.
 
+The extension cost on the gate decision is the spend incurred by the added
+trials. Replay extensions report zero spend.
+
+For a fresh baseline, set `baseline_mode: fresh` on the gate or use
+`agenttrust compare --fresh`. The baseline runs at its recorded Git commit
+using the candidate's seed, cases, attempts, sandbox profile and model mode.
+Replay reads the historical project's cassettes without spending the run
+budget. A live baseline uses the invoking project's host credentials.
+Use a replay or live candidate when requesting a fresh baseline of a model run.
+
 `max_extra_trials: 200` is a limit, not a sample size that decides a small effect.
 With 20 cases and a 5 percentage point effect, that cap decides about 13.5% of the
 time. Extra trials needed when every trial passes, beyond the first round, at 95%:

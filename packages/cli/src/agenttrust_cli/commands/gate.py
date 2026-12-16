@@ -19,6 +19,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
+from functools import partial
 from pathlib import Path
 from typing import Annotated
 
@@ -27,6 +28,7 @@ from pydantic import ValidationError
 from rich.console import Console
 
 from agenttrust_cli.commands.run import (
+    fresh_baseline_services,
     judge_service,
     model_gateway,
     provider_key,
@@ -452,6 +454,9 @@ def _extend(
     if not any(project.gates[name].model.on_inconclusive.action == "rerun" for name in names):
         return None
 
+    base = store.get_run(run_id).run
+    mode = base.selection.model_mode if base.selection is not None else "live"
+
     def load() -> HarnessComponents:
         try:
             components = load_components(project)
@@ -460,8 +465,6 @@ def _extend(
         except PluginError as error:
             raise fail(errors, text("plugins.load_failed", detail=error)) from None
         # The added trials answer model calls the way the base run did.
-        base = store.get_run(run_id).run
-        mode = base.selection.model_mode if base.selection is not None else "live"
         if mode == "record":
             raise fail(errors, text("gate.rerun_recorded", run_id=run_id))
         key = provider_key(project, mode, errors)
@@ -470,7 +473,10 @@ def _extend(
         return with_model_services(project, components, gateway, judges)
 
     def warn(trials: int, usd: Decimal) -> None:
-        errors.print(text("gate.rerun_cost", trials=trials, usd=usd))
+        if mode == "replay":
+            errors.print(text("gate.rerun_replay", trials=trials))
+        else:
+            errors.print(text("gate.rerun_cost", trials=trials, usd=usd))
 
     return extend_inconclusive(
         store,
@@ -501,19 +507,13 @@ def _fresh_baseline(
     if ref is None:
         raise GateCheckError("the gate sets no baseline")
     errors.print(text("gate.fresh_cost"))
-    try:
-        components = load_components(project)
-    except ComponentUnavailableError as error:
-        raise fail(errors, str(error)) from None
-    except PluginError as error:
-        raise fail(errors, text("plugins.load_failed", detail=error)) from None
     source = resolve_run_ref(store, ref)
     return fresh_baseline(
         store,
         root,
         source,
         run_id,
-        components,
+        partial(fresh_baseline_services, credentials_root=project.root, store=store, errors=errors),
         budget_usd=project.manifest.defaults.budget_usd,
     )
 

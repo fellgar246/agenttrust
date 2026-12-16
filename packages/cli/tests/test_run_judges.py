@@ -153,5 +153,5 @@ def test_a_judge_key_is_read_only_when_set_and_then_redacted(
         monkeypatch.setenv("OPENAI_API_KEY", value)
     loaded = load_project_or_raise(copy_quickstart(tmp_path), LoadOptions(environ={}))
     secrets = Redactor()
-    assert _secret_reader(loaded, secrets)("OPENAI_API_KEY") == read
+    assert _secret_reader(loaded.root, secrets)("OPENAI_API_KEY") == read
     assert bool(secrets) is (read is not None)

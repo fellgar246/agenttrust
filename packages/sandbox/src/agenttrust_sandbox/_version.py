@@ -1,3 +1,3 @@
 """The package version, in its own module so every module can import it."""
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"

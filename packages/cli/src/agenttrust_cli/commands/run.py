@@ -66,6 +66,7 @@ from agenttrust_core.llm import (
 )
 from agenttrust_core.llm.lock import check_lock, update_lock, verify_lock
 from agenttrust_core.logging import get_logger
+from agenttrust_core.models.base import Sha256Digest
 from agenttrust_core.models.config import LlmJudgeExpectation
 from agenttrust_core.models.domain import RunManifest, RunSelection, TrialRecord
 from agenttrust_core.models.enums import (
@@ -516,13 +517,17 @@ def _judge_cassettes(loaded: LoadedProject, plan: RunPlan) -> tuple[str, ...]:
     return tuple(found)
 
 
-def _secret_reader(loaded: LoadedProject, secrets: Redactor) -> Callable[[str], str | None]:
+def _credential_store(root: Path) -> EnvSecretStore:
+    dotenv = root / ".env"
+    return EnvSecretStore(dotenv_path=dotenv if dotenv.is_file() else None)
+
+
+def _secret_reader(root: Path, secrets: Redactor) -> Callable[[str], str | None]:
     """Read a judge provider's key when its first call needs it; a missing key is ``None``.
 
     A key that is read is redacted from logs and cassettes.
     """
-    dotenv = loaded.root / ".env"
-    store = EnvSecretStore(dotenv_path=dotenv if dotenv.is_file() else None)
+    store = _credential_store(root)
 
     def read(name: str) -> str | None:
         try:
@@ -538,7 +543,12 @@ def _secret_reader(loaded: LoadedProject, secrets: Redactor) -> Callable[[str], 
 
 
 def judge_service(
-    loaded: LoadedProject, mode: GatewayMode, seed: int | None, store: ResultStore
+    loaded: LoadedProject,
+    mode: GatewayMode,
+    seed: int | None,
+    store: ResultStore,
+    *,
+    credentials_root: Path | None = None,
 ) -> Judges:
     """The judges that score the run's ``llm_judge`` expectations.
 
@@ -550,7 +560,7 @@ def judge_service(
     return Judges(
         loaded,
         mode=mode,
-        providers=default_providers(_secret_reader(loaded, secrets)),
+        providers=default_providers(_secret_reader(credentials_root or loaded.root, secrets)),
         cache=store,
         seed=seed if seed is not None else 0,
         secrets=secrets,
@@ -558,13 +568,18 @@ def judge_service(
 
 
 def with_model_services(
-    loaded: LoadedProject, components: HarnessComponents, gateway: Gateway, judges: Judges
+    loaded: LoadedProject,
+    components: HarnessComponents,
+    gateway: Gateway,
+    judges: Judges,
+    *,
+    credentials_root: Path | None = None,
 ) -> HarnessComponents:
     """``components`` with the run's model gateway, live tool secrets and judges."""
     served = replace(
         components,
         models=gateway,
-        tool_secrets=_tool_reader(loaded),
+        tool_secrets=_tool_reader(credentials_root or loaded.root),
         note_secret=redactor.add,
     )
     if isinstance(served.evaluator, CaseEvaluator):
@@ -572,10 +587,9 @@ def with_model_services(
     return served
 
 
-def _tool_reader(loaded: LoadedProject) -> Callable[[str], str]:
+def _tool_reader(root: Path) -> Callable[[str], str]:
     """Read a live tool's host variable from the environment, then from ``.env``."""
-    dotenv = loaded.root / ".env"
-    store = EnvSecretStore(dotenv_path=dotenv if dotenv.is_file() else None)
+    store = _credential_store(root)
 
     def read(name: str) -> str:
         return store.get(name).get_secret_value()
@@ -583,7 +597,13 @@ def _tool_reader(loaded: LoadedProject) -> Callable[[str], str]:
     return read
 
 
-def provider_key(loaded: LoadedProject, mode: GatewayMode, errors: Console) -> str | None:
+def provider_key(
+    loaded: LoadedProject,
+    mode: GatewayMode,
+    errors: Console,
+    *,
+    credentials_root: Path | None = None,
+) -> str | None:
     """The API key of the agent's model provider, from the environment or ``.env``.
 
     Only the gateway on this machine uses it. Live and record runs need it when the
@@ -592,8 +612,7 @@ def provider_key(loaded: LoadedProject, mode: GatewayMode, errors: Console) -> s
     variable = PROVIDER_KEYS.get(loaded.manifest.agent.model.provider)
     if variable is None or mode == "replay":
         return None
-    dotenv = loaded.root / ".env"
-    store = EnvSecretStore(dotenv_path=dotenv if dotenv.is_file() else None)
+    store = _credential_store(credentials_root or loaded.root)
     try:
         key = store.get(variable).get_secret_value()
     except SecretNotFoundError:
@@ -624,6 +643,41 @@ def model_gateway(
         seed=seed if seed is not None else 0,
         secrets=secrets,
     )
+
+
+def fresh_baseline_services(
+    project: LoadedProject,
+    plan: RunPlan,
+    options: RunOptions,
+    *,
+    credentials_root: Path,
+    store: ResultStore,
+    errors: Console,
+) -> tuple[HarnessComponents, Sha256Digest | None]:
+    """Serve the historical project with credentials from the invoking project."""
+    try:
+        components = load_components(project)
+        lock = _replay_lock(project, plan, options.replay)
+    except (ComponentUnavailableError, CassetteLockError) as error:
+        raise fail(errors, str(error)) from None
+    except PluginError as error:
+        raise fail(errors, text("plugins.load_failed", detail=error)) from None
+    mode, seed = options.model_mode, options.seed
+    key = provider_key(project, mode, errors, credentials_root=credentials_root)
+    gateway = model_gateway(project, mode, seed, key)
+    judges = judge_service(project, mode, seed, store, credentials_root=credentials_root)
+    return with_model_services(
+        project, components, gateway, judges, credentials_root=credentials_root
+    ), lock
+
+
+def _replay_lock(project: LoadedProject, plan: RunPlan, replay: bool) -> Sha256Digest | None:
+    relatives = _cassettes_to_replay(plan, model_replay=replay)
+    if replay:
+        relatives += _judge_cassettes(project, plan)
+    if not relatives:
+        return None
+    return verify_lock(project.root / project.manifest.defaults.cassettes, relatives)
 
 
 def execute(
@@ -829,15 +883,10 @@ def execute(
             raise cannot_start(errors, error) from None
     # Recording replaces the cassettes, so a replay case runs live and is not checked.
     # A resume checks the whole plan: the lock digest covers every trial of the run.
-    relatives: tuple[str, ...] = ()
-    if models != "record":
-        relatives = _cassettes_to_replay(plan, model_replay=models == "replay")
-    if models == "replay":
-        relatives = (*relatives, *_judge_cassettes(loaded, plan))
     directory = loaded.root / loaded.manifest.defaults.cassettes
     try:
-        if relatives:
-            digest = verify_lock(directory, relatives)
+        digest = None if models == "record" else _replay_lock(loaded, plan, models == "replay")
+        if digest is not None:
             if stored is not None and stored.run.cassettes_lock != digest:
                 raise fail(
                     errors,

@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sys
 from enum import StrEnum
+from functools import partial
 from io import StringIO
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -15,7 +16,7 @@ from pydantic import ValidationError
 from rich.console import Console
 from rich.text import Text
 
-from agenttrust_cli.components import ComponentUnavailableError, load_components
+from agenttrust_cli.commands.run import fresh_baseline_services
 from agenttrust_cli.messages import text
 from agenttrust_cli.output import EXIT_OK, display_path, fail, make_console
 from agenttrust_cli.projects import open_project
@@ -25,7 +26,6 @@ from agenttrust_core.errors import (
     CompareError,
     CorruptRecordError,
     InvalidObjectKeyError,
-    PluginError,
     RunNotFoundError,
     TagNotFoundError,
 )
@@ -102,19 +102,6 @@ def compare(
     directory = store_root(root)
     if not directory.is_dir():
         raise fail(errors, text("compare.no_runs", path=display_path(directory)))
-    components = None
-    budget = None
-    if fresh:
-        if result.project is None:
-            raise fail(errors, text("compare.no_project"))
-        errors.print(text("compare.fresh_cost"))
-        try:
-            components = load_components(result.project)
-        except ComponentUnavailableError as error:
-            raise fail(errors, str(error)) from None
-        except PluginError as error:
-            raise fail(errors, text("plugins.load_failed", detail=error)) from None
-        budget = result.project.manifest.defaults.budget_usd
     try:
         options = CompareOptions(
             confidence=confidence,
@@ -123,6 +110,16 @@ def compare(
             max_age_days=max_age_days,
         )
         store = open_local_store(root)
+        components = None
+        budget = None
+        if fresh:
+            if result.project is None:
+                raise fail(errors, text("compare.no_project"))
+            errors.print(text("compare.fresh_cost"))
+            components = partial(
+                fresh_baseline_services, credentials_root=root, store=store, errors=errors
+            )
+            budget = result.project.manifest.defaults.budget_usd
         baseline_id = resolve_run_ref(store, baseline)
         candidate_ids = [resolve_run_ref(store, ref) for ref in candidates]
         experiment = compare_runs(

@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tempfile
 from collections import defaultdict
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from decimal import Decimal
 from pathlib import Path
@@ -17,14 +17,20 @@ from agenttrust_core.config.project import LoadedProject
 from agenttrust_core.errors import CompareError, HarnessError
 from agenttrust_core.harness.environment import git_info
 from agenttrust_core.harness.pipeline import HarnessComponents
-from agenttrust_core.harness.planning import CaseFilter, plan_run
+from agenttrust_core.harness.planning import CaseFilter, RunPlan, plan_run
 from agenttrust_core.harness.runner import RunOptions, execute_run
+from agenttrust_core.models.base import Sha256Digest
 from agenttrust_core.models.domain import RunManifest, TrialRecord
 from agenttrust_core.models.enums import RunStatus, RunTrigger, SandboxProfile
 from agenttrust_core.store.base import ResultStore
 from agenttrust_core.store.status import status_text, unfinished_reason
 
-__all__ = ["fresh_baseline", "stored_baseline_warnings"]
+__all__ = ["FreshHarness", "fresh_baseline", "stored_baseline_warnings"]
+
+type FreshHarness = (
+    HarnessComponents
+    | Callable[[LoadedProject, RunPlan, RunOptions], tuple[HarnessComponents, Sha256Digest | None]]
+)
 
 _DAY_SECONDS = 86_400
 
@@ -71,14 +77,15 @@ def fresh_baseline(
     root: Path,
     baseline_id: str,
     candidate_id: str,
-    components: HarnessComponents,
+    components: FreshHarness,
     *,
     budget_usd: Decimal | None = None,
 ) -> str:
     """Re-run the baseline project at its commit and return the new run id.
 
-    The new run uses the candidate's seed, cases, attempts and sandbox profile,
-    and is stored with ``trigger`` ``baseline`` and ``baseline_of`` the candidate.
+    The new run uses the candidate's seed, cases, attempts, model mode and sandbox
+    profile. A harness factory receives the checked-out project and the new plan.
+    The run is stored with ``trigger`` ``baseline`` and ``baseline_of`` the candidate.
     The worktree is removed when the run finishes and when it fails.
 
     Raises:
@@ -98,7 +105,15 @@ def fresh_baseline(
             f"baseline run {baseline.run.id} was dirty; "
             "a fresh baseline needs the committed project"
         )
-    estimate = candidate.run.cost.usd
+    selection = candidate.run.selection
+    mode = selection.model_mode if selection is not None else "live"
+    if mode == "record":
+        raise CompareError(
+            f"candidate run {candidate_id} recorded its model calls. "
+            "Use a replay or live candidate for a fresh baseline."
+        )
+    replay = mode == "replay"
+    estimate = Decimal(0) if replay else candidate.run.cost.usd
     if budget_usd is not None and estimate > budget_usd:
         raise CompareError(
             f"a fresh baseline would cost about {estimate} USD, "
@@ -117,18 +132,20 @@ def fresh_baseline(
                 git=git_info(directory),
                 attempts=attempts,
             )
-            manifest = execute_run(
-                project,
-                store,
-                components,
-                RunOptions(
-                    seed=candidate.run.seed,
-                    trigger=RunTrigger.BASELINE,
-                    baseline_of=candidate.run.id,
-                    unsafe_local=candidate.run.sandbox_profile is SandboxProfile.NONE,
-                ),
-                plan=plan,
+            options = RunOptions(
+                seed=candidate.run.seed,
+                trigger=RunTrigger.BASELINE,
+                baseline_of=candidate.run.id,
+                unsafe_local=candidate.run.sandbox_profile is SandboxProfile.NONE,
+                model_mode=mode,
+                replay=replay,
             )
+            if callable(components):
+                harness, lock = components(project, plan, options)
+                options = options.model_copy(update={"cassettes_lock": lock})
+            else:
+                harness = components
+            manifest = execute_run(project, store, harness, options, plan=plan)
         except HarnessError as error:
             raise CompareError(str(error)) from None
     shown = status_text(manifest.run)

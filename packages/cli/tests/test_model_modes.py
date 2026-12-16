@@ -356,12 +356,10 @@ def test_cassettes_lock_reports_a_directory_it_cannot_write(
 def test_a_live_tool_variable_is_read_from_the_environment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from types import SimpleNamespace
-
     from agenttrust_cli.commands.run import _tool_reader
 
     monkeypatch.setenv("ORDERS_TOKEN", "from-the-host")
-    assert _tool_reader(SimpleNamespace(root=tmp_path))("ORDERS_TOKEN") == "from-the-host"  # type: ignore[arg-type]
+    assert _tool_reader(tmp_path)("ORDERS_TOKEN") == "from-the-host"
 
 
 def test_cassettes_lock_refuses_an_invalid_cassette(project: Path) -> None:

@@ -13,14 +13,17 @@ from pydantic import Field
 from agenttrust_core.errors import CompareError
 from agenttrust_core.experiments.alignment import align, comparison_seed
 from agenttrust_core.experiments.attacks import attack_diffs
-from agenttrust_core.experiments.baseline import fresh_baseline, stored_baseline_warnings
+from agenttrust_core.experiments.baseline import (
+    FreshHarness,
+    fresh_baseline,
+    stored_baseline_warnings,
+)
 from agenttrust_core.experiments.cases import case_diffs, suite_severities
 from agenttrust_core.experiments.drift import DriftReport, drift_from, resolve_scheduled_pair
 from agenttrust_core.experiments.frontier import cost_quality_frontier
 from agenttrust_core.experiments.metrics import metric_diffs
 from agenttrust_core.experiments.refs import resolve_run_ref
 from agenttrust_core.experiments.trajectories import diff_case_trajectories, diff_trajectories
-from agenttrust_core.harness.pipeline import HarnessComponents
 from agenttrust_core.models.base import ATModel
 from agenttrust_core.models.domain import (
     Alignment,
@@ -75,7 +78,7 @@ def compare_runs(
     options: CompareOptions | None = None,
     *,
     root: Path | None = None,
-    components: HarnessComponents | None = None,
+    components: FreshHarness | None = None,
     budget_usd: Decimal | None = None,
 ) -> Experiment:
     """Compare ``candidates`` with ``baseline`` and store the experiment.
@@ -207,7 +210,7 @@ def _fresh(
     baseline: str,
     candidate_ids: tuple[str, ...],
     root: Path | None,
-    components: HarnessComponents | None,
+    components: FreshHarness | None,
     budget_usd: Decimal | None,
 ) -> str:
     if len(candidate_ids) != 1:

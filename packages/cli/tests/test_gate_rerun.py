@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 
 import gate_stability
@@ -14,6 +15,7 @@ from typer.testing import CliRunner
 
 from agenttrust_cli.main import app
 from agenttrust_core.config import LoadOptions, load_project_or_raise
+from agenttrust_core.gates.adaptive import load_rerun_note, store_rerun_note
 from agenttrust_core.harness.pipeline import HarnessComponents
 from agenttrust_core.harness.planning import CaseFilter, derive_seed
 from agenttrust_core.harness.runner import RunOptions, execute_run
@@ -236,12 +238,20 @@ def test_four_case_gate_can_block_a_regression_after_two_replay_rounds(
         assert relative.ci_low > 0.05
 
 
-def test_rerun_answers_model_calls_from_the_cassettes_of_a_replayed_run(
-    make_project: ProjectFactory, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("mode", ["replay", "live"])
+def test_rerun_model_cost_reports_only_new_provider_spend(
+    make_project: ProjectFactory, monkeypatch: pytest.MonkeyPatch, mode: str
 ) -> None:
     monkeypatch.delenv("AGENTTRUST_HOME", raising=False)
     monkeypatch.delenv("AGENTTRUST_SIGNING_KEY", raising=False)
     root = _project(make_project)
+    manifest = root / "agenttrust.yaml"
+    priced = manifest.read_text().replace(
+        "  tools:", "    pricing: {input_usd_per_mtok: 100, output_usd_per_mtok: 100}\n  tools:", 1
+    )
+    if mode == "replay":
+        priced += "defaults: {budget_usd: 0.0001}\n"
+    manifest.write_text(priced)
     gate = root / "gates/release.yaml"
     gate.write_text(
         gate.read_text()
@@ -265,27 +275,55 @@ def test_rerun_answers_model_calls_from_the_cassettes_of_a_replayed_run(
         "agenttrust_cli.commands.run.provider_key", lambda loaded, mode, errors: "sk-test"
     )
 
-    suite.write_text(replayed.replace("repeat: 3", "repeat: 5"))
     common = ("--project", str(root), "--seed", "7", "--unsafe-local", "--no-color")
-    recorded = runner.invoke(app, ["run", "--record", *common])
-    assert recorded.exit_code == 0, recorded.output
+    if mode == "replay":
+        suite.write_text(replayed.replace("repeat: 3", "repeat: 5"))
+        recorded = runner.invoke(app, ["run", "--record", "--budget-usd", "1", *common])
+        assert recorded.exit_code == 0, recorded.output
+        assert len(provider.requests) == 20
+        suite.write_text(replayed)
+    flags = ["--model-mode", "replay"] if mode == "replay" else []
+    base = runner.invoke(app, ["run", *flags, *common])
+    assert base.exit_code == 0, base.output
     calls = len(provider.requests)
-    assert calls == 20
-    suite.write_text(replayed)
-    replay = runner.invoke(app, ["run", "--model-mode", "replay", *common])
-    assert replay.exit_code == 0, replay.output
-    run_id = open_local_store(root, environ={}).list_runs(limit=1)[0].run_id
+    store = open_local_store(root, environ={})
+    run_id = store.list_runs(limit=1)[0].run_id
+    assert store.get_run(run_id).run.cost.usd == Decimal("0.0180")
 
-    checked = _check(root, "--run", run_id, "--format", "json", "--no-color")
+    summary = root / "model-gate.md"
+    checked = _check(
+        root, "--run", run_id, "--format", "json", "--summary", str(summary), "--no-color"
+    )
     assert checked.exit_code == 1, checked.output
-    condition = GateDecision.model_validate_json(checked.stdout).conditions[0]
+    decision = GateDecision.model_validate_json(checked.stdout)
+    condition = decision.conditions[0]
     assert condition.extra_trials == 8
     assert condition.rerun_stop == "max_extra_trials"
-    assert len(provider.requests) == calls
-    store = open_local_store(root, environ={})
-    extension = next(item for item in store.list_runs(limit=10) if item.trigger is RunTrigger.RERUN)
-    statuses = {record.trial.status.value for record in store.iter_trials(extension.run_id)}
+    extension = decision.extension_run_id
+    assert extension is not None
+    statuses = {record.trial.status.value for record in store.iter_trials(extension)}
     assert statuses == {"passed"}
+    assert store.get_run(extension).run.cost.usd == Decimal("0.012")
+    expected = Decimal(0) if mode == "replay" else Decimal("0.012")
+    assert decision.extra_cost_usd == expected
+    assert Decimal(json.loads(checked.stdout)["extra_cost_usd"]) == expected
+    assert f"8 trials, {decision.extra_cost_usd} USD" in summary.read_text()
+    if mode == "replay":
+        assert len(provider.requests) == calls
+        assert "8 replay trials" in checked.stderr
+        assert "USD" not in checked.stderr
+        # A note written before upgrading can still hold the recorded cost.
+        note = load_rerun_note(store, extension)
+        assert note is not None
+        assert note.extra_cost_usd == 0
+        legacy = note.model_copy(update={"extra_cost_usd": Decimal("0.012")})
+        store_rerun_note(store, legacy)
+    else:
+        assert len(provider.requests) == calls + 8
+        assert "about 0.02 USD" in checked.stderr
+    reused = _check(root, "--run", run_id, "--no-rerun", "--no-color")
+    assert reused.exit_code == 1, reused.output
+    assert f"trials 8 cost {decision.extra_cost_usd}" in reused.stdout
 
 
 def test_a_recorded_run_is_not_extended(

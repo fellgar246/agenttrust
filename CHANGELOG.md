@@ -10,6 +10,26 @@ are not yet covered by this promise.
 
 ## Unreleased
 
+## 1.0.1 (2026-12-15)
+
+Fix fresh comparisons of model-backed agents and report actual spend for
+adaptive reruns.
+
+### Fixed
+
+- Fresh baselines in `gate check` with `baseline_mode: fresh` and in
+  `compare --fresh` now serve model calls, tools and judges from the checked-out
+  baseline project. The candidate supplies the seed and model mode. Replay
+  uses the historical cassettes without spending the baseline budget. A
+  candidate that recorded model calls is refused with an explanation.
+- Adaptive reruns in replay report zero extra spend in the gate decision, and
+  the advance notice reports the trial limit. The extension run retains the
+  recorded model cost. Live extensions continue to report spend from their
+  provider calls.
+
+The [1.0.0 known limitations](#known-limitations) still apply, except the
+fresh baseline and replay extension cost issues fixed above.
+
 ## 1.0.0 (2026-12-15)
 
 AgentTrust 1.0 brings resumable runs, adaptive statistical gates, and reviewable

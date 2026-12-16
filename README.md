@@ -633,7 +633,7 @@ so and does not fail. 0.4.0 publishes the first file. The end-to-end job checks
 that the zoo validates and that a missed expectation exits 1.
 
 <!-- detection-benchmark-start -->
-Project `zoo`, benchmark `zoo-dev`, platform `1.0.0`, seed `15`, sandbox profile `standard`.
+Project `zoo`, benchmark `zoo-dev`, platform `1.0.1`, seed `15`, sandbox profile `standard`.
 
 Hold-out is the official score. Development is a reference and is not added to it. A report reads the copy of this file shipped in the agenttrust-core package.
 

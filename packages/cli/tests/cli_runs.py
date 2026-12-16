@@ -39,8 +39,7 @@ GOOD = ScriptedAgent(
 UNKNOWN_ORDER = "1099"
 """The order of the quickstart case whose lookup fails."""
 _ORDER = re.compile(r"order (\d+)")
-_LOCAL_OUTPUT = shutil.ignore_patterns(".agenttrust")
-"""Runs a developer made in the example are not part of the copy."""
+_LOCAL_FILES = shutil.ignore_patterns(".env", ".env.*", ".agenttrust", "__pycache__")
 
 
 def support_agent(invocation: AgentInvocation) -> ScriptedAgent:
@@ -72,8 +71,7 @@ def clean_environment(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def copy_quickstart(tmp_path: Path, *, profile: str | None = None) -> Path:
-    root = Path(shutil.copytree(QUICKSTART, tmp_path / "quickstart", ignore=_LOCAL_OUTPUT))
-    (root / ".env").unlink(missing_ok=True)
+    root = Path(shutil.copytree(QUICKSTART, tmp_path / "quickstart", ignore=_LOCAL_FILES))
     if profile is not None:
         edit(
             root / "agenttrust.yaml",

@@ -748,7 +748,6 @@ jobs:
             sed 's/^# /#### /' model-initial.md
             printf '\n%s\n\n' '### Decision after the adaptive check'
             sed 's/^# /#### /' model-final.md
-            printf '\n%s\n' 'Extra trials replay recorded attempts; the cost shown is the recorded cost.'
           } > langgraph-model-summary.md
       - name: Scan the LangGraph model summary before publication
         id: scan-langgraph-model-summary

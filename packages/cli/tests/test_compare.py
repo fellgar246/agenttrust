@@ -16,10 +16,8 @@ from rich.console import Console
 from typer.testing import CliRunner
 
 from agenttrust_cli.commands import compare as compare_command
-from agenttrust_cli.components import Component
 from agenttrust_cli.main import app
 from agenttrust_cli.messages import text
-from agenttrust_core.errors import PluginLoadError
 from agenttrust_core.experiments import ONLY_ATTACKS_NOTE, compare_runs
 from agenttrust_core.harness.metrics import metric_key
 from agenttrust_core.models.domain import (
@@ -287,7 +285,7 @@ def test_fresh_baseline_is_rejected(tmp_path: Path) -> None:
         candidate_id,
     )
     assert code == 2
-    assert "doubles the cost" in output
+    assert text("compare.fresh_cost") in output
     assert "no git commit" in output
 
 
@@ -451,39 +449,14 @@ def test_an_unreadable_store_exits_2(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert "Permission denied" in output
 
 
-def test_fresh_needs_a_valid_project_and_its_components(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_fresh_needs_a_valid_project(tmp_path: Path) -> None:
     project = _project(tmp_path)
     baseline_id, candidate_id = _runs(project)
     manifest = project / "agenttrust.yaml"
-    valid = manifest.read_text(encoding="utf-8")
     manifest.write_text("version: 1\n", encoding="utf-8")
     code, output = _compare(project, "--fresh", baseline_id, candidate_id)
     assert code == 2
     assert text("compare.no_project") in output
-
-    manifest.write_text(valid, encoding="utf-8")
-    missing = Component("sandbox backend", "agenttrust_missing_sandbox", "create_backend")
-    monkeypatch.setattr("agenttrust_cli.components.COMPONENTS", (missing,))
-    code, output = _compare(project, "--fresh", baseline_id, candidate_id)
-    assert code == 2
-    assert "agenttrust_missing_sandbox" in output
-
-
-def test_fresh_reports_a_plugin_that_fails_to_load(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    project = _project(tmp_path)
-    baseline_id, candidate_id = _runs(project)
-
-    def broken(_project: object) -> object:
-        raise PluginLoadError("plugin 'checks' from sample-evaluator failed to load: ImportError")
-
-    monkeypatch.setattr(compare_command, "load_components", broken)
-    code, output = _compare(project, "--fresh", baseline_id, candidate_id)
-    assert code == 2
-    assert "plugin 'checks' from sample-evaluator failed to load" in output
 
 
 def test_a_case_named_without_its_suite_is_found_missing_or_ambiguous(tmp_path: Path) -> None:

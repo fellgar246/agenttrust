@@ -9,11 +9,14 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from cli_runs import copy_quickstart
 from experiment_runs import TrialSpec, make_run, persist
 from typer.testing import CliRunner
 
+from agenttrust_cli.components import Component, ComponentUnavailableError
 from agenttrust_cli.main import app
 from agenttrust_cli.messages import text
+from agenttrust_core.errors import PluginLoadError
 from agenttrust_core.harness.pipeline import HarnessComponents
 from agenttrust_core.models.domain import RunManifest, TrialRecord
 from agenttrust_core.models.enums import RunTrigger
@@ -26,8 +29,6 @@ from agenttrust_core.testing.fakes import (
     ToolCall,
 )
 
-REPO = Path(__file__).resolve().parents[3]
-QUICKSTART = REPO / "examples" / "quickstart"
 GIT = shutil.which("git")
 
 runner = CliRunner()
@@ -62,10 +63,18 @@ def _committed(
     return manifest.model_copy(update={"agent_version": agent}), records
 
 
+@pytest.mark.parametrize(
+    "failure",
+    [
+        None,
+        ComponentUnavailableError(Component("sandbox", "agenttrust_missing_sandbox", "create")),
+        PluginLoadError("plugin 'checks' from sample-evaluator failed to load: ImportError"),
+    ],
+)
 def test_fresh_compares_the_candidate_with_a_new_run_of_the_baseline_commit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: Exception | None
 ) -> None:
-    project = Path(shutil.copytree(QUICKSTART, tmp_path / "quickstart"))
+    project = copy_quickstart(tmp_path)
     _git(project, "init", "--quiet")
     _git(project, "add", "-A")
     _git(project, "commit", "--quiet", "-m", "baseline")
@@ -79,9 +88,13 @@ def test_fresh_compares_the_candidate_with_a_new_run_of_the_baseline_commit(
         evaluator=FakeEvaluator(),
         policies=NoPolicies(),
     )
-    monkeypatch.setattr(
-        "agenttrust_cli.commands.compare.load_components", lambda _project: components
-    )
+
+    def load(_project: object) -> HarnessComponents:
+        if failure is not None:
+            raise failure
+        return components
+
+    monkeypatch.setattr("agenttrust_cli.commands.run.load_components", load)
 
     result = runner.invoke(
         app,
@@ -97,6 +110,11 @@ def test_fresh_compares_the_candidate_with_a_new_run_of_the_baseline_commit(
             candidate[0].run.id,
         ],
     )
+    if failure is not None:
+        assert result.exit_code == 2, result.output
+        assert str(failure) in result.stderr
+        assert "agenttrust-baseline-" not in _git(project, "worktree", "list")
+        return
     assert result.exit_code == 0, result.output + (result.stderr or "")
     assert text("compare.fresh_cost") in (result.stderr or "")
     experiment = json.loads(result.stdout)

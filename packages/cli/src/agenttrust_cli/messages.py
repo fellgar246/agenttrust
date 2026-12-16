@@ -366,7 +366,8 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         ),
         "compare.fresh": "Re-execute the baseline at its commit before comparing.",
         "compare.fresh_cost": (
-            "a fresh baseline re-runs the baseline and about doubles the cost of the candidate"
+            "a fresh baseline re-runs the baseline in the candidate's model mode; "
+            "live costs about as much as the candidate"
         ),
         "compare.max_age": "Warn when a stored baseline started more than this many days earlier.",
         "compare.no_project": "the project did not load, so a fresh baseline cannot run",
@@ -423,11 +424,13 @@ CATALOG: Final[Mapping[str, str]] = MappingProxyType(
         "gate.check.report_url": "Report link copied into the Markdown summary.",
         "gate.no_project": "the project did not load, so the gate cannot be checked",
         "gate.fresh_cost": (
-            "a fresh baseline re-runs the baseline and about doubles the cost of the candidate"
+            "a fresh baseline re-runs the baseline in the candidate's model mode; "
+            "live costs about as much as the candidate"
         ),
         "gate.rerun_cost": (
             "an inconclusive condition may add up to {trials} trials, about {usd} USD"
         ),
+        "gate.rerun_replay": "an inconclusive condition may add up to {trials} replay trials",
         "gate.rerun_recorded": (
             "run {run_id} recorded its model calls, so its trials cannot be extended. "
             "Check a replay or a live run, or pass --no-rerun."

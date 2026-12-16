@@ -1,6 +1,6 @@
 [project]
 name = "agenttrust-cli"
-version = "1.0.0"
+version = "1.0.1"
 description = "AgentTrust command line interface (`agenttrust`)."
 readme = "README.md"
 requires-python = ">=3.12"

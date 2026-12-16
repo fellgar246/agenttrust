@@ -174,8 +174,7 @@ def extend_inconclusive(
             if retry:
                 retry_price = per_trial * len(retry)
                 over_budget = (
-                    budget_usd is not None
-                    and manifest.run.cost.total_usd + retry_price > budget_usd
+                    budget_usd is not None and _charged_cost(manifest) + retry_price > budget_usd
                 )
                 over_cap = any(
                     item.stop is None
@@ -198,7 +197,7 @@ def extend_inconclusive(
                     failed = {case for case in retry if not _gained(records, case, attempts[case])}
                     if failed:
                         conditions = _stop_cases(conditions, failed, "trial_error")
-            spent = manifest.run.cost.total_usd
+            spent = _charged_cost(manifest)
             _close_round(store, current_id, len(tuple(store.iter_trials(current_id))))
             conditions = tuple(
                 item.advanced(_overlap(item, attempts) + _overlap(item, retry), looked=True)
@@ -291,7 +290,7 @@ def _cancelled(
     return RerunReport(
         extension_run_id=extension_id,
         extra_trials=len(records),
-        extra_cost_usd=store.get_run(extension_id).run.cost.total_usd,
+        extra_cost_usd=_charged_cost(store.get_run(extension_id)),
         conditions=noted,
     )
 
@@ -521,7 +520,14 @@ def _combined(store: ResultStore, run_id: str, extension_id: str | None) -> tupl
 
 def _per_trial(base: RunManifest) -> Decimal:
     total = base.run.counts.total or 1
-    return base.run.cost.total_usd / Decimal(total)
+    return _charged_cost(base) / Decimal(total)
+
+
+def _charged_cost(manifest: RunManifest) -> Decimal:
+    selection = manifest.run.selection
+    if selection is not None and selection.model_mode == "replay":
+        return Decimal(0)
+    return manifest.run.cost.total_usd
 
 
 def _remaining(conditions: Sequence[ActiveCondition]) -> int:
